@@ -289,12 +289,6 @@ export class OperationsRepository {
     return result.changes;
   }
 
-  clearPendingApiKey(id: string): void {
-    this.db
-      .prepare('UPDATE servers SET pending_api_key = NULL, pending_api_key_expires_at = NULL WHERE id = ?')
-      .run(id);
-  }
-
   findApprovedServerByApiKeyHash(hash: string): ServerRow | undefined {
     return this.db
       .prepare("SELECT * FROM servers WHERE api_key_hash = ? AND status = 'approved'")

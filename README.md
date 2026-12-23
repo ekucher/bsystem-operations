@@ -21,7 +21,7 @@ authentik — обидва ще не розгорнуті в продакшн. �
 api/   — backend (Node.js + TypeScript), REST API прийому подій від
          агентів BRAVO-Toolkit, зберігання стану/історії, GET /health
 ui/    — dashboard (React + TypeScript + Vite): login, overview
-         (лічильники + сортовний/фільтрований список ~50 серверів,
+         (сервери, що потребують уваги, — першими, з поясненням;
          periodic polling, approve pending-серверів) і detail
          (поточний стан backup/maintenance/health, статус 3 служб,
          історія подій)
@@ -81,31 +81,41 @@ dist/cli/create-admin.js --username <ім'я> --password <пароль> --role a
 Контракт — `api/docs/openapi.yaml`. Потік self-enrollment (Etap 1):
 
 1. Агент генерує GUID, викликає `POST /api/v1/enroll` з
-   `X-Bootstrap-Secret` (заголовок — єдиний канонічний транспорт для
-   обох `/enroll`-маршрутів) → сервер отримує статус `pending`, а
-   відповідь містить одноразово видане `claimToken` (агент має його
-   зберегти — саме воно потім прив'язує поллінг до ЦЬОГО enrollment).
+   `X-Bootstrap-Secret` і власним випадковим `X-Enrollment-Claim`
+   (генерує й зберігає сам агент; API тримає лише хеш) → сервер отримує
+   статус `pending`.
 2. Адміністратор підтверджує сервер у dashboard (approve-кнопка на
    overview) або напряму `POST /api/v1/admin/servers/{id}/approve`
    (сесія з роллю `admin`).
 3. Агент поллить `GET /api/v1/enroll/{id}` з ОБОМА заголовками —
-   `X-Bootstrap-Secret` і `X-Enrollment-Claim` (значення claimToken).
-   API-ключ доступний протягом обмеженого TTL-вікна (5 хв) після
+   `X-Bootstrap-Secret` і `X-Enrollment-Claim` (той самий, що в
+   кроці 1). API-ключ доступний протягом `ENROLLMENT_KEY_TTL_MINUTES` після
    approve/reissue — не reveal-once: той самий claim може повторно
    прочитати ключ у межах вікна, якщо перша відповідь загубилась.
 4. Далі агент відправляє `POST /api/v1/events` і `POST /api/v1/heartbeat`
    з `X-Api-Key`.
 5. Адміністратор може `POST /api/v1/admin/servers/{id}/revoke` (пending
    або approved → revoked, ключ одразу перестає працювати) або
-   `POST /api/v1/admin/servers/{id}/reissue` (нова пара ключа; controlled
-   un-revoke, якщо сервер був revoked) — обидва лише для ролі `admin`,
+   `POST /api/v1/admin/servers/{id}/reissue` (новий ключ: у відповіді й
+   для агента через `GET /enroll/{id}`; для revoked — контрольоване
+   повернення, але ключ доведеться внести на сервері вручну) — обидва лише для ролі `admin`,
    пишуть аудит-рядок в `admin_actions`.
 
 `GET /api/v1/admin/servers` і `GET /api/v1/admin/servers/{id}` (Etap 3) —
-збагачені дані для dashboard: `isOnline` (розраховується з
-`last_heartbeat_at` + `HEARTBEAT_EXPECTED_INTERVAL_MINUTES` ×
-`HEARTBEAT_MISSED_THRESHOLD`) і `latestByCategory` (останній
-backup/maintenance/health-запис на сервер). Історія подій зберігається
+збагачені дані для dashboard:
+
+- `isOnline` — від останнього сигналу (подія або heartbeat) минуло не
+  більше `HEARTBEAT_EXPECTED_INTERVAL_MINUTES` × `HEARTBEAT_MISSED_THRESHOLD`;
+- `last_backup_ok_at` і `backupOverdue` — час останнього успішного прогону
+  архівації (повна копія, код 0 або 10) і чи минуло від нього понад
+  `BACKUP_OVERDUE_HOURS`;
+- `services` — останній відомий знімок служб і його час;
+- `latestByCategory` — останній стан `backup`, `bazaSync`, `maintenance`,
+  `health`. Агент надсилає синхронізацію BAZA теж як `category=backup`;
+  API розділяє їх полем `events.stream`, щоб успішна синхронізація не
+  приховувала провалений нічний бекап.
+
+ Історія подій зберігається
 90 днів (`EVENT_RETENTION_DAYS`), старіші видаляються фоновою задачею.
 
 ## Автентифікація (Etap 3)
@@ -145,6 +155,11 @@ alerts-канал через `DISCORD_ALERTS_WEBHOOK_URL` при переход�
 алертинг вимкнено (fail-safe no-op, той самий підхід, що й
 `OPERATIONS_BOOTSTRAP_SECRET`), не помилка запуску. `pending`-сервери
 (ще не підтверджені) ніколи не алертяться.
+
+## Розгортання й оновлення
+
+`docs/deployment.md` — перше розгортання, підключення сервера BRAVO,
+оновлення з попереднім backup бази й відкат.
 
 ## Пілотний ролаут (Etap 5)
 

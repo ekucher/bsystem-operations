@@ -232,11 +232,12 @@ describe('контракт BRAVO-Toolkit 5.3', () => {
       expect((await send(archiveRun('SUCCESS', 0), polled.body.apiKey)).status).toBe(202);
     });
 
-    it('відкритий текст ключа зникає з бази після першого використання', async () => {
-      expect(repository.getServer(SERVER_ID)?.pending_api_key).toBe(apiKey);
+    // Credential Manager окремий для кожного облікового запису Windows:
+    // ключ, забраний ручним запуском адміністратора, планові завдання
+    // (SYSTEM) не бачать і мусять забрати його самі.
+    it('у межах вікна ключ доступний повторно навіть після використання', async () => {
       await send(archiveRun('SUCCESS', 0));
-      expect(repository.getServer(SERVER_ID)?.pending_api_key).toBeNull();
-      expect((await poll()).body.apiKey).toBeUndefined();
+      expect((await poll()).body.apiKey).toBe(apiKey);
     });
 
     it('після відкликання перевиданий ключ за старим claim не видається', async () => {
