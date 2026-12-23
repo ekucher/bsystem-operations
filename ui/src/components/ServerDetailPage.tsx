@@ -7,6 +7,7 @@ import {
   componentLabel,
   detailLabel,
   formatDetailValue,
+  humanMessage,
   NEVER_HEARTBEAT_LABEL,
   onlineLabel,
   onlineTier,
@@ -16,10 +17,15 @@ import {
   serverStatusTier,
   severityLabel,
   severityTier,
+  serviceStateLabel,
+  serviceStateTier,
+  SUMMARIZED_DETAILS,
   stageStatusLabel,
   stageTier,
 } from '../labels';
+import { attentionReasons, describeProblems } from '../problems';
 import { computeStaleLevel, type HeartbeatConfig } from '../staleness';
+import { formatTimestamp } from '../time';
 import { isEventStage } from '../types';
 import type { EventPayload, ServerDetail } from '../types';
 
@@ -31,13 +37,6 @@ interface ServerDetailPageProps {
 
 const POLL_INTERVAL_MS = 30_000;
 
-function formatTimestamp(value: string | null): string {
-  if (!value) {
-    return '—';
-  }
-  return new Date(value).toLocaleString('uk-UA');
-}
-
 function parsePayload(raw: string): EventPayload {
   try {
     return JSON.parse(raw) as EventPayload;
@@ -46,33 +45,27 @@ function parsePayload(raw: string): EventPayload {
   }
 }
 
-function serviceStateLabel(state: string): string {
-  switch (state) {
-    case 'running':
-      return 'працює';
-    case 'stopped':
-      return 'зупинена';
-    default:
-      return 'невідомо';
-  }
-}
-
-function serviceStateTier(state: string): 'success' | 'critical' | 'pending' {
-  switch (state) {
-    case 'running':
-      return 'success';
-    case 'stopped':
-      return 'critical';
-    default:
-      return 'pending';
-  }
-}
-
 // Кольори тексту/фону задаються через CSS-класи пігулок (success/
 // warning/critical/neutral) — токен --neutral-text бракує для 'pending',
 // тому іконку служби фарбуємо тим самим маппером, що й саму пігулку.
 function serviceCssColorVar(state: string): string {
   return `var(--${pillClassForTier(serviceStateTier(state))}-text)`;
+}
+
+// Текст проблем видно одразу, без розгортання події; дублікат самого
+// повідомлення не показується.
+function ProblemList({ problems, message }: { problems: string[]; message: string }) {
+  const shown = problems.filter((problem) => problem !== message);
+  if (shown.length === 0) {
+    return null;
+  }
+  return (
+    <ul className="event-problems">
+      {shown.map((problem) => (
+        <li key={problem}>{problem}</li>
+      ))}
+    </ul>
+  );
 }
 
 export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: ServerDetailPageProps) {
@@ -124,9 +117,10 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
   }
 
   const { server, latestByCategory, events } = detail;
-  const latestServices = latestByCategory.health?.payload.services ?? [];
+  const latestServices = server.services?.items ?? [];
+  const reasons = attentionReasons(server);
   const staleLevel =
-    server.status === 'approved' ? computeStaleLevel(server.last_heartbeat_at, server.isOnline, heartbeatConfig) : 'ok';
+    server.status === 'approved' ? computeStaleLevel(server.last_seen_at, server.isOnline, heartbeatConfig) : 'ok';
   const statusTier = serverStatusTier(server.status);
 
   return (
@@ -147,37 +141,56 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
               <TierIcon tier={statusTier} />
               {serverStatusLabel(server.status)}
             </span>
-            {server.status === 'approved' && (
+            {server.status === 'approved' && staleLevel !== 'never' && (
               <span className={`pill pill-${server.isOnline ? 'success' : 'offline'}`}>
                 <TierIcon tier={onlineTier(server.isOnline)} />
                 {onlineLabel(server.isOnline)}
               </span>
             )}
-            · Останній контакт:{' '}
+            · Останній сигнал:{' '}
             {staleLevel === 'ok' ? (
-              formatTimestamp(server.last_heartbeat_at)
+              formatTimestamp(server.last_seen_at)
             ) : staleLevel === 'never' ? (
-              <span className="stale-never" title="Сервер підтверджено, але жодного heartbeat від нього ще не надходило">
+              <span className="stale-never" title="Сервер підтверджено, але жодного запиту від нього ще не надходило">
                 <IconWarning />
                 {NEVER_HEARTBEAT_LABEL}
               </span>
             ) : (
               <span
                 className={staleLevel === 'critical' ? 'stale-critical' : 'stale-warn'}
-                title="Сервер не виходить на зв'язок довше очікуваного heartbeat-інтервалу"
+                title="Сервер не виходить на зв'язок довше очікуваного інтервалу"
               >
                 {staleLevel === 'critical' ? <IconCritical /> : <IconWarning />}
-                {formatTimestamp(server.last_heartbeat_at)}
+                {formatTimestamp(server.last_seen_at)}
               </span>
             )}
-            · BRAVO {server.bravo_version ?? '?'}
+            <span>· BRAVO-Toolkit: <strong>{server.bravo_version ?? 'версія невідома'}</strong></span>
           </p>
         </div>
       </div>
 
+      {reasons.length > 0 && server.status === 'approved' && (
+        <div className="card attention-card">
+          <h2 className="status-card-title">Що потребує уваги</h2>
+          <ul className="reason-list">
+            {reasons.map((reason) => (
+              <li key={reason.text} className={`reason-${reason.level}`}>
+                {reason.level === 'critical' ? <IconCritical /> : <IconWarning />}
+                <span>{reason.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="status-grid">
-        {(['backup', 'maintenance', 'health'] as const).map((category) => {
+        {(['backup', 'maintenance', 'health', 'bazaSync'] as const).map((category) => {
           const entry = latestByCategory[category];
+          // Синхронізації BAZA може не бути на сервері взагалі — порожня
+          // картка лише збивала б із пантелику.
+          if (!entry && category === 'bazaSync') {
+            return null;
+          }
           const tier = entry ? severityTier(entry.severity) : 'pending';
           return (
             <div key={category} className="status-card">
@@ -188,18 +201,26 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
                     <TierIcon tier={tier} />
                     {severityLabel(entry.severity)}
                   </span>
-                  <p className="msg">{entry.payload.message}</p>
-                  <p className="ts">{formatTimestamp(entry.createdAt)}</p>
+                  <p className="msg">{humanMessage(entry.payload.message)}</p>
+                  <p className="ts">{formatTimestamp(entry.occurredAt)}</p>
                 </>
               ) : (
                 <p className="muted">Ще немає подій.</p>
+              )}
+              {category === 'backup' && (
+                <p className="ts">
+                  Останній успішний: {server.last_backup_ok_at ? formatTimestamp(server.last_backup_ok_at) : 'ще не було'}
+                </p>
               )}
             </div>
           );
         })}
       </div>
 
-      <h2 className="section-title">Служби</h2>
+      <h2 className="section-title">
+        Служби{' '}
+        {server.services && <span className="section-note">станом на {formatTimestamp(server.services.reportedAt)}</span>}
+      </h2>
       {latestServices.length > 0 ? (
         <div className="card">
           {latestServices.map((service) => {
@@ -234,13 +255,20 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
             // in otherDetails so it still surfaces as raw JSON below rather
             // than being silently dropped.
             const otherDetails = payload.details
-              ? Object.fromEntries(Object.entries(payload.details).filter(([key]) => key !== 'stages' || !stagesIsArray))
+              ? Object.fromEntries(
+                  Object.entries(payload.details).filter(
+                    ([key]) => !SUMMARIZED_DETAILS.includes(key) && (key !== 'stages' || !stagesIsArray),
+                  ),
+                )
               : {};
             const knownEntries = Object.entries(otherDetails).filter(([key]) => detailLabel(key) !== null);
             const unknownEntries = Object.entries(otherDetails).filter(([key]) => detailLabel(key) === null);
             const hasExpandable =
               Boolean(stages?.length) || knownEntries.length > 0 || unknownEntries.length > 0 || hasMalformedStages;
             const tier = severityTier(event.severity);
+            const occurredAt = event.occurred_at ?? event.created_at;
+            const problems = event.severity === 'SUCCESS' ? [] : describeProblems(payload);
+            const message = humanMessage(payload.message);
             return (
               <li key={event.id} className="event-row">
                 {hasExpandable ? (
@@ -250,10 +278,13 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
                         <TierIcon tier={tier} />
                         {severityLabel(event.severity)}
                       </span>
-                      <span className="event-time">{formatTimestamp(event.created_at)}</span>
-                      <span className="event-cat">{categoryLabel(event.category)}</span>
-                      {payload.component ? <span className="event-tag">[{componentLabel(payload.component)}]</span> : null}
-                      <span className="event-msg">{payload.message}</span>
+                      <span className="event-time" title={`Отримано: ${formatTimestamp(event.created_at)}`}>
+                        {formatTimestamp(occurredAt)}
+                      </span>
+                      <span className="event-cat">{categoryLabel(event.stream ?? event.category)}</span>
+                      {payload.component && !['Archive', 'Maintenance', 'Health'].includes(payload.component) ? <span className="event-tag">[{componentLabel(payload.component)}]</span> : null}
+                      <span className="event-msg">{message}</span>
+                      <ProblemList problems={problems} message={message} />
                       <IconChevronRight className="icon chev" />
                     </summary>
                     <div className="event-body">
@@ -306,10 +337,13 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
                       <TierIcon tier={tier} />
                       {severityLabel(event.severity)}
                     </span>
-                    <span className="event-time">{formatTimestamp(event.created_at)}</span>
-                    <span className="event-cat">{categoryLabel(event.category)}</span>
-                    {payload.component ? <span className="event-tag">[{componentLabel(payload.component)}]</span> : null}
-                    <span className="event-msg">{payload.message}</span>
+                    <span className="event-time" title={`Отримано: ${formatTimestamp(event.created_at)}`}>
+                        {formatTimestamp(occurredAt)}
+                      </span>
+                    <span className="event-cat">{categoryLabel(event.stream ?? event.category)}</span>
+                    {payload.component && !['Archive', 'Maintenance', 'Health'].includes(payload.component) ? <span className="event-tag">[{componentLabel(payload.component)}]</span> : null}
+                    <span className="event-msg">{message}</span>
+                      <ProblemList problems={problems} message={message} />
                   </div>
                 )}
               </li>

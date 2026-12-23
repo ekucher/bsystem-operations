@@ -74,6 +74,7 @@ export interface ServersOverviewResponse {
   servers: ServerSummary[];
   heartbeatExpectedIntervalMinutes: number;
   heartbeatMissedThreshold: number;
+  backupOverdueHours: number;
 }
 
 export function listServers(): Promise<ServersOverviewResponse> {

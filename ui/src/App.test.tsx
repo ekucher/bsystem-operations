@@ -69,6 +69,7 @@ function installFetchMock(state: MockState): void {
             last_seen_at: '2026-09-23T00:00:00.000Z',
             last_heartbeat_at: '2026-09-23T00:00:00.000Z',
             isOnline: true,
+            latestByCategory: {},
           },
           latestByCategory: {
             backup: { severity: 'SUCCESS', createdAt: '2026-09-23T00:00:00.000Z', payload: { message: 'архів OK' } },
@@ -155,6 +156,42 @@ describe('App', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Логін')).toBeInTheDocument();
     });
+  });
+
+  it('спершу показує проблемні сервери з поясненням, службами й версією', async () => {
+    state.loggedIn = true;
+    const base = {
+      institution_code: '00000000', product_type: 'LIMS', status: 'approved',
+      created_at: '2026-01-01T00:00:00.000Z', approved_at: '2026-01-01T00:00:00.000Z',
+      last_seen_at: '2026-01-02T00:00:00.000Z', last_heartbeat_at: null, last_backup_ok_at: '2026-01-01T00:00:00.000Z',
+      isOnline: true, latestByCategory: {},
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith('/auth/me')
+        ? jsonResponse({ username: 'viewer', role: 'viewer' })
+        : jsonResponse({
+            servers: [
+              { ...base, id: 'a', hostname: 'SRV-01', bravo_version: '5.3.0', backupOverdue: false, services: null },
+              {
+                ...base, id: 'b', hostname: 'SRV-02', bravo_version: null, backupOverdue: true,
+                services: { items: [{ name: 'BRAVO', status: 'stopped' }], reportedAt: '2026-01-02T00:00:00.000Z' },
+              },
+            ],
+            heartbeatExpectedIntervalMinutes: 240, heartbeatMissedThreshold: 2, backupOverdueHours: 30,
+          })));
+    render(<App />);
+    await waitFor(() => screen.getByText('SRV-01'));
+
+    const [, first, second] = screen.getAllByRole('row');
+    expect(first).toHaveTextContent('SRV-02');
+    expect(first).toHaveTextContent('Бекап прострочено');
+    expect(first).toHaveTextContent('BRAVO: зупинена');
+    expect(first).toHaveTextContent('невідома');
+    expect(second).toHaveTextContent('зауважень немає');
+    expect(second).toHaveTextContent('5.3.0');
+
+    await userEvent.selectOptions(screen.getByLabelText('Статус'), 'attention');
+    expect(screen.queryByText('SRV-01')).not.toBeInTheDocument();
   });
 
   it('shows polling copy that matches the actual 30s refresh interval (F4)', async () => {
@@ -250,6 +287,7 @@ describe('App', () => {
               last_seen_at: '2026-09-23T00:00:00.000Z',
               last_heartbeat_at: '2026-09-23T00:00:00.000Z',
               isOnline: true,
+              latestByCategory: {},
             },
             latestByCategory: {},
             events: [

@@ -318,7 +318,7 @@ input {
 }
 
 main.app-main {
-  max-width: 1180px;
+  max-width: 1480px;
   margin: 0 auto;
   padding: 1.75rem 1.5rem 4rem;
 }
@@ -561,13 +561,15 @@ main.app-main {
   overflow: hidden;
 }
 .table-wrap {
+  /* Прив'язує .visually-hidden у клітинках до контейнера з прокруткою. */
+  position: relative;
   overflow-x: auto;
 }
 table.servers-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.8125rem;
-  min-width: 760px;
+  min-width: 1080px;
 }
 .servers-table thead th {
   text-align: left;
@@ -576,15 +578,15 @@ table.servers-table {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-faint);
-  padding: 0.65rem 1rem;
+  padding: 0.65rem 0.75rem;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 .servers-table tbody td {
-  padding: 0.7rem 1rem;
+  padding: 0.7rem 0.75rem;
   border-bottom: 1px solid var(--border);
-  vertical-align: middle;
+  vertical-align: top;
 }
 .servers-table tbody tr:last-child td {
   border-bottom: none;
@@ -607,6 +609,7 @@ table.servers-table {
   text-decoration: underline;
 }
 .institution {
+  white-space: nowrap;
   color: var(--text-faint);
   font-size: 0.75rem;
   margin-top: 0.1rem;
@@ -620,6 +623,75 @@ table.servers-table {
   display: flex;
   gap: 0.35rem;
   flex-wrap: wrap;
+}
+
+/* ============ Attention reasons ============ */
+.reason-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.reason-list li,
+.reason-ok {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+.reason-list .icon,
+.reason-ok .icon {
+  margin-top: 0.25em;
+}
+.reason-list .reason-critical .icon {
+  color: var(--critical-text);
+}
+.reason-critical span {
+  font-weight: 600;
+}
+.reason-list .reason-warning .icon {
+  color: var(--warning-text);
+}
+.reason-ok {
+  color: var(--text-muted);
+}
+.reason-ok .icon {
+  color: var(--success-text);
+}
+.cell-reasons {
+  min-width: 17rem;
+  overflow-wrap: anywhere;
+}
+.cell-reasons .btn {
+  margin-top: 0.5rem;
+}
+.cell-time {
+  margin-top: 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.attention-card {
+  padding: 1rem 1.1rem;
+  margin-bottom: 0.85rem;
+  font-size: 0.8125rem;
+}
+.section-note {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.event-problems {
+  /* Після шеврона, щоб він лишався в рядку заголовка події. */
+  order: 1;
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.8125rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 /* Прострочений "Останній контакт": градація за тим, наскільки давно

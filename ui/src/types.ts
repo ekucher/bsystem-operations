@@ -56,8 +56,18 @@ export interface EventPayload {
   details?: Record<string, unknown>;
 }
 
+// Ключі «останнього стану» сервера. bazaSync — окремо від backup, хоча
+// агент надсилає обидва як category=backup (див. api/src/eventStream.ts).
+export type StateKey = EventCategory | 'bazaSync';
+
+export interface ServicesSnapshot {
+  items: ServiceStatusEntry[];
+  reportedAt: string;
+}
+
 export interface LatestCategoryStatus {
   severity: Severity;
+  occurredAt: string;
   createdAt: string;
   payload: EventPayload;
 }
@@ -73,8 +83,11 @@ export interface ServerSummary {
   approved_at: string | null;
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
+  last_backup_ok_at: string | null;
   isOnline: boolean;
-  latestByCategory: Partial<Record<EventCategory, LatestCategoryStatus>>;
+  backupOverdue: boolean;
+  services: ServicesSnapshot | null;
+  latestByCategory: Partial<Record<StateKey, LatestCategoryStatus>>;
 }
 
 export interface EventRow {
@@ -87,11 +100,14 @@ export interface EventRow {
   // 1000-entry) timeline.
   payload: string;
   created_at: string;
+  occurred_at: string | null;
+  stream: string;
 }
 
 export interface ServerDetail {
   server: ServerSummary;
-  latestByCategory: Partial<Record<EventCategory, LatestCategoryStatus>>;
+  latestByCategory: Partial<Record<StateKey, LatestCategoryStatus>>;
+  backupOverdueHours: number;
   events: EventRow[];
 }
 
