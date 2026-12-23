@@ -29,7 +29,7 @@ export function createEventsRouter(repository: OperationsRepository): Router {
       eventId: parsed.data.eventId,
       occurredAt: parsed.data.occurredAt,
     });
-    repository.touchLastSeen(server.id, now);
+    repository.touchLastSeen(server.id, now, parsed.data.bravoVersion);
     res.status(202).json({ status: 'accepted' });
   });
 

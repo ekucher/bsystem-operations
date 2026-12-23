@@ -24,7 +24,19 @@ export interface AppConfig {
   // it), so this is a fleet-wide assumption used only to flag a server
   // "offline" in the overview/detail UI. Etap 4's Discord alerting reuses
   // the same threshold.
+  // The reference signal is any authenticated request (event or
+  // heartbeat): Toolkit 5.3 registers no heartbeat task, so its most
+  // frequent signal is the Health run every 240 minutes.
   heartbeatExpectedIntervalMinutes: number;
+  // Скільки годин може минути від останнього успішного бекапу, перш ніж
+  // сервер позначається як прострочений.
+  backupOverdueHours: number;
+  // How long a key stays retrievable via GET /enroll/:id after approve
+  // or reissue.
+  enrollmentKeyTtlMinutes: number;
+  // Number of trusted reverse proxies in front of the API (Express
+  // `trust proxy`).
+  trustProxyHops: number;
   // Etap 4 (grilling: offline-детекція -> наявний Discord alerts-канал,
   // не нова інфраструктура сповіщень). Undefined = alerting disabled
   // (fail-safe no-op, not a crash) — same "explicit opt-in" posture as
@@ -108,7 +120,13 @@ const envSchema = z.object({
   HEARTBEAT_MISSED_THRESHOLD: positiveInt(2),
   SESSION_TTL_HOURS: positiveInt(24),
   COOKIE_SECURE: booleanFlag(true),
-  HEARTBEAT_EXPECTED_INTERVAL_MINUTES: positiveInt(60),
+  // 240 = schedulerSettings.Health.RepeatEveryMinutes у BRAVO-Toolkit 5.3.
+  HEARTBEAT_EXPECTED_INTERVAL_MINUTES: positiveInt(240),
+  // Бекап щоденний; 30 год = доба + запас на різну тривалість прогону,
+  // тож пропущена ніч видна вже зранку.
+  BACKUP_OVERDUE_HOURS: positiveInt(30),
+  ENROLLMENT_KEY_TTL_MINUTES: positiveInt(5),
+  TRUST_PROXY_HOPS: positiveInt(1),
   DISCORD_ALERTS_WEBHOOK_URL: optionalUrl(),
   OFFLINE_CHECK_INTERVAL_MINUTES: positiveInt(5),
   GIT_SHA: z.preprocess((value) => (value === undefined || value === '' ? 'unknown' : value), z.string().min(1)),
@@ -148,6 +166,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionTtlHours: parsed.SESSION_TTL_HOURS,
     cookieSecure: parsed.COOKIE_SECURE === 'true',
     heartbeatExpectedIntervalMinutes: parsed.HEARTBEAT_EXPECTED_INTERVAL_MINUTES,
+    backupOverdueHours: parsed.BACKUP_OVERDUE_HOURS,
+    enrollmentKeyTtlMinutes: parsed.ENROLLMENT_KEY_TTL_MINUTES,
+    trustProxyHops: parsed.TRUST_PROXY_HOPS,
     discordAlertsWebhookUrl: parsed.DISCORD_ALERTS_WEBHOOK_URL,
     offlineCheckIntervalMinutes: parsed.OFFLINE_CHECK_INTERVAL_MINUTES,
     gitSha: parsed.GIT_SHA,

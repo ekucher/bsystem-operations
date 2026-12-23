@@ -16,11 +16,13 @@ import { createHeartbeatRouter } from './routes/heartbeat.js';
 // the one place outside the repository that needs a raw handle to probe.
 export function createApp(repository: OperationsRepository, config: AppConfig, db: Db): Express {
   const app = express();
-  // Exactly one hop: in every deployment of this app (see
-  // docker-compose.yml), the API container publishes no host port at
-  // all and is reachable ONLY through the bundled nginx (`ui`) container
-  // on the compose network — so there is exactly one trusted proxy
-  // between any client and this process. `1` makes Express read
+  // Default is exactly one hop (config.trustProxyHops): the API container
+  // publishes no host port at all (see docker-compose.yml) and is
+  // reachable ONLY through the bundled nginx (`ui`) container. Agents
+  // require HTTPS, so production adds a TLS-terminating proxy in front of
+  // that nginx — set TRUST_PROXY_HOPS=2 there, otherwise req.ip is the
+  // TLS proxy's address for everyone and one attacker's failed logins
+  // lock all users out through the per-IP limiter. `1` makes Express read
   // `X-Forwarded-For`'s rightmost entry (the one nginx itself set from
   // the real client's socket address, see proxy_set_header X-Forwarded-For
   // in ui/nginx.conf) into req.ip, and ignore anything a client tries to
@@ -30,8 +32,9 @@ export function createApp(repository: OperationsRepository, config: AppConfig, d
   // auth.ts useless); setting it to `true` (trust any depth) would let a
   // client's own X-Forwarded-For value be used directly, trivially
   // spoofable to bypass that same limiter.
-  app.set('trust proxy', 1);
-  app.use(express.json());
+  app.set('trust proxy', config.trustProxyHops);
+  // 1mb = nginx's default client_max_body_size: one limit end to end.
+  app.use(express.json({ limit: '1mb' }));
   app.use(createHealthRouter(db, config));
   app.use('/api/v1', createAuthRouter(repository, config));
   app.use('/api/v1', createEnrollRouter(repository, config));
@@ -49,6 +52,15 @@ export function createApp(repository: OperationsRepository, config: AppConfig, d
   // leak and a safe, opaque failure.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    // A malformed or oversized body (body-parser error with a 4xx
+    // `status`) is the client's fault. Answering 500 would make the BRAVO
+    // agent treat it as an outage and retry the same event forever,
+    // blocking its outbox; a 4xx moves the event to its dead-letter.
+    const status = (err as { status?: unknown } | null)?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500 && !res.headersSent) {
+      res.status(status).json({ error: status === 413 ? 'payload_too_large' : 'invalid_request' });
+      return;
+    }
     // eslint-disable-next-line no-console
     console.error('Unhandled error in request pipeline:', err);
     if (res.headersSent) {

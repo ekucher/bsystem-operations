@@ -18,7 +18,10 @@ describe('loadConfig — valid input', () => {
       heartbeatMissedThreshold: 2,
       sessionTtlHours: 24,
       cookieSecure: true,
-      heartbeatExpectedIntervalMinutes: 60,
+      heartbeatExpectedIntervalMinutes: 240,
+      backupOverdueHours: 30,
+      enrollmentKeyTtlMinutes: 5,
+      trustProxyHops: 1,
       offlineCheckIntervalMinutes: 5,
       gitSha: 'unknown',
     });

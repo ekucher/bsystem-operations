@@ -131,6 +131,11 @@ export function requireApiKey(repository: OperationsRepository) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
+    // The agent has demonstrably stored its key — the plaintext copy kept
+    // for the enrollment poll has no further use.
+    if (server.pending_api_key) {
+      repository.clearPendingApiKey(server.id);
+    }
     req.operationsServer = server;
     next();
   };

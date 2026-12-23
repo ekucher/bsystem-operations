@@ -21,10 +21,23 @@ export type Severity = z.infer<typeof Severity>;
 export const ServiceRunState = z.enum(['running', 'stopped', 'unknown']);
 export type ServiceRunState = z.infer<typeof ServiceRunState>;
 
-export const ServiceStatusEntry = z.object({
-  name: z.string().min(1),
-  status: ServiceRunState,
-});
+// BRAVO-Toolkit 5.3 серіалізує знімок служб із ключами Name/Status
+// (властивості PowerShell-об'єкта), а контракт API — name/status. Без
+// нормалізації кожна Health-подія зі службами отримувала б 400, і агент
+// відкладав би її в dead-letter без повтору.
+export const ServiceStatusEntry = z.preprocess(
+  (value) => {
+    if (typeof value !== 'object' || value === null || 'name' in value || !('Name' in value)) {
+      return value;
+    }
+    const entry = value as { Name: unknown; Status?: unknown };
+    return { name: entry.Name, status: entry.Status };
+  },
+  z.object({
+    name: z.string().min(1),
+    status: ServiceRunState,
+  }),
+);
 export type ServiceStatusEntry = z.infer<typeof ServiceStatusEntry>;
 
 // Deliberately open-ended (`details`): backup/maintenance/health events
@@ -70,6 +83,10 @@ export const EventRequest = z.object({
   eventId: z.string().min(1).max(200).optional(),
   occurredAt: z.string().datetime().optional(),
   schemaVersion: z.number().int().positive().optional(),
+  // Toolkit 5.3 цього поля ще не надсилає: версію несе лише heartbeat, а
+  // його в 5.3 запускають вручну. Приймаємо її і в події, щоб версія на
+  // dashboard оновлювалась без окремого завдання, щойно агент її додасть.
+  bravoVersion: z.string().min(1).max(100).optional(),
 });
 export type EventRequest = z.infer<typeof EventRequest>;
 

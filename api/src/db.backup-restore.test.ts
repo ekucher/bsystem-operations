@@ -1,11 +1,14 @@
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { backupDatabase } from './cli/backup.js';
 import { openDb } from './db.js';
+import { MIGRATIONS, runMigrations } from './migrations.js';
 import { OperationsRepository } from './repository.js';
 
 const SERVER_ID = '77777777-7777-4777-8777-777777777777';
@@ -104,5 +107,35 @@ describe('backupDatabase (WAL-safe restore round trip)', () => {
     expect(restoredSession?.user.username).toBe('operator');
 
     restoredDb.close();
+  });
+
+  it('refuses to back up a database that does not exist instead of creating an empty one', async () => {
+    await expect(backupDatabase(livePath, backupPath)).rejects.toThrow();
+    expect(existsSync(livePath)).toBe(false);
+    expect(existsSync(backupPath)).toBe(false);
+  });
+
+  it('does not migrate the live database', async () => {
+    const old = new Database(livePath);
+    runMigrations(old, MIGRATIONS.slice(0, 2));
+    old.close();
+
+    await backupDatabase(livePath, backupPath);
+
+    const live = new Database(livePath, { readonly: true });
+    expect(live.pragma('user_version', { simple: true })).toBe(2);
+    live.close();
+  });
+
+  it('writes the file when run as a command', () => {
+    openDb(livePath).close();
+    const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', path.join(apiRoot, 'src', 'cli', 'backup.ts'), '--out', backupPath],
+      { cwd: apiRoot, env: { ...process.env, DB_PATH: livePath }, encoding: 'utf-8' },
+    );
+    expect(result.status).toBe(0);
+    expect(existsSync(backupPath)).toBe(true);
   });
 });

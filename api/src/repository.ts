@@ -1,4 +1,5 @@
 import type { Db } from './db.js';
+import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
 import { hashSecret, hashesMatch } from './crypto.js';
 import type {
   AdminActionType,
@@ -26,6 +27,7 @@ export interface ServerRow {
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
   offline_alerted_at: string | null;
+  last_backup_ok_at: string | null;
 }
 
 export interface AdminActionRow {
@@ -57,6 +59,7 @@ export interface EventRow {
   created_at: string;
   event_id: string | null;
   occurred_at: string | null;
+  stream: EventStream;
 }
 
 export interface UserRow {
@@ -89,6 +92,7 @@ export interface PublicServer {
   approved_at: string | null;
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
+  last_backup_ok_at: string | null;
 }
 
 export function toPublicServer(server: ServerRow): PublicServer {
@@ -103,11 +107,19 @@ export function toPublicServer(server: ServerRow): PublicServer {
     approved_at: server.approved_at,
     last_seen_at: server.last_seen_at,
     last_heartbeat_at: server.last_heartbeat_at,
+    last_backup_ok_at: server.last_backup_ok_at,
   };
 }
 
 export class OperationsRepository {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly pendingKeyTtlMs: number = PENDING_KEY_TTL_MS,
+  ) {}
+
+  private pendingKeyExpiry(now: string): string {
+    return new Date(Date.parse(now) + this.pendingKeyTtlMs).toISOString();
+  }
 
   // Idempotent by design: an agent that retries POST /enroll after a
   // network hiccup must not create a second row or reset an
@@ -200,7 +212,7 @@ export class OperationsRepository {
   // check). The plaintext is bounded by PENDING_KEY_TTL_MS, not
   // reveal-once (D3) — see readPendingApiKey/expirePendingApiKeys.
   approveServer(id: string, apiKey: string, apiKeyHash: string, now: string): ServerRow | undefined {
-    const expiresAt = new Date(Date.parse(now) + PENDING_KEY_TTL_MS).toISOString();
+    const expiresAt = this.pendingKeyExpiry(now);
     this.db
       .prepare(
         `UPDATE servers
@@ -277,6 +289,12 @@ export class OperationsRepository {
     return result.changes;
   }
 
+  clearPendingApiKey(id: string): void {
+    this.db
+      .prepare('UPDATE servers SET pending_api_key = NULL, pending_api_key_expires_at = NULL WHERE id = ?')
+      .run(id);
+  }
+
   findApprovedServerByApiKeyHash(hash: string): ServerRow | undefined {
     return this.db
       .prepare("SELECT * FROM servers WHERE api_key_hash = ? AND status = 'approved'")
@@ -330,20 +348,23 @@ export class OperationsRepository {
   // D4: admin-initiated reissue — rotates the API key for an 'approved'
   // server (compromised/lost key) or performs a controlled un-revoke of
   // a 'revoked' one (never automatic; only reachable through this
-  // admin-only route). The new key is returned directly in the admin
-  // response by the caller (routes/admin.ts) rather than through the
-  // claim/poll reveal mechanism — this is an authenticated admin action,
-  // not agent self-service, so there is no separate party that needs to
-  // "poll" for it.
+  // admin-only route). The key goes both into the admin response and —
+  // while the server still has its enrollment claim — into the same
+  // TTL-bounded reveal approve uses: that is the ONLY way the BRAVO agent
+  // picks up a reissued key by itself (its documented recovery after an
+  // expired reveal window or a 401 is "admin reissue, then GET /enroll").
+  // Revoke clears the claim, so after an un-revoke nobody can poll and
+  // the key must be entered on the server by hand.
   reissueApiKey(id: string, apiKey: string, apiKeyHash: string, now: string): { changed: boolean; server: ServerRow | undefined } {
     const result = this.db
       .prepare(
         `UPDATE servers
-         SET status = 'approved', api_key_hash = ?, pending_api_key = NULL,
-             pending_api_key_expires_at = NULL, approved_at = ?
+         SET status = 'approved', api_key_hash = ?, approved_at = ?,
+             pending_api_key = CASE WHEN enrollment_claim_hash IS NULL THEN NULL ELSE ? END,
+             pending_api_key_expires_at = CASE WHEN enrollment_claim_hash IS NULL THEN NULL ELSE ? END
          WHERE id = ? AND status IN ('approved', 'revoked')`,
       )
-      .run(apiKeyHash, now, id);
+      .run(apiKeyHash, now, apiKey, this.pendingKeyExpiry(now), id);
     return { changed: result.changes > 0, server: this.getServer(id) };
   }
 
@@ -397,8 +418,10 @@ export class OperationsRepository {
       .all(serverId, limit) as AdminActionRow[];
   }
 
-  touchLastSeen(id: string, now: string): void {
-    this.db.prepare('UPDATE servers SET last_seen_at = ? WHERE id = ?').run(now, id);
+  touchLastSeen(id: string, now: string, bravoVersion?: string): void {
+    this.db
+      .prepare('UPDATE servers SET last_seen_at = ?, bravo_version = COALESCE(?, bravo_version) WHERE id = ?')
+      .run(now, bravoVersion ?? null, id);
   }
 
   touchHeartbeat(id: string, now: string, bravoVersion: string | undefined): void {
@@ -427,26 +450,43 @@ export class OperationsRepository {
     eventId?: string;
     occurredAt?: string;
   }): void {
-    this.db
-      .prepare(
-        `INSERT INTO events (server_id, category, severity, payload, created_at, event_id, occurred_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (server_id, event_id) WHERE event_id IS NOT NULL DO NOTHING`,
-      )
-      .run(
-        input.serverId,
-        input.category,
-        input.severity,
-        JSON.stringify(input.payload),
-        input.now,
-        input.eventId ?? null,
-        input.occurredAt ?? null,
-      );
+    const payload = input.payload as EventPayload;
+    const stream = classifyEvent(input.category, input.severity, payload);
+    const occurredAt = input.occurredAt ? eventTime(input.occurredAt, input.now) : null;
+    this.db.transaction(() => {
+      const { changes } = this.db
+        .prepare(
+          `INSERT INTO events (server_id, category, severity, payload, created_at, event_id, occurred_at, stream)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (server_id, event_id) WHERE event_id IS NOT NULL DO NOTHING`,
+        )
+        .run(
+          input.serverId,
+          input.category,
+          input.severity,
+          JSON.stringify(input.payload),
+          input.now,
+          input.eventId ?? null,
+          occurredAt,
+          stream,
+        );
+      if (changes > 0 && isSuccessfulBackup(stream, input.severity, payload)) {
+        // Окремо від events: ретенція не стирає час останнього бекапу, а
+        // запізнілий старий успіх не відсуває його назад.
+        const okAt = occurredAt ?? eventTime(null, input.now);
+        this.db
+          .prepare(
+            `UPDATE servers SET last_backup_ok_at = ?
+             WHERE id = ? AND (last_backup_ok_at IS NULL OR last_backup_ok_at < ?)`,
+          )
+          .run(okAt, input.serverId, okAt);
+      }
+    })();
   }
 
   listRecentEvents(serverId: string, limit: number): EventRow[] {
     return this.db
-      .prepare('SELECT * FROM events WHERE server_id = ? ORDER BY created_at DESC LIMIT ?')
+      .prepare('SELECT * FROM events WHERE server_id = ? ORDER BY COALESCE(occurred_at, created_at) DESC, id DESC LIMIT ?')
       .all(serverId, limit) as EventRow[];
   }
 
@@ -458,64 +498,50 @@ export class OperationsRepository {
     return result.changes;
   }
 
-  // Latest event per (server, category) across the WHOLE fleet in a
-  // single query — the overview page needs this for every server at
-  // once, and an N+1 per-server query would not scale to ~50 servers on
-  // every poll. Correlated subquery rather than a window function: keeps
-  // the SQL portable across whatever sqlite3 version better-sqlite3
-  // bundles, and the events table stays small enough (90-day retention)
-  // for this to be cheap.
-  //
-  // D1/D2 (Wave 2 hardening): ordered by COALESCE(occurred_at, created_at)
-  // DESC, not created_at DESC alone. Once a durable agent-side outbox can
-  // deliver events late/out of order after an outage, "received last"
-  // (created_at) is no longer the same thing as "happened last"
-  // (occurred_at) — an old ERROR delivered late after a network partition
-  // must not clobber a newer SUCCESS that already arrived. created_at
-  // DESC, id DESC remains as the explicit tie-breaker for events that
-  // share an occurred_at (or lack one entirely and fall back to
-  // created_at for both the primary and tie-break key — a harmless
-  // no-op comparison in that case).
-  //
-  // Index decision: deliberately NOT adding a new index for this COALESCE
-  // ordering. idx_events_server_category_created (server_id, category,
-  // created_at DESC, id DESC), added in Wave 1, cannot satisfy an
-  // expression-based ORDER BY, so this subquery now does a small in-memory
-  // sort per (server_id, category) group instead of a pure index range
-  // seek. At this project's actual scale — dozens of servers, a handful
-  // of categories each, 90-day retention keeping the events table small,
-  // and this query running on dashboard polls rather than a hot request
-  // path — that sort is cheap enough that a SQLite expression index (which
-  // would need to duplicate occurred_at/created_at into an indexed
-  // computed column, a bigger schema change than this hardening pass
-  // warrants) is not justified. Revisit if event volume or poll frequency
-  // grow by an order of magnitude.
-  listLatestEventPerCategoryForAllServers(): EventRow[] {
+  // Остання подія кожного потоку (див. eventStream.ts) — для всього флоту
+  // або для одного сервера. «Остання» = та, що пізніше СТАЛАСЬ
+  // (occurred_at), а не пізніше надійшла: outbox агента може доставити
+  // стару помилку після новішого успіху. Обхід іде від servers × потоки з
+  // одним пошуком в idx_events_server_stream_time на пару; корельований
+  // підзапит від кожного рядка events на 90 днях історії 50 серверів
+  // блокував би event loop на кожному опитуванні dashboard.
+  private latestEventPerStream(serverId: string | null): EventRow[] {
     return this.db
       .prepare(
-        `SELECT e.* FROM events e
-         WHERE e.id = (
+        `WITH streams(stream) AS (VALUES ${EVENT_STREAMS.map(() => '(?)').join(', ')})
+         SELECT e.* FROM servers s
+         CROSS JOIN streams
+         CROSS JOIN events e
+         WHERE (? IS NULL OR s.id = ?) AND e.id = (
            SELECT e2.id FROM events e2
-           WHERE e2.server_id = e.server_id AND e2.category = e.category
+           WHERE e2.server_id = s.id AND e2.stream = streams.stream
            ORDER BY COALESCE(e2.occurred_at, e2.created_at) DESC, e2.created_at DESC, e2.id DESC
            LIMIT 1
          )`,
       )
-      .all() as EventRow[];
+      .all(...EVENT_STREAMS, serverId, serverId) as EventRow[];
+  }
+
+  listLatestEventPerCategoryForAllServers(): EventRow[] {
+    return this.latestEventPerStream(null);
   }
 
   listLatestEventPerCategory(serverId: string): EventRow[] {
+    return this.latestEventPerStream(serverId);
+  }
+
+  // Остання Health-подія зі знімком служб: подія «недоступне середовище»
+  // знімка не несе, але попередній відомий стан служб від цього не зникає.
+  getLatestServicesEvent(serverId: string): EventRow | undefined {
     return this.db
       .prepare(
-        `SELECT e.* FROM events e
-         WHERE e.server_id = ? AND e.id = (
-           SELECT e2.id FROM events e2
-           WHERE e2.server_id = e.server_id AND e2.category = e.category
-           ORDER BY COALESCE(e2.occurred_at, e2.created_at) DESC, e2.created_at DESC, e2.id DESC
-           LIMIT 1
-         )`,
+        `SELECT * FROM events
+         WHERE server_id = ? AND stream = 'health'
+           AND CASE WHEN json_valid(payload) THEN json_type(payload, '$.services') = 'array' ELSE 0 END
+         ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC
+         LIMIT 1`,
       )
-      .all(serverId) as EventRow[];
+      .get(serverId) as EventRow | undefined;
   }
 
   // ===== Etap 3: local accounts / sessions =====

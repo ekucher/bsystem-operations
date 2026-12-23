@@ -1,4 +1,6 @@
 import type { Db } from './db.js';
+import { classifyEvent, eventTime, isSuccessfulBackup } from './eventStream.js';
+import type { EventCategory, EventPayload, Severity } from './schemas.js';
 
 // Versioned migrations keyed off SQLite's built-in `PRAGMA user_version`
 // (a single integer stored in the DB file header — no extra bookkeeping
@@ -212,6 +214,56 @@ export const MIGRATIONS: Migration[] = [
         UPDATE servers
         SET pending_api_key = NULL, pending_api_key_expires_at = NULL
         WHERE pending_api_key IS NOT NULL AND pending_api_key_expires_at IS NULL;
+      `);
+    },
+  },
+  {
+    version: 9,
+    description: 'Event stream + last successful backup per server',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE events ADD COLUMN stream TEXT;
+        ALTER TABLE servers ADD COLUMN last_backup_ok_at TEXT;
+      `);
+      const rows = db
+        .prepare('SELECT id, server_id, category, severity, payload, created_at, occurred_at FROM events')
+        .all() as Array<{
+        id: number;
+        server_id: string;
+        category: EventCategory | 'heartbeat';
+        severity: Severity;
+        payload: string;
+        created_at: string;
+        occurred_at: string | null;
+      }>;
+      const setStream = db.prepare('UPDATE events SET stream = ? WHERE id = ?');
+      const lastOk = new Map<string, string>();
+      for (const row of rows) {
+        let payload: EventPayload | null = null;
+        try {
+          payload = JSON.parse(row.payload) as EventPayload;
+        } catch {
+          // Нечитаний payload лишається у потоці своєї категорії.
+        }
+        const stream = classifyEvent(row.category, row.severity, payload);
+        setStream.run(stream, row.id);
+        if (isSuccessfulBackup(stream, row.severity, payload)) {
+          const at = eventTime(row.occurred_at, row.created_at);
+          if (at > (lastOk.get(row.server_id) ?? '')) {
+            lastOk.set(row.server_id, at);
+          }
+        }
+      }
+      const setLastOk = db.prepare('UPDATE servers SET last_backup_ok_at = ? WHERE id = ?');
+      for (const [serverId, at] of lastOk) {
+        setLastOk.run(at, serverId);
+      }
+      // Індекс за виразом: «остання подія потоку» — один перехід по
+      // індексу на сервер, а не сортування всієї історії на кожне
+      // опитування dashboard.
+      db.exec(`
+        CREATE INDEX idx_events_server_stream_time
+        ON events (server_id, stream, COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC);
       `);
     },
   },

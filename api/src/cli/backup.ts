@@ -10,10 +10,11 @@
 //
 // Usage: npm run backup --workspace=api -- --out /path/to/backups/operations-<timestamp>.sqlite3
 // See docs/backup-restore.md for the full operational procedure.
+import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../config.js';
-import { openDb } from '../db.js';
 
 interface ParsedArgs {
   out?: string;
@@ -32,9 +33,13 @@ function parseArgs(argv: string[]): ParsedArgs {
 // Exported so the restore-verification test (db.backup-restore.test.ts)
 // can call it directly against a temp DB/path instead of shelling out.
 export async function backupDatabase(sourceDbPath: string, destinationPath: string): Promise<void> {
-  mkdirSync(path.dirname(destinationPath), { recursive: true });
-  const db = openDb(sourceDbPath);
+  // Not openDb(): that one creates a missing file (a typo in DB_PATH would
+  // "successfully" back up an empty database) and runs migrations (a
+  // backup taken with the new image before an upgrade would migrate the
+  // live database underneath the still-running old version).
+  const db = new Database(sourceDbPath, { readonly: true, fileMustExist: true });
   try {
+    mkdirSync(path.dirname(destinationPath), { recursive: true });
     await db.backup(destinationPath);
   } finally {
     db.close();
@@ -56,7 +61,9 @@ async function main(): Promise<void> {
 }
 
 // Only run when invoked as a script (not when imported by the test).
-if (import.meta.url === `file://${process.argv[1]}`) {
+// pathToFileURL, not `file://${...}`: the latter never matches on Windows
+// or for paths with spaces, and the command silently did nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((err) => {
     // eslint-disable-next-line no-console
     console.error('Backup failed:', err);

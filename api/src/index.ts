@@ -27,7 +27,7 @@ if (!config.bootstrapSecret) {
 }
 
 const db = openDb(config.dbPath);
-const repository = new OperationsRepository(db);
+const repository = new OperationsRepository(db, config.enrollmentKeyTtlMinutes * 60_000);
 const app = createApp(repository, config, db);
 
 const retentionTimer = scheduleRetentionCleanup(repository, config.eventRetentionDays);

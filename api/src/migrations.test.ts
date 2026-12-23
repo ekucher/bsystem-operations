@@ -283,3 +283,38 @@ describe('runMigrations — failure safety', () => {
     expect(tableNames(db)).toEqual([]);
   });
 });
+
+describe('migration 9: event streams and last successful backup', () => {
+  it('backfills existing rows and keeps their data', () => {
+    const db = new Database(':memory:');
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 8));
+    db.exec(`INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at)
+             VALUES ('${SERVER_ID}', '00000000', 'LIMS', 'SRV-01', 'approved', '2026-01-01T00:00:00.000Z')`);
+    const insert = db.prepare(
+      'INSERT INTO events (server_id, category, severity, payload, created_at, occurred_at) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    const complete = JSON.stringify({ message: 'ok', component: 'Archive', details: { status: 'COMPLETE' } });
+    insert.run(SERVER_ID, 'backup', 'SUCCESS', complete, '2026-01-02T01:00:00.000Z', '2026-01-02T00:00:00.1234567Z');
+    insert.run(SERVER_ID, 'backup', 'SUCCESS', complete, '2026-01-03T01:00:00.000Z', null);
+    insert.run(SERVER_ID, 'backup', 'SUCCESS', JSON.stringify({ message: 's', details: { syncBaza: true } }), '2026-01-04T01:00:00.000Z', null);
+    insert.run(SERVER_ID, 'health', 'SUCCESS', 'not json', '2026-01-04T02:00:00.000Z', null);
+
+    runMigrations(db);
+
+    expect(db.prepare('SELECT stream FROM events ORDER BY id').pluck().all()).toEqual(['backup', 'backup', 'baza_sync', 'health']);
+    expect(new OperationsRepository(db).getServer(SERVER_ID)?.last_backup_ok_at).toBe('2026-01-03T01:00:00.000Z');
+  });
+
+  it('serves the latest-event lookup from the new index, without a sort', () => {
+    const db = openDb(':memory:');
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM events WHERE server_id = ? AND stream = ?
+         ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC LIMIT 1`,
+      )
+      .all('x', 'backup') as Array<{ detail: string }>;
+    const details = plan.map((row) => row.detail).join(' | ');
+    expect(details).toContain('idx_events_server_stream_time');
+    expect(details).not.toContain('TEMP B-TREE');
+  });
+});

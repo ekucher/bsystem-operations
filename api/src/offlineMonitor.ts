@@ -37,8 +37,8 @@ export function computeOfflineTransitions(
 }
 
 export function formatOfflineMessage(server: ServerRow): string {
-  const lastHeartbeat = server.last_heartbeat_at ?? 'ніколи';
-  return `:warning: **${server.hostname}** (${server.institution_code}) офлайн. Останній heartbeat: ${lastHeartbeat}.`;
+  const lastSignal = server.last_seen_at ?? server.last_heartbeat_at ?? 'ніколи';
+  return `:warning: **${server.hostname}** (${server.institution_code}) офлайн. Останній сигнал: ${lastSignal}.`;
 }
 
 export function formatRecoveryMessage(server: ServerRow): string {

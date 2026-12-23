@@ -30,6 +30,9 @@ function makeServer(overrides: Partial<ServerRow> = {}): ServerRow {
     last_seen_at: null,
     last_heartbeat_at: null,
     offline_alerted_at: null,
+    last_backup_ok_at: null,
+    pending_api_key_expires_at: null,
+    enrollment_claim_hash: null,
     ...overrides,
   };
 }

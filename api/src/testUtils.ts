@@ -34,12 +34,15 @@ export function buildTestApp(
     sessionTtlHours: 24,
     cookieSecure: false,
     heartbeatExpectedIntervalMinutes: 60,
+    backupOverdueHours: 30,
+    enrollmentKeyTtlMinutes: 5,
+    trustProxyHops: 1,
     discordAlertsWebhookUrl: undefined,
     offlineCheckIntervalMinutes: 5,
     gitSha: 'test-sha',
     ...overrides,
   };
   const db = openDb(config.dbPath);
-  const repository = new OperationsRepository(db);
+  const repository = new OperationsRepository(db, config.enrollmentKeyTtlMinutes * 60_000);
   return { app: createApp(repository, config, db), repository, db };
 }
