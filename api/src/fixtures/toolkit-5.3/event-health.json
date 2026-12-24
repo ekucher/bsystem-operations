@@ -1,0 +1,40 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000007",
+  "occurredAt": "2026-01-02T03:04:05.1234567Z",
+  "schemaVersion": 1,
+  "bravoVersion": "5.3.0",
+  "serverProfile": "always-on",
+  "category": "health",
+  "severity": "SUCCESS",
+  "exitCode": 0,
+  "payload": {
+    "message": "Health-перевірку завершено успішно",
+    "component": "Health",
+    "services": [
+      {
+        "Name": "BRAVO",
+        "Status": "running",
+        "StartMode": "Automatic"
+      },
+      {
+        "Name": "exchangAPI",
+        "Status": "stopped",
+        "StartMode": "Disabled"
+      }
+    ],
+    "details": {
+      "stages": [
+        {
+          "name": "Керовані служби",
+          "status": "OK",
+          "details": null,
+          "durationMs": 1500.0
+        }
+      ],
+      "okCount": 6,
+      "warnCount": 0,
+      "errorCount": 0,
+      "durationMs": 42000
+    }
+  }
+}

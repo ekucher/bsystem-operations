@@ -100,7 +100,7 @@ export interface ServerSummary {
 export interface EventRow {
   id: number;
   server_id: string;
-  category: EventCategory | 'heartbeat';
+  category: string;
   severity: Severity;
   // Raw JSON string as stored — components parse it with JSON.parse
   // rather than the API pre-parsing every row in the (potentially

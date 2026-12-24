@@ -1,0 +1,25 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000005",
+  "occurredAt": "2026-01-02T03:04:05.1234567Z",
+  "schemaVersion": 1,
+  "bravoVersion": "5.3.0",
+  "serverProfile": "always-on",
+  "category": "backup",
+  "severity": "SUCCESS",
+  "exitCode": 0,
+  "payload": {
+    "message": "Синхронізація BAZA (-SyncBAZA): УСПІШНО (BAZA_APP=OK), код завершення 0",
+    "component": "Archive",
+    "details": {
+      "syncBaza": true,
+      "components": {
+        "BAZA_APP": {
+          "status": "OK",
+          "success": true,
+          "error": ""
+        }
+      },
+      "exitCode": 0
+    }
+  }
+}

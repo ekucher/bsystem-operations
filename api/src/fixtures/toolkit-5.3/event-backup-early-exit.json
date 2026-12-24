@@ -1,0 +1,19 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000004",
+  "occurredAt": "2026-01-02T03:04:05.1234567Z",
+  "schemaVersion": 1,
+  "bravoVersion": "5.3.0",
+  "serverProfile": "always-on",
+  "category": "backup",
+  "severity": "ERROR",
+  "exitCode": 31,
+  "payload": {
+    "message": "Прогін BRAVO_ARCHIV завершився без зведення generation (код завершення 31 / CredentialsUnavailable) — зупинка сталася до фінального етапу",
+    "component": "Archive",
+    "details": {
+      "earlyTermination": true,
+      "exitCode": 31,
+      "exitCodeName": "CredentialsUnavailable"
+    }
+  }
+}

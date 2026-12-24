@@ -43,13 +43,17 @@ export interface AdminActionRow {
   created_at: string;
 }
 
+// Заявки створює будь-хто з bootstrap-секретом, спільним для всіх
+// серверів: без межі витік секрету дав би заповнити базу й огляд.
+export const MAX_PENDING_SERVERS = 100;
+
 // Скільки після approve/reissue агент може отримати ключ (див. issueApiKey).
 export const KEY_ISSUE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface EventRow {
   id: number;
   server_id: string;
-  category: EventCategory | 'heartbeat';
+  category: string;
   severity: Severity;
   payload: string;
   created_at: string;
@@ -179,6 +183,7 @@ export class OperationsRepository {
   }):
     | { outcome: 'created' | 'updated'; server: ServerRow }
     | { outcome: 'locked'; server: ServerRow }
+    | { outcome: 'pending_limit' }
     | { outcome: 'claim_mismatch'; server: ServerRow } {
     const existing = this.getServer(input.id);
     if (existing && existing.status !== 'pending') {
@@ -193,6 +198,12 @@ export class OperationsRepository {
         .prepare('UPDATE servers SET hostname = ?, institution_code = ? WHERE id = ?')
         .run(input.hostname, input.institutionCode, input.id);
       return { outcome: 'updated', server: this.getServer(input.id)! };
+    }
+    const { pending } = this.db.prepare("SELECT COUNT(*) AS pending FROM servers WHERE status = 'pending'").get() as {
+      pending: number;
+    };
+    if (pending >= MAX_PENDING_SERVERS) {
+      return { outcome: 'pending_limit' };
     }
     this.db
       .prepare(
@@ -426,7 +437,7 @@ export class OperationsRepository {
   // (E7) — older agents/events without it leave the column NULL.
   insertEvent(input: {
     serverId: string;
-    category: EventCategory | 'heartbeat';
+    category: string;
     severity: Severity;
     payload: EventPayload | Record<string, never>;
     now: string;

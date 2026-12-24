@@ -210,6 +210,24 @@ describe('runMigrations — відкриті ключі', () => {
     }
   });
 
+  it('перебудова events зберігає рядки, id та індекси', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 11));
+    db.exec(`
+      INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at) VALUES ('a', '0', 'LIMS', 'SRV-01', 'approved', 'x');
+      INSERT INTO events (id, server_id, category, severity, payload, created_at, event_id, occurred_at, stream)
+        VALUES (7, 'a', 'backup', 'SUCCESS', '{}', 'c', 'e', 'o', 'backup');
+    `);
+    const indexes = () => db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'events' ORDER BY name").all();
+    const rows = db.prepare('SELECT * FROM events').all();
+    const before = indexes();
+    runMigrations(db);
+    expect(db.prepare('SELECT * FROM events').all()).toEqual(rows);
+    expect(indexes()).toEqual(before);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  });
+
   it('ключ без терміну дії (схема до міграції 5) не відкриває видачу', () => {
     const db = buildEtap1ShapeDb();
     db.exec(`UPDATE servers SET pending_api_key = 'legacy' WHERE id = '${SERVER_ID}'`);

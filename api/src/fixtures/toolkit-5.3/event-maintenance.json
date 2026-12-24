@@ -1,0 +1,29 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000006",
+  "occurredAt": "2026-01-02T03:04:05.1234567Z",
+  "schemaVersion": 1,
+  "bravoVersion": "5.3.0",
+  "serverProfile": "always-on",
+  "category": "maintenance",
+  "severity": "ERROR",
+  "exitCode": 60,
+  "payload": {
+    "message": "Обслуговування завершено: ERROR",
+    "component": "Maintenance",
+    "details": {
+      "durationMs": 1800000,
+      "okCount": 5,
+      "warnCount": 0,
+      "skippedCount": 1,
+      "failCount": 1,
+      "stages": [
+        {
+          "name": "Реставрація моделі",
+          "status": "FAIL",
+          "details": "mdrepair завершився з кодом 2",
+          "durationMs": 1500.0
+        }
+      ]
+    }
+  }
+}

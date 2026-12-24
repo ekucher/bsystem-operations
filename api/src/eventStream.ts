@@ -1,4 +1,4 @@
-import type { EventCategory, EventPayload, Severity } from './schemas.js';
+import type { EventPayload, Severity } from './schemas.js';
 
 // BRAVO-Toolkit надсилає під category='backup' три різні речі: підсумок
 // прогону архівації, підсумок синхронізації BAZA (окреме завдання, кожні
@@ -6,18 +6,22 @@ import type { EventCategory, EventPayload, Severity } from './schemas.js';
 // backup», успішна синхронізація за кілька годин ховає провалений нічний
 // бекап. Тому кожна подія отримує потік (stream), і «останній стан»
 // рахується в межах потоку, а не категорії.
-export const EVENT_STREAMS = ['backup', 'baza_sync', 'backup_notice', 'maintenance', 'health', 'heartbeat'] as const;
+// other — категорія, якої ця версія не знає.
+export const EVENT_STREAMS = ['backup', 'baza_sync', 'backup_notice', 'maintenance', 'health', 'heartbeat', 'other'] as const;
 export type EventStream = (typeof EVENT_STREAMS)[number];
 
 type LoosePayload = Pick<EventPayload, 'component' | 'details'> | null | undefined;
 
 export function classifyEvent(
-  category: EventCategory | 'heartbeat',
+  category: string,
   severity: Severity,
   payload: LoosePayload,
 ): EventStream {
-  if (category !== 'backup') {
+  if (category === 'maintenance' || category === 'health' || category === 'heartbeat') {
     return category;
+  }
+  if (category !== 'backup') {
+    return 'other';
   }
   const details = payload?.details ?? {};
   if (details.syncBaza === true) {

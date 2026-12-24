@@ -312,6 +312,15 @@ describe('App', () => {
                 created_at: '2026-09-23T00:00:00.000Z',
               },
               {
+                id: 3,
+                server_id: SERVER_ID,
+                category: 'restore',
+                stream: 'other',
+                severity: 'WARNING',
+                payload: JSON.stringify({ message: 'Подія невідомого типу', summary: 5 }),
+                created_at: '2026-09-23T00:02:00.000Z',
+              },
+              {
                 id: 2,
                 server_id: SERVER_ID,
                 category: 'maintenance',
@@ -338,6 +347,8 @@ describe('App', () => {
     // Both malformed events render without throwing.
     await waitFor(() => screen.getByText('подія з рядком замість масиву'));
     expect(screen.getByText('подія з частково зіпсованими етапами')).toBeInTheDocument();
+
+    expect(screen.getByText('Нерозпізнана подія (restore)')).toBeInTheDocument();
 
     // Expanding the second event shows the one valid stage and a note that
     // the rest were skipped, instead of crashing.

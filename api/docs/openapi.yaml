@@ -59,9 +59,6 @@ components:
     Severity:
       type: string
       enum: [SUCCESS, WARNING, ERROR, CRITICAL]
-    EventCategory:
-      type: string
-      enum: [backup, maintenance, health]
     UserRole:
       type: string
       enum: [admin, viewer]
@@ -233,6 +230,11 @@ paths:
             оригінального агента).
         '503':
           description: Enrollment не сконфігуровано (OPERATIONS_BOOTSTRAP_SECRET відсутній)
+        '429':
+          description: >
+            too_many_requests (понад 300 запитів за 10 хв з однієї адреси,
+            див. Retry-After) або too_many_pending (100 серверів уже
+            чекають підтвердження). Тимчасова відмова: запит слід повторити.
 
   /enroll/{serverId}:
     get:
@@ -436,7 +438,12 @@ paths:
               required: [category, severity, payload]
               properties:
                 category:
-                  $ref: '#/components/schemas/EventCategory'
+                  type: string
+                  maxLength: 64
+                  description: >
+                    backup, maintenance або health. Інша категорія (Toolkit
+                    новіший за dashboard) теж приймається й зберігається як
+                    нерозпізнана подія.
                 severity:
                   $ref: '#/components/schemas/Severity'
                 payload:

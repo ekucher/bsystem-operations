@@ -43,7 +43,8 @@ export const ServiceStatusEntry = z.preprocess(
   },
   z.object({
     name: z.string().min(1),
-    status: ServiceRunState,
+    // Новий стан від новішого Toolkit не має відхиляти всю подію.
+    status: ServiceRunState.catch('unknown'),
     startMode: ServiceStartMode,
   }),
 );
@@ -103,6 +104,22 @@ export const EventRequest = z.object({
   bravoVersion: z.string().min(1).max(100).optional(),
 });
 export type EventRequest = z.infer<typeof EventRequest>;
+
+// Подія з категорією, якої ця версія не знає (Toolkit новіший за
+// dashboard). Відповідь 400 агент відклав би назавжди (dead-letter), тому
+// подія приймається й зберігається як нерозпізнана: перевіряється лише
+// конверт, тіло лишається як є.
+export const UnrecognizedEventRequest = EventRequest.extend({
+  category: z.string().trim().min(1).max(64),
+  severity: Severity.catch('WARNING'),
+  payload: z
+    .record(z.string(), z.unknown())
+    .catch({})
+    .transform((payload) => ({
+      ...payload,
+      message: typeof payload.message === 'string' && payload.message ? payload.message : 'Подія невідомого типу',
+    })),
+});
 
 export const HeartbeatRequest = z.object({
   bravoVersion: z.string().optional(),

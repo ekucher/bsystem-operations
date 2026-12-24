@@ -18,10 +18,17 @@ const ALL_CATEGORY_LABELS: Record<string, string> = {
   // Потоки подій API (events.stream), що відрізняються від категорії.
   baza_sync: CATEGORY_LABELS.bazaSync,
   backup_notice: 'Сповіщення архівації',
+  other: 'Нерозпізнана подія',
 };
 
 export function categoryLabel(category: string): string {
   return ALL_CATEGORY_LABELS[category] ?? category;
+}
+
+// Нерозпізнана — від новішого Toolkit; її категорію показано як є.
+export function eventLabel(event: { stream?: string; category: string }): string {
+  const label = categoryLabel(event.stream ?? event.category);
+  return event.stream === 'other' ? `${label} (${event.category})` : label;
 }
 
 const SERVER_STATUS_LABELS: Record<ServerStatus, string> = {

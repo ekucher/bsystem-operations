@@ -109,14 +109,15 @@ describe('контракт BRAVO-Toolkit 5.3', () => {
     ]);
   });
 
-  it('відхиляє невідомий стан служби', async () => {
+  it('невідомий стан служби показує як unknown, а не губить усю подію', async () => {
     const res = await send({
       ...envelope(),
       category: 'health',
       severity: 'SUCCESS',
       payload: { message: 'x', services: [{ Name: 'BRAVO', Status: 'paused' }] },
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(202);
+    expect((await overview()).services.items).toEqual([{ name: 'BRAVO', status: 'unknown' }]);
   });
 
   it('пам’ятає служби, коли наступна Health-подія знімка не несе', async () => {

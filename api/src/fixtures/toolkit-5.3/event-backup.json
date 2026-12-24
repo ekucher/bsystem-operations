@@ -1,0 +1,33 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000003",
+  "occurredAt": "2026-01-02T03:04:05.1234567Z",
+  "schemaVersion": 1,
+  "bravoVersion": "5.3.0",
+  "serverProfile": "always-on",
+  "category": "backup",
+  "severity": "SUCCESS",
+  "exitCode": 0,
+  "payload": {
+    "message": "Generation 20260101_230000: COMPLETE, прогін УСПІШНО (опубліковано 3 з 3, код завершення 0)",
+    "component": "Archive",
+    "details": {
+      "generationId": "20260101_230000",
+      "status": "COMPLETE",
+      "publishedComponentCount": 3,
+      "enabledComponentCount": 3,
+      "durationMs": 5400000,
+      "stages": [
+        {
+          "name": "Архівація MODEL",
+          "status": "OK",
+          "details": null,
+          "durationMs": 1500.0
+        }
+      ],
+      "componentReasons": [],
+      "snapshotSetId": null,
+      "exitCode": 0,
+      "exitCodeName": "Success"
+    }
+  }
+}

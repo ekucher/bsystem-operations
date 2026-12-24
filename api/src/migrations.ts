@@ -296,6 +296,37 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 12,
+    description: 'Події з категорією, якої ця версія не знає: зняти CHECK з events.category',
+    up: (db) => {
+      // SQLite не вміє прибрати CHECK, тож таблицю створено заново; рядки,
+      // id та індекси ті самі.
+      const indexes = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'events' AND sql IS NOT NULL")
+        .all() as Array<{ sql: string }>;
+      db.exec(`
+        CREATE TABLE events_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          category TEXT NOT NULL,
+          severity TEXT NOT NULL CHECK (severity IN ('SUCCESS', 'WARNING', 'ERROR', 'CRITICAL')),
+          payload TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          event_id TEXT,
+          occurred_at TEXT,
+          stream TEXT
+        );
+        INSERT INTO events_new (id, server_id, category, severity, payload, created_at, event_id, occurred_at, stream)
+          SELECT id, server_id, category, severity, payload, created_at, event_id, occurred_at, stream FROM events;
+        DROP TABLE events;
+        ALTER TABLE events_new RENAME TO events;
+      `);
+      for (const { sql } of indexes) {
+        db.exec(sql);
+      }
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

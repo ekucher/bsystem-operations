@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import type { Response } from 'express';
+import { RequestRateLimiter } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import { hashSecret, hashesMatch, secretsMatch } from '../crypto.js';
 import type { OperationsRepository, ServerRow } from '../repository.js';
@@ -43,8 +44,15 @@ function claimMatches(server: ServerRow | undefined, claim: string | undefined):
   return hashesMatch(hashSecret(claim), server.enrollment_claim_hash);
 }
 
+// POST /enroll з однієї адреси: із запасом, бо агент повторює запит із
+// кожною подією, доки не отримає ключ. 429 він вважає тимчасовою
+// відмовою: подія лишається в його черзі.
+export const ENROLL_MAX_REQUESTS = 300;
+export const ENROLL_WINDOW_MS = 10 * 60_000;
+
 export function createEnrollRouter(repository: OperationsRepository, config: AppConfig): Router {
   const router = Router();
+  const limiter = new RequestRateLimiter(ENROLL_MAX_REQUESTS, ENROLL_WINDOW_MS);
 
   // A5: enrollment being entirely unconfigured (no bootstrap secret set)
   // is a distinct condition from "wrong secret" and must not be
@@ -72,6 +80,12 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
     if (!enrollmentConfigured(res)) {
       return;
     }
+    const waitMs = limiter.hit(req.ip ?? '');
+    if (waitMs > 0) {
+      res.setHeader('Retry-After', String(Math.ceil(waitMs / 1000)));
+      res.status(429).json({ error: 'too_many_requests' });
+      return;
+    }
     if (!secretsMatch(req.header('X-Bootstrap-Secret'), config.bootstrapSecret)) {
       res.status(401).json({ error: 'unauthorized' });
       return;
@@ -94,6 +108,12 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
       claim,
       now: new Date().toISOString(),
     });
+    if (result.outcome === 'pending_limit') {
+      // eslint-disable-next-line no-console
+      console.warn('enroll: досягнуто межі непідтверджених серверів, нову заявку відхилено');
+      res.status(429).json({ error: 'too_many_pending' });
+      return;
+    }
     // D6: a repeat POST /enroll for an already-approved/revoked server
     // id is rejected outright rather than silently rewriting identity —
     // see repository.upsertPendingServer's doc comment for why this is

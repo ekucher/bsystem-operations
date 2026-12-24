@@ -291,3 +291,28 @@ export function requireSameOrigin() {
     next();
   };
 }
+
+// Не більше max запитів за вікно з однієї адреси.
+export class RequestRateLimiter {
+  private windowStart = 0;
+  private readonly counts = new Map<string, number>();
+
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number,
+    private readonly clock: () => number = Date.now,
+  ) {}
+
+  // Повертає 0, якщо запит дозволено, інакше — скільки мс чекати. Вікно
+  // спільне для всіх адрес, тож пам'ять звільняється з кожним новим вікном.
+  hit(key: string): number {
+    const now = this.clock();
+    if (now - this.windowStart >= this.windowMs) {
+      this.windowStart = now;
+      this.counts.clear();
+    }
+    const count = (this.counts.get(key) ?? 0) + 1;
+    this.counts.set(key, count);
+    return count <= this.max ? 0 : this.windowStart + this.windowMs - now;
+  }
+}

@@ -3,7 +3,7 @@ import { ApiError, getServer } from '../api';
 import { IconChevronLeft, IconChevronRight, IconCritical, IconWarning, TierIcon } from '../icons';
 import {
   CATEGORY_LABELS,
-  categoryLabel,
+  eventLabel,
   componentLabel,
   detailLabel,
   formatDetailValue,
@@ -281,7 +281,7 @@ export default function ServerDetailPage({ user, serverId, onBack, heartbeatConf
                       <span className="event-time" title={`Отримано: ${formatTimestamp(event.created_at)}`}>
                         {formatTimestamp(occurredAt)}
                       </span>
-                      <span className="event-cat">{categoryLabel(event.stream ?? event.category)}</span>
+                      <span className="event-cat">{eventLabel(event)}</span>
                       {payload.component && !['Archive', 'Maintenance', 'Health'].includes(payload.component) ? <span className="event-tag">[{componentLabel(payload.component)}]</span> : null}
                       <span className="event-msg">{message}</span>
                       <ProblemList problems={problems} message={message} />
@@ -340,7 +340,7 @@ export default function ServerDetailPage({ user, serverId, onBack, heartbeatConf
                     <span className="event-time" title={`Отримано: ${formatTimestamp(event.created_at)}`}>
                         {formatTimestamp(occurredAt)}
                       </span>
-                    <span className="event-cat">{categoryLabel(event.stream ?? event.category)}</span>
+                    <span className="event-cat">{eventLabel(event)}</span>
                     {payload.component && !['Archive', 'Maintenance', 'Health'].includes(payload.component) ? <span className="event-tag">[{componentLabel(payload.component)}]</span> : null}
                     <span className="event-msg">{message}</span>
                       <ProblemList problems={problems} message={message} />

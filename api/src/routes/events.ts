@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireApiKey } from '../auth.js';
 import type { OperationsRepository } from '../repository.js';
-import { EventRequest } from '../schemas.js';
+import { EventCategory, EventRequest, UnrecognizedEventRequest, type EventPayload } from '../schemas.js';
 
 // Grilling Q18: Operations receives every event (SUCCESS included),
 // independent of the agent's Discord NotificationMode — that filtering
@@ -13,14 +13,16 @@ export function createEventsRouter(repository: OperationsRepository): Router {
   // path-less middleware on a router sharing '/api/v1' with sibling
   // routers is unsafe.
   router.post('/events', requireApiKey(repository), (req, res) => {
-    const parsed = EventRequest.safeParse(req.body);
+    const known = EventCategory.safeParse((req.body as { category?: unknown } | undefined)?.category).success;
+    const parsed = known ? EventRequest.safeParse(req.body) : UnrecognizedEventRequest.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'invalid_request', details: parsed.error.flatten() });
       return;
     }
     const now = new Date().toISOString();
-    const { exitCode, payload } = parsed.data;
-    if (exitCode !== undefined && payload.details?.exitCode === undefined) {
+    const { exitCode } = parsed.data;
+    const payload: EventPayload = parsed.data.payload;
+    if (known && exitCode !== undefined && payload.details?.exitCode === undefined) {
       payload.details = { ...payload.details, exitCode };
     }
     const server = req.operationsServer!;
