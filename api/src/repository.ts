@@ -421,28 +421,29 @@ export class OperationsRepository {
 
   // `reportedAt` — коли агент склав повідомлення. Подія з його черги може
   // надійти після новішого heartbeat; вона доводить зв'язок, але її версія
-  // та профіль уже застарілі й новіших не замінюють.
+  // та профіль новіших не замінюють. Час ведеться окремо для кожного поля:
+  // повідомлення без профілю не робить застарілим той, що ще в черзі.
   touchLastSeen(
     id: string,
     now: string,
     agent: { bravoVersion?: string; serverProfile?: string } = {},
     reportedAt?: string,
   ): void {
-    const agentInfoAt = eventTime(reportedAt, now);
     this.db
       .prepare(
         `UPDATE servers
          SET online_since = CASE WHEN online_since IS NULL OR last_seen_at IS NULL OR last_seen_at < @gapStart THEN @now ELSE online_since END,
              last_seen_at = @now,
-             bravo_version = CASE WHEN agent_info_at > @infoAt THEN bravo_version ELSE COALESCE(@version, bravo_version) END,
-             server_profile = CASE WHEN agent_info_at > @infoAt THEN server_profile ELSE COALESCE(@profile, server_profile) END,
-             agent_info_at = CASE WHEN agent_info_at > @infoAt THEN agent_info_at ELSE @infoAt END
+             bravo_version = CASE WHEN @version IS NULL OR bravo_version_at > @reportedAt THEN bravo_version ELSE @version END,
+             bravo_version_at = CASE WHEN @version IS NULL OR bravo_version_at > @reportedAt THEN bravo_version_at ELSE @reportedAt END,
+             server_profile = CASE WHEN @profile IS NULL OR server_profile_at > @reportedAt THEN server_profile ELSE @profile END,
+             server_profile_at = CASE WHEN @profile IS NULL OR server_profile_at > @reportedAt THEN server_profile_at ELSE @reportedAt END
          WHERE id = @id`,
       )
       .run({
         gapStart: new Date(Date.parse(now) - this.signalGapMs).toISOString(),
         now,
-        infoAt: agentInfoAt,
+        reportedAt: eventTime(reportedAt, now),
         version: agent.bravoVersion ?? null,
         profile: agent.serverProfile ?? null,
         id,

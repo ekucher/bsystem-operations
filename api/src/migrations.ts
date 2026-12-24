@@ -341,6 +341,19 @@ export const MIGRATIONS: Migration[] = [
       db.exec('ALTER TABLE servers ADD COLUMN agent_info_at TEXT;');
     },
   },
+  {
+    version: 15,
+    description: 'Час версії та час профілю — окремо: агент може передати лише одне з них',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE servers ADD COLUMN bravo_version_at TEXT;
+        ALTER TABLE servers ADD COLUMN server_profile_at TEXT;
+        UPDATE servers SET bravo_version_at = agent_info_at WHERE bravo_version IS NOT NULL;
+        UPDATE servers SET server_profile_at = agent_info_at WHERE server_profile IS NOT NULL;
+        ALTER TABLE servers DROP COLUMN agent_info_at;
+      `);
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current
