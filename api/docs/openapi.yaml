@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BSYSTEM Operations API
-  version: 1.0.0-rc.3
+  version: 1.0.0-rc.4
   description: >
     Fleet-моніторинг серверів BRAVO-Toolkit (backup, LIMS/VetOffice
     maintenance, health/статус служб). Standalone v1 — без інтеграції з
@@ -56,7 +56,7 @@ components:
       required: true
       schema:
         type: string
-        enum: [discord, telegram, slack, teams]
+        enum: [discord, telegram, slack, teams, viber]
   schemas:
     AlertChannels:
       type: object
@@ -70,7 +70,7 @@ components:
             properties:
               channel:
                 type: string
-                enum: [discord, telegram, slack, teams]
+                enum: [discord, telegram, slack, teams, viber]
               configured:
                 type: boolean
               enabled:
@@ -540,7 +540,7 @@ paths:
                   status:
                     type: integer
                     nullable: true
-                    description: HTTP-код відповіді месенджера
+                    description: HTTP-код відповіді месенджера, а для Viber — його код помилки
         '401':
           description: Немає активної сесії
         '403':

@@ -12,8 +12,8 @@ let calls: Array<[string, string, unknown]>;
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const state = () => ({
-  channels: ['discord', 'telegram', 'slack', 'teams'].map((channel) => ({
-    channel, configured: channel === 'telegram', enabled: channel !== 'telegram' || telegramOn, updatedAt: null, updatedBy: null,
+  channels: ['discord', 'telegram', 'slack', 'teams', 'viber'].map((channel) => ({
+    channel, configured: channel === 'telegram' || channel === 'viber', enabled: channel === 'telegram' ? telegramOn : channel !== 'viber', updatedAt: null, updatedBy: null,
   })),
 });
 
@@ -66,6 +66,14 @@ it('показує результат перевірного повідомле�
   testResult = { delivered: false, reason: 'rejected', status: 403 };
   await userEvent.click(row.getByRole('button', { name: 'Надіслати перевірне' }));
   expect(await row.findByRole('alert')).toHaveTextContent('403');
+});
+
+it('Viber: код 10 веде до реєстрації каналу', async () => {
+  await openPage();
+  testResult = { delivered: false, reason: 'rejected', status: 10 };
+  const viber = within(screen.getByRole('group', { name: 'Viber' }));
+  await userEvent.click(viber.getByRole('button'));
+  expect(await viber.findByRole('alert')).toHaveTextContent('viber-setup');
 });
 
 it('глядач сторінки не бачить', async () => {

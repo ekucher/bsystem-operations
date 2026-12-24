@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlertDeliveryError, sendAlert, type AlertChannel, type AlertTargets } from './alertChannels.js';
+import { setupViber } from './cli/viber-setup.js';
 import { MIGRATIONS, runMigrations } from './migrations.js';
 import { runOfflineCheck } from './offlineMonitor.js';
 import { buildTestApp, createTestUser } from './testUtils.js';
@@ -13,8 +14,11 @@ const TARGETS: Required<AlertTargets> = {
   telegram: { botToken: BOT_TOKEN, chatId: '-1001' },
   slack: { url: 'https://slack.test/hook' },
   teams: { url: 'https://teams.test/hook' },
+  viber: { authToken: 'viber-test-token-0000' },
 };
-const ok = () => new Response(null, { status: 200 });
+// Одна відповідь для всіх: Viber читає тіло, решті досить коду.
+const ok = () => viberReply({ status: 0, members: [{ id: 'a', role: 'admin' }, { id: 'boss', role: 'superadmin' }] });
+const viberReply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -57,6 +61,39 @@ describe('sendAlert', () => {
     const [card] = sent().body.attachments;
     expect(card.contentType).toBe('application/vnd.microsoft.card.adaptive');
     expect(card.content.body).toEqual([{ type: 'TextBlock', text: 'hi', wrap: true }]);
+  });
+
+  it('Viber: пише від імені суперадміністратора каналу', async () => {
+    await sendAlert('viber', TARGETS, 'hi');
+    const auth_token = TARGETS.viber.authToken;
+    expect([sent(0), sent(1)]).toEqual([
+      { url: 'https://chatapi.viber.com/pa/get_account_info', body: { auth_token } },
+      { url: 'https://chatapi.viber.com/pa/post', body: { auth_token, from: 'boss', type: 'text', text: 'hi' } },
+    ]);
+  });
+
+  it.each([
+    ['канал не зареєстровано', { status: 10 }, { reason: 'rejected', status: 10 }],
+    ['забагато запитів', { status: 12 }, { reason: 'rate_limited', status: 12 }],
+    ['немає суперадміністратора', { status: 0, members: [{ id: 'a', role: 'admin' }] }, { reason: 'rejected' }],
+    ['незрозуміла відповідь', 'oops', { reason: 'rejected' }],
+  ])('Viber: HTTP 200, але %s — це відмова', async (_name, body, expected) => {
+    fetchMock.mockImplementation(async () => viberReply(body));
+    expect(await failure('viber')).toMatchObject(expected);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('viber-setup реєструє адресу й пояснює відмову', async () => {
+    const token = TARGETS.viber.authToken;
+    expect(await setupViber('https://site.test/v', token)).toBeNull();
+    expect(sent()).toEqual({
+      url: 'https://chatapi.viber.com/pa/set_webhook',
+      body: { auth_token: token, url: 'https://site.test/v' },
+    });
+    fetchMock.mockImplementation(async () => viberReply({ status: 1 }));
+    expect(await setupViber('https://site.test/v', token)).toContain('сертифікатом');
+    expect(await setupViber('http://site.test/v', token)).toContain('https://');
+    expect(await setupViber('https://site.test/v', undefined)).toContain('VIBER_AUTH_TOKEN');
   });
 
   it('обрізає текст до межі Telegram', async () => {
@@ -142,7 +179,7 @@ describe('монітор із кількома каналами', () => {
     slackUp = true;
     await check();
     await check();
-    expect(['discord', 'telegram', 'slack', 'teams'].map(hits)).toEqual([1, 1, 2, 1]);
+    expect(['discord', 'telegram', 'slack', 'teams', 'viber'].map(hits)).toEqual([1, 1, 2, 1, 2]);
     expect(repository.listOfflineAlerts('slack').has(id)).toBe(true);
   });
 
@@ -165,7 +202,7 @@ describe('/admin/alert-channels', () => {
     const { login } = await setup({ telegram: TARGETS.telegram });
     const res = await (await login('admin')).get(PATH);
     expect(res.status).toBe(200);
-    expect(res.body.channels).toHaveLength(4);
+    expect(res.body.channels).toHaveLength(5);
     expect(res.body.channels[1]).toEqual({
       channel: 'telegram', configured: true, enabled: true, updatedAt: null, updatedBy: null,
     });
@@ -194,7 +231,7 @@ describe('/admin/alert-channels', () => {
   it('відхиляє невідомий і неналаштований канал та хибне тіло', async () => {
     const { login } = await setup({ slack: TARGETS.slack });
     const agent = await login('admin');
-    expect((await agent.put(`${PATH}/viber`).send({ enabled: true })).status).toBe(404);
+    expect((await agent.put(`${PATH}/signal`).send({ enabled: true })).status).toBe(404);
     expect((await agent.put(`${PATH}/teams`).send({ enabled: true })).status).toBe(409);
     expect((await agent.post(`${PATH}/teams/test`)).status).toBe(409);
     expect((await agent.put(`${PATH}/slack`).send({ enabled: 'yes' })).status).toBe(400);

@@ -84,12 +84,14 @@ describe('loadConfig — invalid input fails loudly', () => {
         TEAMS_ALERTS_WEBHOOK_URL: 'https://teams.test/hook?sig=1',
         TELEGRAM_BOT_TOKEN: botToken,
         TELEGRAM_CHAT_ID: '-1001',
+        VIBER_AUTH_TOKEN: 'viber-test-token-0000',
       }),
     );
     expect(config.alertTargets).toEqual({
       slack: { url: 'https://slack.test/hook' },
       teams: { url: 'https://teams.test/hook?sig=1' },
       telegram: { botToken, chatId: '-1001' },
+      viber: { authToken: 'viber-test-token-0000' },
     });
   });
 
@@ -98,6 +100,7 @@ describe('loadConfig — invalid input fails loudly', () => {
     for (const [name, value] of [
       ['TELEGRAM_BOT_TOKEN', 'not-a-token'],
       ['TELEGRAM_CHAT_ID', 'my chat'],
+      ['VIBER_AUTH_TOKEN', 'a b'],
       ['SLACK_ALERTS_WEBHOOK_URL', 'http://slack.test/hidden-part'],
       ['TEAMS_ALERTS_WEBHOOK_URL', 'hidden-part'],
     ]) {

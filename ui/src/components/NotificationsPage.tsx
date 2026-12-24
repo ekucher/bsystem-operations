@@ -9,6 +9,12 @@ const NAMES: Record<AlertChannelName, string> = {
   telegram: 'Telegram',
   slack: 'Slack',
   teams: 'Microsoft Teams',
+  viber: 'Viber',
+};
+
+const REJECTED_HINTS: Partial<Record<AlertChannelName, string>> = {
+  telegram: 'Перевірте токен, ідентифікатор чату й чи додано туди бота.',
+  viber: 'Перевірте токен каналу у .env.',
 };
 
 function testText(channel: AlertChannelName, result: AlertTestResult): string {
@@ -25,11 +31,10 @@ function testText(channel: AlertChannelName, result: AlertTestResult): string {
     case 'rate_limited':
       return 'Месенджер просить зачекати. Спробуйте за хвилину.';
     default:
-      return `Месенджер відхилив повідомлення (код ${result.status ?? 'невідомий'}). ${
-        channel === 'telegram'
-          ? 'Перевірте токен, ідентифікатор чату й чи додано туди бота.'
-          : 'Перевірте адресу вебхука у .env.'
-      }`;
+      if (channel === 'viber' && result.status === 10) {
+        return 'Канал Viber ще не зареєстровано (код 10). Виконайте команду viber-setup з інструкції.';
+      }
+      return `Месенджер відхилив повідомлення (код ${result.status ?? 'невідомий'}). ${REJECTED_HINTS[channel] ?? 'Перевірте адресу вебхука у .env.'}`;
   }
 }
 

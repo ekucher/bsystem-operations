@@ -123,7 +123,7 @@ export interface AuthUser {
   role: UserRole;
 }
 
-export type AlertChannelName = 'discord' | 'telegram' | 'slack' | 'teams';
+export type AlertChannelName = 'discord' | 'telegram' | 'slack' | 'teams' | 'viber';
 
 export interface AlertChannelState {
   channel: AlertChannelName;

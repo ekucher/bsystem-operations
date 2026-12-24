@@ -158,6 +158,7 @@ const envSchema = z.object({
   SLACK_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
   TEAMS_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
   TELEGRAM_BOT_TOKEN: optionalPattern(/^\d+:[A-Za-z0-9_-]{30,}$/, 'must look like 123456789:AA... (issued by @BotFather)'),
+  VIBER_AUTH_TOKEN: optionalPattern(/^[A-Za-z0-9-]{20,}$/, 'must be the token from the channel\'s Developer Tools'),
   TELEGRAM_CHAT_ID: optionalPattern(/^(-?\d+|@[A-Za-z][A-Za-z0-9_]{3,})$/, 'must be a numeric chat id or @channelname'),
   OFFLINE_CHECK_INTERVAL_MINUTES: positiveInt(5),
   GIT_SHA: z.preprocess((value) => (value === undefined || value === '' ? 'unknown' : value), z.string().min(1)),
@@ -205,6 +206,9 @@ function alertTargetsFrom(parsed: RawEnv): AlertTargets {
   }
   if (parsed.TEAMS_ALERTS_WEBHOOK_URL) {
     targets.teams = { url: parsed.TEAMS_ALERTS_WEBHOOK_URL };
+  }
+  if (parsed.VIBER_AUTH_TOKEN) {
+    targets.viber = { authToken: parsed.VIBER_AUTH_TOKEN };
   }
   return targets;
 }
