@@ -1,5 +1,5 @@
 import type { IconTier } from './icons';
-import type { ServerStatus, Severity, StateKey } from './types';
+import type { ServerStatus, ServiceStatusEntry, Severity, StateKey } from './types';
 
 // Дашборд призначений для операторів — увесь текст, що потрапляє на
 // екран (не лише статичні написи, а й значення enum-полів з бекенду),
@@ -65,31 +65,38 @@ export function onlineLabel(isOnline: boolean): string {
   return isOnline ? "на зв'язку" : "немає зв'язку";
 }
 
+export const OFF_HOURS_LABEL = 'вимкнено, сервер робочого часу';
+
+export function serverProfileLabel(profile: string | null | undefined): string {
+  return profile === 'working-hours' ? 'робочого часу' : 'цілодобовий';
+}
+
 export const NEVER_HEARTBEAT_LABEL = 'ще не було сигналу';
 
-export function serviceStateLabel(state: string): string {
-  switch (state) {
+export function serviceStateLabel({ status, startMode }: ServiceStatusEntry): string {
+  switch (status) {
     case 'running':
       return 'працює';
     case 'stopped':
-      return 'зупинена';
+      if (startMode === 'Disabled') {
+        return 'вимкнено навмисно';
+      }
+      return startMode ? 'зупинена' : 'зупинена, тип запуску невідомий';
     default:
       return 'невідомо';
   }
 }
 
-// Зупинена служба — попередження, а не збій: агент не передає, чи її
-// вимкнено навмисно (тип запуску Disabled). Якщо зупинка справді
-// проблемна, сама перевірка стану приходить із помилкою.
-export function serviceStateTier(state: string): IconTier {
-  switch (state) {
-    case 'running':
-      return 'success';
-    case 'stopped':
-      return 'warning';
-    default:
-      return 'pending';
+// Disabled — так адміністратор позначає службу, яка працювати не має.
+// Без типу запуску тривоги немає, лише попередження: причина невідома.
+export function serviceStateTier({ status, startMode }: ServiceStatusEntry): IconTier {
+  if (status === 'running') {
+    return 'success';
   }
+  if (status !== 'stopped' || startMode === 'Disabled') {
+    return 'pending';
+  }
+  return startMode ? 'critical' : 'warning';
 }
 
 // Component-теги, які реальні агенти (BRAVO.Archive/Maintenance/Health)

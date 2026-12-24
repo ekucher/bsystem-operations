@@ -171,13 +171,14 @@ describe('App', () => {
         ? jsonResponse({ username: 'viewer', role: 'viewer' })
         : jsonResponse({
             servers: [
+              { ...base, id: 'c', hostname: 'SRV-03', bravo_version: '5.3.0', backupOverdue: false, services: null, isOnline: false, connection: 'off-hours', server_profile: 'working-hours' },
               { ...base, id: 'a', hostname: 'SRV-01', bravo_version: '5.3.0', backupOverdue: false, services: null },
               {
                 ...base, id: 'b', hostname: 'SRV-02', bravo_version: null, backupOverdue: true,
                 services: { items: [{ name: 'BRAVO', status: 'stopped' }], reportedAt: '2026-01-02T00:00:00.000Z' },
               },
             ],
-            heartbeatExpectedIntervalMinutes: 240, heartbeatMissedThreshold: 2, backupOverdueHours: 30,
+            heartbeatExpectedIntervalMinutes: 60, heartbeatMissedThreshold: 2, backupOverdueHours: 30,
           })));
     render(<App />);
     await waitFor(() => screen.getByText('SRV-01'));
@@ -187,11 +188,22 @@ describe('App', () => {
     expect(first).toHaveTextContent('Бекап прострочено');
     expect(first).toHaveTextContent('BRAVO: зупинена');
     expect(first).toHaveTextContent('невідома');
+    expect(screen.getByRole('contentinfo')).toHaveTextContent(/BSYSTEM Operations \d+\.\d+\.\d+/);
     expect(second).toHaveTextContent('зауважень немає');
     expect(second).toHaveTextContent('5.3.0');
 
+    const offHours = screen.getAllByRole('row')[3];
+    expect(offHours).toHaveTextContent('SRV-03');
+    expect(offHours).toHaveTextContent('вимкнено, сервер робочого часу');
+    expect(offHours).not.toHaveTextContent("немає зв'язку");
+    expect(screen.getByText("немає зв'язку").previousSibling).toHaveTextContent('0');
+
     await userEvent.selectOptions(screen.getByLabelText('Статус'), 'attention');
     expect(screen.queryByText('SRV-01')).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Режим'), 'working-hours');
+    await userEvent.selectOptions(screen.getByLabelText('Статус'), 'all');
+    expect(screen.getByText('SRV-03')).toBeInTheDocument();
+    expect(screen.queryByText('SRV-02')).not.toBeInTheDocument();
   });
 
   it('shows polling copy that matches the actual 30s refresh interval (F4)', async () => {

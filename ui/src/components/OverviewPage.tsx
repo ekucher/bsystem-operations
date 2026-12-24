@@ -7,6 +7,7 @@ import { formatShortTime, formatTimestamp } from '../time';
 import {
   CATEGORY_LABELS,
   NEVER_HEARTBEAT_LABEL,
+  OFF_HOURS_LABEL,
   onlineLabel,
   pillClassForTier,
   serverStatusLabel,
@@ -44,6 +45,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
   const [sortKey, setSortKey] = useState<SortKey>('attention');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [productFilter, setProductFilter] = useState<'all' | 'LIMS' | 'VETOFFICE'>('all');
+  const [profileFilter, setProfileFilter] = useState<'all' | 'always-on' | 'working-hours'>('all');
   const [backupFilter, setBackupFilter] = useState<CategoryFilter>('all');
   const [maintenanceFilter, setMaintenanceFilter] = useState<CategoryFilter>('all');
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -83,6 +85,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
         statusFilter === 'all' || (statusFilter === 'attention' ? needsAttention(s) : s.status === statusFilter),
       )
       .filter((s) => productFilter === 'all' || s.product_type === productFilter)
+      .filter((s) => profileFilter === 'all' || (s.server_profile ?? 'always-on') === profileFilter)
       .filter((s) => matchesCategoryFilter(s.latestByCategory.backup?.severity, backupFilter))
       .filter((s) => matchesCategoryFilter(s.latestByCategory.maintenance?.severity, maintenanceFilter))
       .slice()
@@ -98,7 +101,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
         const bv = b[sortKey] ?? '';
         return String(av).localeCompare(String(bv), 'uk');
       });
-  }, [servers, sortKey, statusFilter, productFilter, backupFilter, maintenanceFilter]);
+  }, [servers, sortKey, statusFilter, productFilter, profileFilter, backupFilter, maintenanceFilter]);
 
   const counters = useMemo(() => {
     if (!servers) {
@@ -107,7 +110,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
     return {
       total: servers.length,
       attention: servers.filter(needsAttention).length,
-      offline: servers.filter((s) => s.status === 'approved' && !s.isOnline).length,
+      offline: servers.filter((s) => s.status === 'approved' && !s.isOnline && s.connection !== 'off-hours').length,
       overdue: servers.filter((s) => s.backupOverdue).length,
       pending: servers.filter((s) => s.status === 'pending').length,
     };
@@ -216,6 +219,18 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
           </select>
         </div>
         <div className="field-inline">
+          <label htmlFor="profile-select">Режим</label>
+          <select
+            id="profile-select"
+            value={profileFilter}
+            onChange={(e) => setProfileFilter(e.target.value as typeof profileFilter)}
+          >
+            <option value="all">усі</option>
+            <option value="always-on">цілодобові</option>
+            <option value="working-hours">робочого часу</option>
+          </select>
+        </div>
+        <div className="field-inline">
           <label htmlFor="backup-select">{CATEGORY_LABELS.backup}</label>
           <select id="backup-select" value={backupFilter} onChange={(e) => setBackupFilter(e.target.value as CategoryFilter)}>
             <option value="all">усі</option>
@@ -272,7 +287,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
               {filtered.map((server) => {
                 const staleLevel =
                   server.status === 'approved'
-                    ? computeStaleLevel(server.last_seen_at, server.isOnline, heartbeatConfig)
+                    ? computeStaleLevel(server.last_seen_at, server.isOnline || server.connection === 'off-hours', heartbeatConfig)
                     : 'ok';
                 const reasons = attentionReasons(server);
                 return (
@@ -295,6 +310,8 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
                             </li>
                           ))}
                         </ul>
+                      ) : server.status === 'approved' && server.connection === 'off-hours' ? (
+                        <span className="muted">{OFF_HOURS_LABEL}</span>
                       ) : server.status === 'approved' ? (
                         <span className="reason-ok">
                           <IconSuccess />

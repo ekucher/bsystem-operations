@@ -9,9 +9,11 @@ import {
   formatDetailValue,
   humanMessage,
   NEVER_HEARTBEAT_LABEL,
+  OFF_HOURS_LABEL,
   onlineLabel,
   onlineTier,
   pillClassForTier,
+  serverProfileLabel,
   serverStatusLabel,
   serverStatusPillClass,
   serverStatusTier,
@@ -27,9 +29,11 @@ import { attentionReasons, describeProblems } from '../problems';
 import { computeStaleLevel, type HeartbeatConfig } from '../staleness';
 import { formatTimestamp } from '../time';
 import { isEventStage } from '../types';
-import type { EventPayload, ServerDetail } from '../types';
+import type { AuthUser, EventPayload, ServerDetail } from '../types';
+import ServerActions from './ServerActions';
 
 interface ServerDetailPageProps {
+  user: AuthUser;
   serverId: string;
   onBack: () => void;
   heartbeatConfig: HeartbeatConfig | null;
@@ -43,13 +47,6 @@ function parsePayload(raw: string): EventPayload {
   } catch {
     return { message: '(не вдалося розпарсити подію)' };
   }
-}
-
-// Кольори тексту/фону задаються через CSS-класи пігулок (success/
-// warning/critical/neutral) — токен --neutral-text бракує для 'pending',
-// тому іконку служби фарбуємо тим самим маппером, що й саму пігулку.
-function serviceCssColorVar(state: string): string {
-  return `var(--${pillClassForTier(serviceStateTier(state))}-text)`;
 }
 
 // Текст проблем видно одразу, без розгортання події; дублікат самого
@@ -68,7 +65,7 @@ function ProblemList({ problems, message }: { problems: string[]; message: strin
   );
 }
 
-export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: ServerDetailPageProps) {
+export default function ServerDetailPage({ user, serverId, onBack, heartbeatConfig }: ServerDetailPageProps) {
   const [detail, setDetail] = useState<ServerDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -119,8 +116,9 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
   const { server, latestByCategory, events } = detail;
   const latestServices = server.services?.items ?? [];
   const reasons = attentionReasons(server);
+  const offHours = server.connection === 'off-hours';
   const staleLevel =
-    server.status === 'approved' ? computeStaleLevel(server.last_seen_at, server.isOnline, heartbeatConfig) : 'ok';
+    server.status === 'approved' ? computeStaleLevel(server.last_seen_at, server.isOnline || offHours, heartbeatConfig) : 'ok';
   const statusTier = serverStatusTier(server.status);
 
   return (
@@ -136,15 +134,15 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
             {server.hostname} <span style={{ color: 'var(--text-faint)', fontWeight: 500 }}>({server.institution_code})</span>
           </h1>
           <p className="meta">
-            Продукт: <strong>{server.product_type}</strong> ·
+            Продукт: <strong>{server.product_type}</strong> · Режим: <strong>{serverProfileLabel(server.server_profile)}</strong> ·
             <span className={`pill pill-${serverStatusPillClass(server.status)}`}>
               <TierIcon tier={statusTier} />
               {serverStatusLabel(server.status)}
             </span>
             {server.status === 'approved' && staleLevel !== 'never' && (
-              <span className={`pill pill-${server.isOnline ? 'success' : 'offline'}`}>
+              <span className={`pill pill-${server.isOnline ? 'success' : offHours ? 'neutral' : 'offline'}`}>
                 <TierIcon tier={onlineTier(server.isOnline)} />
-                {onlineLabel(server.isOnline)}
+                {offHours ? OFF_HOURS_LABEL : onlineLabel(server.isOnline)}
               </span>
             )}
             · Останній сигнал:{' '}
@@ -168,6 +166,8 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
           </p>
         </div>
       </div>
+
+      {user.role === 'admin' && <ServerActions server={server} onChanged={refresh} />}
 
       {reasons.length > 0 && server.status === 'approved' && (
         <div className="card attention-card">
@@ -224,12 +224,12 @@ export default function ServerDetailPage({ serverId, onBack, heartbeatConfig }: 
       {latestServices.length > 0 ? (
         <div className="card">
           {latestServices.map((service) => {
-            const tier = serviceStateTier(service.status);
+            const tier = serviceStateTier(service);
             return (
               <div className="service-row" key={service.name}>
-                <TierIcon tier={tier} style={{ color: serviceCssColorVar(service.status) }} />
+                <TierIcon tier={tier} style={{ color: `var(--${pillClassForTier(tier)}-text)` }} />
                 <span className="service-name">{service.name}</span>
-                <span className={`pill pill-${pillClassForTier(tier)}`}>{serviceStateLabel(service.status)}</span>
+                <span className={`pill pill-${pillClassForTier(tier)}`}>{serviceStateLabel(service)}</span>
               </div>
             );
           })}

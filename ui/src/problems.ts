@@ -1,4 +1,4 @@
-import { exitCodeText, humanMessage, stageStatusLabel, stageTier } from './labels';
+import { exitCodeText, humanMessage, serviceStateLabel, serviceStateTier, stageStatusLabel, stageTier } from './labels';
 import { formatShortTime } from './time';
 import { isEventStage } from './types';
 import type { EventPayload, LatestCategoryStatus, ServerSummary, StateKey } from './types';
@@ -95,15 +95,23 @@ export function attentionReasons(server: ServerSummary): AttentionReason[] {
     return [];
   }
   const reasons: AttentionReason[] = [];
-  if (!server.isOnline) {
+  if (!server.isOnline && server.connection !== 'off-hours') {
     reasons.push({
       level: 'critical',
       text: server.last_seen_at
         ? `Немає зв'язку з ${formatShortTime(server.last_seen_at)}`
         : "Агент ще жодного разу не вийшов на зв'язок",
     });
-  } else if (!server.last_seen_at) {
+  } else if (!server.last_seen_at && !server.key_issue_until) {
     reasons.push({ level: 'warning', text: 'Підтверджено, чекаємо на перший сигнал агента' });
+  }
+  if (server.key_issue_until) {
+    const open = Date.parse(server.key_issue_until) > Date.now();
+    reasons.push(
+      open
+        ? { level: 'warning', text: `Чекаємо, поки агент забере ключ (до ${formatShortTime(server.key_issue_until)})` }
+        : { level: 'critical', text: 'Агент не забрав ключ вчасно: перевидайте ключ' },
+    );
   }
   if (server.backupOverdue) {
     reasons.push({
@@ -112,6 +120,12 @@ export function attentionReasons(server: ServerSummary): AttentionReason[] {
         ? `Бекап прострочено: останній успішний ${formatShortTime(server.last_backup_ok_at)}`
         : 'Бекап прострочено: жодного успішного ще не було',
     });
+  }
+  for (const service of server.services?.items ?? []) {
+    const tier = serviceStateTier(service);
+    if (tier === 'critical' || tier === 'warning') {
+      reasons.push({ level: tier, text: `Служба ${service.name}: ${serviceStateLabel(service)}` });
+    }
   }
   for (const key of ['backup', 'maintenance', 'health', 'bazaSync'] as const) {
     const reason = stateReason(key, server.latestByCategory[key]);

@@ -970,3 +970,34 @@ details[open] > .event-summary .chev {
     padding: 0 1rem;
   }
 }
+
+/* ============ Detail: admin actions ============ */
+.btn-danger {
+  border-color: var(--critical-text);
+  background: var(--critical-bg);
+  color: var(--critical-text);
+}
+.btn-danger:hover {
+  background: var(--critical-bg);
+  text-decoration: underline;
+}
+.server-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+.confirm-card {
+  max-width: 44rem;
+  padding: 1rem;
+}
+.confirm-card p {
+  margin: 0.5rem 0 0.9rem;
+}
+
+.app-footer {
+  padding: 0 1.5rem 1.5rem;
+  color: var(--text-faint);
+  font-size: 0.75rem;
+  text-align: center;
+}

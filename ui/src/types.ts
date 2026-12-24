@@ -8,6 +8,8 @@ export type UserRole = 'admin' | 'viewer';
 export interface ServiceStatusEntry {
   name: string;
   status: ServiceRunState;
+  // Немає — агент не повідомив тип запуску.
+  startMode?: 'Automatic' | 'Manual' | 'Disabled';
 }
 
 // Опційна структура всередині EventPayload.details.stages — надсилається
@@ -84,6 +86,11 @@ export interface ServerSummary {
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
   last_backup_ok_at: string | null;
+  // Не null — ключ видано або дозволено забрати, але ще не використано.
+  key_issue_until: string | null;
+  // off-hours — сервер робочого часу вимкнено, це не збій.
+  connection?: 'online' | 'off-hours' | 'offline';
+  server_profile?: string | null;
   isOnline: boolean;
   backupOverdue: boolean;
   services: ServicesSnapshot | null;

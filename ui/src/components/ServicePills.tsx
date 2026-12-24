@@ -9,12 +9,12 @@ export default function ServicePills({ services }: { services: ServicesSnapshot 
   return (
     <div className="pill-stack">
       {services.items.map((service) => {
-        const tier = serviceStateTier(service.status);
+        const tier = serviceStateTier(service);
         return (
-          <span key={service.name} className={`pill pill-${pillClassForTier(tier)}`} title={serviceStateLabel(service.status)}>
+          <span key={service.name} className={`pill pill-${pillClassForTier(tier)}`} title={serviceStateLabel(service)}>
             <TierIcon tier={tier} />
             {service.name}
-            <span className="visually-hidden">: {serviceStateLabel(service.status)}</span>
+            <span className="visually-hidden">: {serviceStateLabel(service)}</span>
           </span>
         );
       })}

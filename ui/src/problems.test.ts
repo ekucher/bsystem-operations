@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { attentionReasons, compareByAttention, describeProblems, needsAttention } from './problems';
-import type { LatestCategoryStatus, ServerSummary } from './types';
+import type { LatestCategoryStatus, ServerSummary, ServiceStatusEntry } from './types';
 
 const AT = '2026-01-02T03:04:00.000Z';
 
@@ -8,7 +8,7 @@ function server(overrides: Partial<ServerSummary> = {}): ServerSummary {
   return {
     id: 'id', institution_code: '00000000', product_type: 'LIMS', hostname: 'SRV-01', status: 'approved',
     bravo_version: null, created_at: AT, approved_at: AT, last_seen_at: AT, last_heartbeat_at: null,
-    last_backup_ok_at: AT, isOnline: true, backupOverdue: false, services: null, latestByCategory: {}, ...overrides,
+    last_backup_ok_at: AT, key_issue_until: null, isOnline: true, backupOverdue: false, services: null, latestByCategory: {}, ...overrides,
   };
 }
 
@@ -88,6 +88,33 @@ describe('порядок серверів', () => {
   it('щойно підтверджений сервер без жодного сигналу не виглядає справним', () => {
     const reasons = attentionReasons(server({ last_seen_at: null, last_backup_ok_at: null }));
     expect(reasons).toEqual([{ level: 'warning', text: 'Підтверджено, чекаємо на перший сигнал агента' }]);
+  });
+
+  it('зупинена служба — тривога, навмисно вимкнена — ні, без типу запуску — попередження', () => {
+    const withService = (item: ServiceStatusEntry) => server({ services: { items: [item], reportedAt: AT } });
+    for (const startMode of ['Automatic', 'Manual'] as const) {
+      expect(needsAttention(withService({ name: 'BRAVO', status: 'stopped', startMode }))).toBe(true);
+    }
+    expect(attentionReasons(withService({ name: 'BRAVO', status: 'stopped', startMode: 'Disabled' }))).toEqual([]);
+    expect(attentionReasons(withService({ name: 'BRAVO', status: 'running', startMode: 'Automatic' }))).toEqual([]);
+    expect(attentionReasons(withService({ name: 'BRAVO', status: 'stopped' }))).toEqual([
+      { level: 'warning', text: 'Служба BRAVO: зупинена, тип запуску невідомий' },
+    ]);
+  });
+
+  it('ключ, який агент не забрав: у межах вікна чекаємо, далі потрібна перевидача', () => {
+    const waiting = attentionReasons(server({ last_seen_at: null, key_issue_until: '2999-01-01T00:00:00.000Z' }));
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0].text).toContain('Чекаємо, поки агент забере ключ');
+    expect(attentionReasons(server({ key_issue_until: AT }))).toEqual([
+      { level: 'critical', text: 'Агент не забрав ключ вчасно: перевидайте ключ' },
+    ]);
+  });
+
+  it('вимкнений сервер робочого часу уваги не потребує', () => {
+    const off = server({ server_profile: 'working-hours', connection: 'off-hours', isOnline: false });
+    expect(attentionReasons(off)).toEqual([]);
+    expect(needsAttention({ ...off, connection: 'offline' })).toBe(true);
   });
 
   it('критичні причини стоять перед попередженнями', () => {

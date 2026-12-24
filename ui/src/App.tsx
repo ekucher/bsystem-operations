@@ -4,6 +4,7 @@ import LoginPage from './components/LoginPage';
 import OverviewPage from './components/OverviewPage';
 import ServerDetailPage from './components/ServerDetailPage';
 import ThemeToggle from './components/ThemeToggle';
+import { version } from '../package.json';
 import { IconRack } from './icons';
 import type { HeartbeatConfig } from './staleness';
 import type { AuthUser } from './types';
@@ -110,12 +111,14 @@ export default function App() {
           />
         ) : (
           <ServerDetailPage
+            user={user}
             serverId={view.serverId}
             onBack={() => setView({ name: 'overview' })}
             heartbeatConfig={heartbeatConfig}
           />
         )}
       </main>
+      <footer className="app-footer">BSYSTEM Operations {version}</footer>
     </div>
   );
 }

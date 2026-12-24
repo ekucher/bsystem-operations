@@ -88,3 +88,11 @@ export function getServer(id: string): Promise<ServerDetail> {
 export function approveServer(id: string): Promise<{ status: string }> {
   return request(`/api/v1/admin/servers/${id}/approve`, { method: 'POST' });
 }
+
+export function reissueServerKey(id: string): Promise<{ status: string }> {
+  return request(`/api/v1/admin/servers/${id}/reissue`, { method: 'POST' });
+}
+
+export function revokeServer(id: string): Promise<{ status: string }> {
+  return request(`/api/v1/admin/servers/${id}/revoke`, { method: 'POST' });
+}
