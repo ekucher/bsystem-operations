@@ -6,6 +6,8 @@ build/
 *.log
 .DS_Store
 coverage/
+# Копії deploy/backup.sh: у них секрети.
+backups/
 data/
 *.sqlite3
 *.sqlite3-wal

@@ -81,10 +81,17 @@ function positiveInt(defaultValue: number) {
   }, z.number().finite('must be a finite number').int('must be a whole number').positive('must be greater than 0'));
 }
 
-function optionalNonEmptyString() {
+// Секрет спільний для всіх серверів і відкриває реєстрацію, тож заглушка
+// з прикладу чи короткий рядок — помилка запуску, а не робоче значення.
+function optionalBootstrapSecret() {
+  const hint = 'generate one with `openssl rand -hex 32`';
   return z.preprocess(
     (value) => (value === '' ? undefined : value),
-    z.string().min(1, 'must not be empty').optional(),
+    z
+      .string()
+      .refine((value) => value !== 'change-me', { message: `must not be the placeholder "change-me" — ${hint}`, abort: true })
+      .min(32, `must be at least 32 characters long — ${hint}`)
+      .optional(),
   );
 }
 
@@ -117,7 +124,7 @@ const envSchema = z.object({
   // No default on purpose: enrollment routes (see routes/enroll.ts +
   // crypto.ts's secretsMatch) fail closed when this is undefined, rather
   // than accepting an empty string as a valid secret.
-  OPERATIONS_BOOTSTRAP_SECRET: optionalNonEmptyString(),
+  OPERATIONS_BOOTSTRAP_SECRET: optionalBootstrapSecret(),
   EVENT_RETENTION_DAYS: positiveInt(90),
   // Matches the BRAVO-Toolkit agent side decision (Q20): 2 consecutive
   // missed heartbeats mark a server offline.

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, approveServer, listServers } from '../api';
+import { ApiError, approveServer, listServers, SERVERS_TIMEOUT_MS } from '../api';
 import { IconCritical, IconPending, IconRack, IconRefresh, IconSkipped, IconSuccess, IconWarning, TierIcon } from '../icons';
 import ServicePills from './ServicePills';
-import { attentionReasons, compareByAttention, needsAttention } from '../problems';
+import { attentionReasons, compareByAttention, needsAttention, staleAfterHours } from '../problems';
 import { formatShortTime, formatTimestamp } from '../time';
 import {
   CATEGORY_LABELS,
@@ -29,6 +29,15 @@ type CategoryFilter = 'all' | Severity | 'none';
 
 const POLL_INTERVAL_MS = 30_000;
 
+function pollFailureText(err: unknown): string {
+  if ((err as { name?: unknown } | null)?.name === 'AbortError') {
+    return `сервер dashboard не відповів за ${SERVERS_TIMEOUT_MS / 1000} секунд`;
+  }
+  return err instanceof ApiError
+    ? `сервер dashboard відповів помилкою (HTTP ${err.status})`
+    : "немає з'єднання із сервером dashboard";
+}
+
 function matchesCategoryFilter(entrySeverity: Severity | undefined, filter: CategoryFilter): boolean {
   if (filter === 'all') {
     return true;
@@ -42,6 +51,8 @@ function matchesCategoryFilter(entrySeverity: Severity | undefined, filter: Cate
 export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: OverviewPageProps) {
   const [servers, setServers] = useState<ServerSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('attention');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [productFilter, setProductFilter] = useState<'all' | 'LIMS' | 'VETOFFICE'>('all');
@@ -57,6 +68,8 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
       .then((res) => {
         setServers(res.servers);
         setError(null);
+        setPollError(null);
+        setUpdatedAt(new Date().toISOString());
         const config: HeartbeatConfig = {
           expectedMinutes: res.heartbeatExpectedIntervalMinutes,
           missedThreshold: res.heartbeatMissedThreshold,
@@ -66,7 +79,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
         onHeartbeatConfig(config);
       })
       .catch((err: unknown) => {
-        setError(err instanceof ApiError ? err.message : 'Не вдалося завантажити список серверів.');
+        setPollError(pollFailureText(err));
       });
   }, [onHeartbeatConfig]);
 
@@ -262,6 +275,15 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
         </button>
       </div>
 
+      {pollError && (
+        <p role="alert" className="form-error">
+          Не вдалося оновити список: {pollError}.{' '}
+          {updatedAt
+            ? `Дані на екрані можуть бути застарілими. Останнє успішне оновлення: ${formatTimestamp(updatedAt)}.`
+            : 'Список ще жодного разу не отримано.'}
+        </p>
+      )}
+
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -353,7 +375,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
                       );
                     })}
                     <td>
-                      <ServicePills services={server.services} />
+                      <ServicePills services={server.services} staleAfterHours={staleAfterHours(server)} />
                     </td>
                     <td className="cell-meta">{server.bravo_version ?? <span className="muted">невідома</span>}</td>
                     <td className="cell-meta">
@@ -389,7 +411,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
           </table>
         </div>
       </div>
-      {!servers && !error && <p className="muted">Завантаження...</p>}
+      {!servers && !pollError && <p className="muted">Завантаження...</p>}
     </section>
   );
 }

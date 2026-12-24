@@ -124,6 +124,7 @@ paths:
               properties:
                 username:
                   type: string
+                  maxLength: 255
                 password:
                   type: string
       responses:
@@ -194,10 +195,12 @@ paths:
                   format: uuid
                 institutionCode:
                   type: string
+                  maxLength: 255
                 productType:
                   $ref: '#/components/schemas/ProductType'
                 hostname:
                   type: string
+                  maxLength: 255
       responses:
         '202':
           description: >
@@ -205,7 +208,7 @@ paths:
             ідемпотентно: повторний виклик з ТИМ САМИМ X-Enrollment-Claim
             (той, що агент вже згенерував і зберіг локально — це і є
             recovery-шлях після втраченої відповіді, A7) оновлює
-            hostname/institutionCode без жодної мутації claim (нічого
+            hostname/institutionCode/productType без жодної мутації claim (нічого
             перевидавати — сервер його ніколи не генерував). Claim більше
             НЕ повертається в тілі відповіді — агент вже ним володіє.
             Після approve/revoke ідентичність більше не мутується через
@@ -366,6 +369,7 @@ paths:
               properties:
                 reason:
                   type: string
+                  maxLength: 1000
       responses:
         '200':
           description: Revoked
@@ -408,6 +412,7 @@ paths:
               properties:
                 reason:
                   type: string
+                  maxLength: 1000
       responses:
         '200':
           description: '{ status: "approved" }'

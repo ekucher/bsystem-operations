@@ -100,7 +100,11 @@ export function serviceStateTier({ status, startMode }: ServiceStatusEntry): Ico
   if (status === 'running') {
     return 'success';
   }
-  if (status !== 'stopped' || startMode === 'Disabled') {
+  // Невідомий стан не є справним.
+  if (status !== 'stopped') {
+    return 'warning';
+  }
+  if (startMode === 'Disabled') {
     return 'pending';
   }
   return startMode ? 'critical' : 'warning';

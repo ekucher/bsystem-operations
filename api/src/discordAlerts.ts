@@ -24,6 +24,18 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Discord відхиляє content понад 2000 символів (400) — таке сповіщення
+// повторювалося б щотику й ніколи не дійшло.
+const MAX_CONTENT_LENGTH = 2000;
+
+function truncateContent(content: string): string {
+  if (content.length <= MAX_CONTENT_LENGTH) {
+    return content;
+  }
+  // Не розрізати сурогатну пару навпіл.
+  return `${content.slice(0, MAX_CONTENT_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+}
+
 async function postAlert(webhookUrl: string, content: string): Promise<Response> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -37,7 +49,7 @@ async function postAlert(webhookUrl: string, content: string): Promise<Response>
       // all mention parsing means a hostname or payload string that
       // happens to look like `@everyone`/a role mention can never actually
       // ping anyone in the alerts channel.
-      body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ content: truncateContent(content), allowed_mentions: { parse: [] } }),
       signal: controller.signal,
     });
   } finally {

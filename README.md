@@ -52,8 +52,8 @@ compose up` одразу відмовиться стартувати (`variable 
 автоматично) — там `COOKIE_SECURE=false` і закоментований прямий
 host-порт для API.
 
-`docker compose up --build -d` піднімає `ui` на `:8082` — це єдина
-опублікована на хост адреса за замовчуванням: nginx (`ui`) проксіює
+`docker compose up --build -d` піднімає `ui` на `127.0.0.1:8082` (лише з
+цієї машини) — це єдина опублікована на хост адреса за замовчуванням: nginx (`ui`) проксіює
 `/api/*` до `api`-сервіса напряму по внутрішній Docker-мережі
 (`api:8080`), тож API в базовому `docker-compose.yml` не публікує порт
 на хост. Прямий доступ до API з хоста (curl/Postman, в обхід nginx) —
@@ -61,7 +61,9 @@ host-порт для API.
 `docker-compose.override.yml.example`. Перший обліковий запис у щойно
 піднятому контейнері створюється скомпільованим CLI (не `npm run`, якого
 немає в production-образі): `docker compose exec api node
-dist/cli/create-admin.js --username <ім'я> --password <пароль> --role admin`.
+dist/cli/create-admin.js --username <ім'я> --role admin` (пароль команда
+запитає). Зміна пароля, вимкнення й перелік записів —
+[`docs/deployment.md`](docs/deployment.md#облікові-записи).
 
 Окремо `api/` без Docker — `api/.env.example` → `.env`, потім
 `npm run dev --workspace=api`. Перший обліковий запис створюється окремо
@@ -114,13 +116,19 @@ dist/cli/create-admin.js --username <ім'я> --password <пароль> --role a
   архівації (повна копія, код 0 або 10) і чи минуло від нього понад
   `BACKUP_OVERDUE_HOURS`;
 - `services` — останній відомий знімок служб і його час; зупинена служба
-  потребує уваги, якщо її тип запуску (`startMode`) не `Disabled`;
+  потребує уваги, якщо її тип запуску (`startMode`) не `Disabled`; невідомий
+  стан служби — попередження;
 - `latestByCategory` — останній стан `backup`, `bazaSync`, `maintenance`,
   `health`. Агент надсилає синхронізацію BAZA теж як `category=backup`;
   API розділяє їх полем `events.stream`, щоб успішна синхронізація не
   приховувала провалений нічний бекап.
 
- Історія подій зберігається
+Огляд також попереджає, коли сервер на зв'язку, а перевірка стану старша
+за 26 год чи обслуговування — за 50 год (для `working-hours` — 80 год), і
+позначає застарілий знімок служб. Синхронізацію BAZA так не перевіряють: її
+можна вимкнути.
+
+Історія подій зберігається
 90 днів (`EVENT_RETENTION_DAYS`), старіші видаляються фоновою задачею.
 
 ## Автентифікація (Etap 3)
@@ -137,8 +145,12 @@ Self-registration відсутня навмисно. Перший (і будь-�
 обліковий запис створюється CLI:
 
 ```bash
-npm run create-admin --workspace=api -- --username <ім'я> --password <пароль> [--role admin|viewer]
+npm run create-admin --workspace=api -- --username <ім'я> [--role admin|viewer]
 ```
+
+Пароль команда запитає. Далі запис обслуговує `manage-user`:
+`set-password <ім'я>`, `disable <ім'я>`, `list`; перші дві завершують сесії
+запису.
 
 Пароль зберігається як `scrypt`-хеш (`node:crypto`, без зовнішніх
 залежностей). Сесія живе `SESSION_TTL_HOURS` (дефолт 24) і завжди
@@ -200,7 +212,9 @@ alerts-канал через `DISCORD_ALERTS_WEBHOOK_URL` при переход�
 gitleaks secret-scanning, і реальний наскрізний `docker compose`-прогін
 (build обох образів, fail-closed перевірка без
 `OPERATIONS_BOOTSTRAP_SECRET`, login → `/auth/me` → `/admin/servers` →
-logout). Усі пʼять job'ів обов'язкові для merge у `main` — гілка захищена
+logout), відновлення бази з копії (`docker-restore`) і TLS-проксі
+локальної мережі (`docker-lan`). Обов'язкові для merge у `main` перші пʼять
+job'ів — гілка захищена
 (`docs/REPOSITORY_GOVERNANCE.md` — деталі й спосіб змінити/перевірити).
 `SECURITY.md` — як повідомити про вразливість.
 

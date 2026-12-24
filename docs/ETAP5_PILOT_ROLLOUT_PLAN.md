@@ -70,7 +70,7 @@ rollback.
       `OFFLINE_CHECK_INTERVAL_MINUTES`.
 - [ ] `docker-compose up -d` (api + ui), перевірити `GET /health`.
 - [ ] Створити перший обліковий запис:
-      `npm run create-admin --workspace=api -- --username <ім'я> --password <пароль> --role admin`.
+      `npm run create-admin --workspace=api -- --username <ім'я> --role admin`.
 - [ ] Увійти в UI, підтвердити login/logout працюють з реальним
       TLS-сертифікатом (cookie `Secure` не блокує сесію).
 - [ ] Задокументувати механізм backup БД (відкрите рішення №5) —

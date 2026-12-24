@@ -66,15 +66,21 @@ export const EventPayload = z.object({
 });
 export type EventPayload = z.infer<typeof EventPayload>;
 
+// Межі довжини рядків, що потрапляють у базу, огляд і сповіщення. 255 —
+// найдовше доменне ім'я Windows; агент шле COMPUTERNAME.
+const MAX_NAME_LENGTH = 255;
+const MAX_REASON_LENGTH = 1000;
+export const Username = z.string().min(1).max(MAX_NAME_LENGTH);
+
 // D2 (agent-enrollment hardening): the bootstrap secret travels ONLY as
 // the X-Bootstrap-Secret header now, for both POST /enroll and
 // GET /enroll/:serverId — one canonical transport for one credential,
 // instead of the body-vs-header split this schema used to encode.
 export const EnrollRequest = z.object({
   serverId: z.string().uuid(),
-  institutionCode: z.string().min(1),
+  institutionCode: z.string().min(1).max(MAX_NAME_LENGTH),
   productType: ProductType,
-  hostname: z.string().min(1),
+  hostname: z.string().min(1).max(MAX_NAME_LENGTH),
 });
 export type EnrollRequest = z.infer<typeof EnrollRequest>;
 
@@ -135,7 +141,7 @@ export const UserRole = z.enum(['admin', 'viewer']);
 export type UserRole = z.infer<typeof UserRole>;
 
 export const LoginRequest = z.object({
-  username: z.string().min(1),
+  username: Username,
   password: z.string().min(1),
 });
 export type LoginRequest = z.infer<typeof LoginRequest>;
@@ -173,12 +179,12 @@ export type AdminActionType = z.infer<typeof AdminActionType>;
 
 // Optional free-text reason attached to a revoke/reissue admin action.
 export const RevokeRequest = z.object({
-  reason: z.string().min(1).optional(),
+  reason: z.string().min(1).max(MAX_REASON_LENGTH).optional(),
 });
 export type RevokeRequest = z.infer<typeof RevokeRequest>;
 
 export const ReissueRequest = z.object({
-  reason: z.string().min(1).optional(),
+  reason: z.string().min(1).max(MAX_REASON_LENGTH).optional(),
 });
 export type ReissueRequest = z.infer<typeof ReissueRequest>;
 

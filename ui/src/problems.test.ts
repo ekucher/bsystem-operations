@@ -7,7 +7,7 @@ const AT = '2026-01-02T03:04:00.000Z';
 function server(overrides: Partial<ServerSummary> = {}): ServerSummary {
   return {
     id: 'id', institution_code: '00000000', product_type: 'LIMS', hostname: 'SRV-01', status: 'approved',
-    bravo_version: null, created_at: AT, approved_at: AT, last_seen_at: AT, last_heartbeat_at: null,
+    bravo_version: null, created_at: AT, approved_at: new Date().toISOString(), last_seen_at: AT, last_heartbeat_at: null,
     last_backup_ok_at: AT, key_issue_until: null, isOnline: true, backupOverdue: false, services: null, latestByCategory: {}, ...overrides,
   };
 }
@@ -125,5 +125,53 @@ describe('порядок серверів', () => {
     }));
     expect(reasons.map((r) => r.level)).toEqual(['critical', 'warning']);
     expect(reasons[0].text).toContain('жодного успішного');
+  });
+});
+
+describe('вік даних', () => {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const at = (hours: number): LatestCategoryStatus => ({ ...entry('SUCCESS', { message: 'm' }), occurredAt: ago(hours) });
+  const connected = (overrides: Partial<ServerSummary>) => server({ approved_at: ago(1000), ...overrides });
+  const texts = (s: ServerSummary) => attentionReasons(s).map((r) => `${r.level} ${r.text}`);
+
+  it('перевірка стану старша за 26 год, обслуговування — за 50 год', () => {
+    expect(texts(connected({ latestByCategory: { health: at(25), maintenance: at(49) } }))).toEqual([]);
+    const reasons = texts(connected({ latestByCategory: { health: at(27), maintenance: at(51) } }));
+    expect(reasons).toHaveLength(2);
+    expect(reasons[0]).toMatch(/^warning Перевірка стану: немає свіжих даних з \d/);
+    expect(reasons[1]).toMatch(/^warning Обслуговування: немає свіжих даних з \d/);
+  });
+
+  it('подій не було — «ще не надходило», але лише після порога від підключення', () => {
+    expect(texts(connected({}))).toEqual([
+      'warning Перевірка стану: ще не надходило',
+      'warning Обслуговування: ще не надходило',
+    ]);
+    expect(texts(server({ approved_at: ago(25) }))).toEqual([]);
+    expect(texts(server({ approved_at: ago(27) }))).toEqual(['warning Перевірка стану: ще не надходило']);
+  });
+
+  it('сервер робочого часу: 80 год', () => {
+    const profile = { server_profile: 'working-hours' };
+    expect(texts(connected({ ...profile, latestByCategory: { health: at(79), maintenance: at(79) } }))).toEqual([]);
+    expect(texts(connected({ ...profile, latestByCategory: { health: at(81), maintenance: at(81) } }))).toHaveLength(2);
+  });
+
+  it('без зв’язку вік не перевіряється, BAZA — ніколи', () => {
+    expect(texts(connected({ isOnline: false, connection: 'off-hours' }))).toEqual([]);
+    expect(texts(connected({ latestByCategory: { health: at(1), maintenance: at(1), bazaSync: at(500) } }))).toEqual([]);
+  });
+
+  it('дата з іншого року показується з роком', () => {
+    const [reason] = texts(connected({ latestByCategory: { health: { ...at(1), occurredAt: '2020-03-05T10:00:00.000Z' }, maintenance: at(1) } }));
+    expect(reason).toContain('05.03.2020');
+  });
+
+  it('невідомий стан служби — попередження', () => {
+    for (const status of ['unknown', 'paused'] as const) {
+      const item = { name: 'BRAVO', status, startMode: 'Automatic' } as unknown as ServiceStatusEntry;
+      expect(attentionReasons(server({ services: { items: [item], reportedAt: AT } })))
+        .toEqual([{ level: 'warning', text: 'Служба BRAVO: невідомо' }]);
+    }
   });
 });

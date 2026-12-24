@@ -12,6 +12,12 @@ export interface OfflineTransition {
   kind: 'went-offline' | 'recovered';
 }
 
+// «Знову онлайн» — лише за справжнім сигналом сервера після сповіщення:
+// стан online дає й саме підтвердження (approved_at).
+function signalledSince(server: ServerRow, since: string): boolean {
+  return server.last_seen_at !== null && Date.parse(server.last_seen_at) > Date.parse(since);
+}
+
 export function computeOfflineTransitions(
   servers: ServerRow[],
   now: Date,
@@ -28,7 +34,7 @@ export function computeOfflineTransitions(
     const connection = connectionState(server, now, config);
     if (connection === 'offline' && !server.offline_alerted_at) {
       transitions.push({ server, kind: 'went-offline' });
-    } else if (connection === 'online' && server.offline_alerted_at) {
+    } else if (connection === 'online' && server.offline_alerted_at && signalledSince(server, server.offline_alerted_at)) {
       transitions.push({ server, kind: 'recovered' });
     }
   }

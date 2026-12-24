@@ -3,7 +3,7 @@ import { ConfigError, loadConfig } from './config.js';
 
 function baseEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
-    OPERATIONS_BOOTSTRAP_SECRET: 'a-real-secret',
+    OPERATIONS_BOOTSTRAP_SECRET: 'a-real-secret-of-at-least-32-chars',
     ...overrides,
   } as NodeJS.ProcessEnv;
 }
@@ -27,7 +27,7 @@ describe('loadConfig — valid input', () => {
       offlineCheckIntervalMinutes: 5,
       gitSha: 'unknown',
     });
-    expect(config.bootstrapSecret).toBe('a-real-secret');
+    expect(config.bootstrapSecret).toBe('a-real-secret-of-at-least-32-chars');
     expect(config.discordAlertsWebhookUrl).toBeUndefined();
   });
 

@@ -77,8 +77,16 @@ export interface ServersOverviewResponse {
   backupOverdueHours: number;
 }
 
+export const SERVERS_TIMEOUT_MS = 20_000;
+
+// Без обмеження запит, що завис, лишав би на екрані старі дані без жодної
+// ознаки.
 export function listServers(): Promise<ServersOverviewResponse> {
-  return request('/api/v1/admin/servers');
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), SERVERS_TIMEOUT_MS);
+  return request<ServersOverviewResponse>('/api/v1/admin/servers', { signal: controller.signal }).finally(() =>
+    window.clearTimeout(timer),
+  );
 }
 
 export function getServer(id: string): Promise<ServerDetail> {

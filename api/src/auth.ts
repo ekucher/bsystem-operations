@@ -186,6 +186,25 @@ export class LoginAttemptLimiter {
     return remaining > 0 ? remaining : 0;
   }
 
+  // Спроба рахується невдалою ще до перевірки пароля: інакше паралельні
+  // запити всі проходять msUntilAllowed, поки триває scrypt. Повернена
+  // функція знімає саме цю спробу, якщо вхід виявився успішним.
+  reserve(username: string, ip: string): () => void {
+    const key = this.keyOf(username, ip);
+    const before = this.attempts.get(key)?.blockedUntil ?? 0;
+    this.recordFailure(username, ip);
+    const record = this.attempts.get(key)!;
+    const after = record.blockedUntil;
+    return () => {
+      record.failures -= 1;
+      if (record.failures <= this.maxAttempts) {
+        record.blockedUntil = 0;
+      } else if (record.blockedUntil === after) {
+        record.blockedUntil = before;
+      }
+    };
+  }
+
   // Exponential backoff past the threshold: the (threshold+1)th failure
   // blocks for one window, the next for two windows, then four, capped
   // so a persistent attacker can't wedge a key out indefinitely.

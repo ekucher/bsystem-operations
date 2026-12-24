@@ -1,6 +1,8 @@
 # Розгортання й оновлення BSYSTEM Operations
 
-Команди — для Linux-хоста з Docker Compose, з кореня репозиторію.
+Команди — для Linux-хоста з Docker Compose, з кореня репозиторію, від
+користувача з групи `docker`. Каталоги з ключем і копіями доступні лише
+root, тому команди для них наведено з `sudo`.
 
 ## Перше розгортання
 
@@ -9,13 +11,14 @@
    ```bash
    cp .env.example .env && chmod 600 .env
    openssl rand -hex 32   # значення для OPERATIONS_BOOTSTRAP_SECRET
+   nano .env
    ```
 
    Обов'язково задайте в `.env`:
 
    | Змінна | Значення |
    |---|---|
-   | `OPERATIONS_BOOTSTRAP_SECRET` | випадковий секрет із команди вище |
+   | `OPERATIONS_BOOTSTRAP_SECRET` | випадковий секрет із команди вище; `change-me` і значення, коротше за 32 символи, API не прийме |
    | `COMPOSE_FILE` | `docker-compose.yml:docker-compose.lan.yml` — вмикає TLS-проксі |
    | `OPERATIONS_LAN_IP` | статична IPv4-адреса цієї машини, наприклад `192.0.2.10` |
 
@@ -42,19 +45,30 @@
    export GIT_SHA=$(git rev-parse --short HEAD)
    docker compose up -d --build
    docker compose ps          # api, ui, tls працюють; назовні лише 443
-   curl --cacert deploy/lan/ca/root.crt https://192.0.2.10/api/v1/auth/me   # {"error":"unauthorized"}
+   sudo curl --cacert deploy/lan/ca/root.crt https://192.0.2.10/api/v1/auth/me   # {"error":"unauthorized"}
    docker compose exec api wget -qO- http://127.0.0.1:8080/ready
    ```
 
 4. Створіть облікові записи: `admin` підтверджує сервери, `viewer` лише
-   переглядає. Без `--password` команда запитає пароль сама, і він не
-   лишиться в історії оболонки:
+   переглядає. Пароль команда запитає сама (двічі):
 
    ```bash
    docker compose exec api node dist/cli/create-admin.js --username <ім'я> --role admin
    ```
 
 5. Увімкніть щоденний backup бази (розділ нижче).
+
+## Облікові записи
+
+```bash
+docker compose exec api node dist/cli/create-admin.js --username <ім'я> --role viewer
+docker compose exec api node dist/cli/manage-user.js list
+docker compose exec api node dist/cli/manage-user.js set-password <ім'я>   # пароль запитає
+docker compose exec api node dist/cli/manage-user.js disable <ім'я>
+```
+
+`set-password` і `disable` одразу завершують усі сесії цього запису.
+Останнього активного адміністратора вимкнути не можна.
 
 ## Сертифікати
 
@@ -81,7 +95,14 @@ DNS-ім'я.
 
 ### Встановити на Windows
 
-Скопіюйте `deploy/lan/ca/root.crt` на машину й виконайте в PowerShell від
+Каталог `deploy/lan/ca` доступний лише root, тому для копіювання спершу
+зробіть копію сертифіката (це не секрет) у домашньому каталозі:
+
+```bash
+sudo cat deploy/lan/ca/root.crt > ~/root.crt
+```
+
+Перенесіть `root.crt` на машину й виконайте в PowerShell від
 адміністратора:
 
 ```powershell
@@ -112,13 +133,13 @@ Edge і Chrome користуються тим самим сховищем; Fire
   `docker volume rm <проєкт>_caddy-data` (точна назва — у
   `docker volume ls`) і `docker compose up -d`.
 - **Кореневий** діє 10 років. Строк:
-  `openssl x509 -in deploy/lan/ca/root.crt -noout -enddate`.
+  `sudo openssl x509 -in deploy/lan/ca/root.crt -noout -enddate`.
 - **Зміна IP-адреси в тій самій підмережі** — змініть `OPERATIONS_LAN_IP`,
   виконайте `docker compose up -d` і оновіть `ApiBaseUrl` на серверах.
   Якщо в `ApiBaseUrl` стоїть DNS-ім'я, досить змінити запис у DNS.
 - **Інша підмережа чи ім'я або витік `root.key`** — потрібен новий
   кореневий сертифікат: перенесіть старий каталог `deploy/lan/ca` в інше
-  місце, повторіть `create-ca.sh`, видаліть том `caddy-data`, як вище, і
+  місце (`sudo mv deploy/lan/ca /root/operations-ca.old`), повторіть `create-ca.sh`, видаліть том `caddy-data`, як вище, і
   встановіть новий `root.crt` на всі машини. Старий видаліть:
   `Remove-Item Cert:\LocalMachine\Root\<відбиток>`.
 
@@ -127,7 +148,10 @@ Edge і Chrome користуються тим самим сховищем; Fire
 Якщо домен і проксі вже є, не вмикайте `docker-compose.lan.yml`: задайте
 `TRUST_PROXY_HOPS=2` і спрямуйте проксі на `http://127.0.0.1:8082`. Він має
 передавати незмінений `Host` і додавати адресу клієнта в
-`X-Forwarded-For`. Порт `8082` закрийте від мережі: він без шифрування.
+`X-Forwarded-For`. Порт `8082` без шифрування, тому відкритий лише для самої
+машини: проксі має працювати на ній же. Не дозволяйте проксі писати в
+журнал заголовки `X-Api-Key`, `X-Bootstrap-Secret` і
+`X-Enrollment-Claim`.
 
 ## Підключення сервера BRAVO
 
@@ -189,9 +213,9 @@ Edge і Chrome користуються тим самим сховищем; Fire
   робочого часу» без сповіщення в Discord; довше — звичайна тривога;
 - поки сервер вимкнено, бекап вважається простроченим після
   `WORKING_HOURS_BACKUP_OVERDUE_HOURS` (типово 80 год);
-- коли сервер увімкнено, діє звичайний поріг `BACKUP_OVERDUE_HOURS`, але
-  не раніше ніж через 2 год після ввімкнення: пропущену копію BRAVO
-  робить сам.
+- коли сервер увімкнено, діє звичайний поріг `BACKUP_OVERDUE_HOURS`, а
+  перші 2 год після ввімкнення — ще довший: пропущену копію BRAVO робить
+  сам.
 
 Підтверджуйте такий сервер і перевидавайте йому ключ, коли він увімкнений:
 вікно `ENROLLMENT_KEY_WINDOW_HOURS` коротше за вихідні.
@@ -234,7 +258,8 @@ sudo sh deploy/backup.sh /srv/backups/operations
 */5 * * * * curl -fsS --max-time 10 --cacert /etc/ssl/operations-root.crt https://192.0.2.10/ready >/dev/null || curl -fsS -H 'Content-Type: application/json' -d '{"content":"BSYSTEM Operations не відповідає"}' "$(cat /root/.operations-webhook)"
 ```
 
-`operations-root.crt` — копія `root.crt`, `/root/.operations-webhook` —
+`operations-root.crt` — копія `root.crt` (як її отримати — розділ
+«Встановити на Windows»; на машині перевірки покладіть її в `/etc/ssl/`), `/root/.operations-webhook` —
 файл з адресою вебхука Discord (права `600`).
 
 ## Оновлення
@@ -246,6 +271,7 @@ sudo sh deploy/backup.sh /srv/backups/operations
    типові значення, але їх варто переглянути.
 
    ```bash
+   git switch main   # після відновлення чи відкату репозиторій стоїть на commit
    git pull --ff-only
    export GIT_SHA=$(git rev-parse --short HEAD)
    docker compose up -d --build
@@ -274,6 +300,9 @@ docker compose logs --tail 20 api
 Тег береться з `docker-compose.yml` того commit; інший можна задати
 змінною `OPERATIONS_VERSION`. Кожен випуск мусить мати нову версію, інакше
 збірка перезапише попередній образ.
+
+Після `git checkout` репозиторій стоїть на конкретному commit, а не на
+гілці, тому наступне оновлення починайте з `git switch main`.
 
 Якщо в журналі `Database schema version … is newer than supported`, нова
 версія вже змінила схему бази, і стара навмисно з нею не запускається.

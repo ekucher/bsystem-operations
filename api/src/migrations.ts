@@ -327,6 +327,13 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 13,
+    description: 'Вимкнення локального облікового запису (users.disabled_at)',
+    up: (db) => {
+      db.exec('ALTER TABLE users ADD COLUMN disabled_at TEXT;');
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

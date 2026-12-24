@@ -71,7 +71,9 @@ services:
       context: .
       dockerfile: ui/Dockerfile
     ports:
-      - "8082:8080"
+      # Лише з цієї машини: порт без шифрування. З мережі dashboard доступний
+      # через TLS-проксі (docker-compose.lan.yml).
+      - "127.0.0.1:8082:8080"
     depends_on:
       - api
     restart: unless-stopped

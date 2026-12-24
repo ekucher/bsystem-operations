@@ -59,7 +59,7 @@ describe('computeOfflineTransitions', () => {
   });
 
   it('flags a recovered server (online again, still marked alerted)', () => {
-    const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1), offline_alerted_at: isoMinutesAgo(10) });
+    const server = makeServer({ last_seen_at: isoMinutesAgo(1), offline_alerted_at: isoMinutesAgo(10) });
     const transitions = computeOfflineTransitions([server], new Date(), CONFIG);
     expect(transitions).toEqual([{ server, kind: 'recovered' }]);
   });

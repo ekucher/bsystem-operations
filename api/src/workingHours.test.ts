@@ -70,14 +70,14 @@ describe('сервер робочого часу', () => {
     expect(s.at('2026-01-12T17:45').overdue).toBe(false);
   });
 
-  it('довгі свята: після 80 год — звичайна тривога, після ввімкнення — знову дві години', () => {
+  it('довгі свята: після 80 год — звичайна тривога; копія, старша за 80 год, прострочена одразу після ввімкнення', () => {
     const s = scenario('working-hours');
     s.workday('2026-01-09');
     expect(s.at('2026-01-13T01:00')).toMatchObject({ connection: 'off-hours', alerts: [] });
     expect(s.at('2026-01-13T01:31')).toEqual({ connection: 'offline', overdue: true, alerts: ['went-offline'] });
     s.repository.markOfflineAlerted(ID, '2026-01-13T01:31:00.000Z');
     s.signal('2026-01-15T08:00:00.000Z');
-    expect(s.at('2026-01-15T08:05')).toEqual({ connection: 'online', overdue: false, alerts: ['recovered'] });
+    expect(s.at('2026-01-15T08:05')).toEqual({ connection: 'online', overdue: true, alerts: ['recovered'] });
   });
 
   it('щодня ввімкнений, але бекап не робиться — тривога', () => {

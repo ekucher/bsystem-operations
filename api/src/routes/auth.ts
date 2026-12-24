@@ -54,6 +54,10 @@ export function createAuthRouter(repository: OperationsRepository, config: AppCo
         return;
       }
 
+      // До першого await: резерв і перевірка вище виконуються нероздільно.
+      loginLimiter.reserve(username, ip);
+      const releaseIpAttempt = ipLoginLimiter.reserve(username, ip);
+
       const user = repository.getUserByUsername(username);
       // Whether or not the username exists, run a real scrypt comparison
       // of equivalent cost before answering — an unknown username that
@@ -66,9 +70,12 @@ export function createAuthRouter(repository: OperationsRepository, config: AppCo
       // Same "invalid_credentials" response whether the username doesn't
       // exist or the password is wrong — a distinct "no such user" answer
       // would let a caller enumerate valid usernames.
-      if (!user || !passwordValid) {
-        loginLimiter.recordFailure(username, ip);
-        ipLoginLimiter.recordFailure(username, ip);
+      // Вимкнений запис відповідає так само, як хибний пароль.
+      // Запис перечитується після scrypt: якщо пароль тим часом змінили, вхід
+      // зі старим не має створити сесію вже після їх завершення.
+      const current = user ? repository.getUserById(user.id) : undefined;
+      const stillValid = current?.disabled_at === null && current.password_hash === user?.password_hash;
+      if (!user || !passwordValid || !stillValid) {
         res.status(401).json({ error: 'invalid_credentials' });
         return;
       }
@@ -79,6 +86,7 @@ export function createAuthRouter(repository: OperationsRepository, config: AppCo
       // defeating the whole point of tracking it separately. It's left
       // to decay via its own backoff window and the idle sweep instead.
       loginLimiter.recordSuccess(username, ip);
+      releaseIpAttempt();
 
       const token = generateSessionToken();
       const now = new Date();

@@ -121,7 +121,8 @@ const CATCH_UP_MS = 2 * 3_600_000;
 // «Прострочений бекап»: від останнього успішного прогону архівації (а
 // якщо його ще не було — від підтвердження сервера) минуло більше порога.
 // Сервер робочого часу, поки вимкнений, має власний поріг; увімкнений —
-// звичайний, але не раніше, ніж встиг би зробити пропущену копію.
+// звичайний, але доки не минув час на пропущену копію, діє той самий
+// довший поріг.
 export function isBackupOverdue(server: ServerRow, now: Date, config: StatusConfig): boolean {
   const reference = server.last_backup_ok_at ?? server.approved_at;
   if (server.status !== 'approved' || reference === null) {
@@ -135,5 +136,5 @@ export function isBackupOverdue(server: ServerRow, now: Date, config: StatusConf
     return olderThan(config.workingHoursBackupOverdueHours);
   }
   const caughtUp = server.online_since === null || now.getTime() - Date.parse(server.online_since) >= CATCH_UP_MS;
-  return caughtUp && olderThan(config.backupOverdueHours);
+  return olderThan(caughtUp ? config.backupOverdueHours : config.workingHoursBackupOverdueHours);
 }

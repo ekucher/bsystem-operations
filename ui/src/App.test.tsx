@@ -42,7 +42,7 @@ function installFetchMock(state: MockState): void {
               status: 'approved',
               bravo_version: '5.3.0',
               created_at: '2026-09-01T00:00:00.000Z',
-              approved_at: '2026-09-01T00:00:00.000Z',
+              approved_at: new Date().toISOString(),
               last_seen_at: '2026-09-23T00:00:00.000Z',
               last_heartbeat_at: '2026-09-23T00:00:00.000Z',
               isOnline: true,
@@ -65,7 +65,7 @@ function installFetchMock(state: MockState): void {
             status: 'approved',
             bravo_version: '5.3.0',
             created_at: '2026-09-01T00:00:00.000Z',
-            approved_at: '2026-09-01T00:00:00.000Z',
+            approved_at: new Date().toISOString(),
             last_seen_at: '2026-09-23T00:00:00.000Z',
             last_heartbeat_at: '2026-09-23T00:00:00.000Z',
             isOnline: true,
@@ -164,7 +164,11 @@ describe('App', () => {
       institution_code: '00000000', product_type: 'LIMS', status: 'approved',
       created_at: '2026-01-01T00:00:00.000Z', approved_at: '2026-01-01T00:00:00.000Z',
       last_seen_at: '2026-01-02T00:00:00.000Z', last_heartbeat_at: null, last_backup_ok_at: '2026-01-01T00:00:00.000Z',
-      isOnline: true, latestByCategory: {},
+      isOnline: true,
+      latestByCategory: {
+        health: { severity: 'SUCCESS', occurredAt: new Date().toISOString(), payload: { message: 'OK' } },
+        maintenance: { severity: 'SUCCESS', occurredAt: new Date().toISOString(), payload: { message: 'OK' } },
+      },
     };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
       String(input).endsWith('/auth/me')

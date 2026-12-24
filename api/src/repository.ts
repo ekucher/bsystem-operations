@@ -50,6 +50,19 @@ export const MAX_PENDING_SERVERS = 100;
 // Скільки після approve/reissue агент може отримати ключ (див. issueApiKey).
 export const KEY_ISSUE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+// Спільне для огляду та ретенції визначення «останньої події потоку».
+// Параметри CTE — значення EVENT_STREAMS.
+const LATEST_EVENTS_CTE = `WITH streams(stream) AS (VALUES ${EVENT_STREAMS.map(() => '(?)').join(', ')})`;
+const LATEST_EVENTS_FROM = `FROM servers s
+  CROSS JOIN streams
+  CROSS JOIN events e
+  WHERE e.id = (
+    SELECT e2.id FROM events e2
+    WHERE e2.server_id = s.id AND e2.stream = streams.stream
+    ORDER BY COALESCE(e2.occurred_at, e2.created_at) DESC, e2.created_at DESC, e2.id DESC
+    LIMIT 1
+  )`;
+
 export interface EventRow {
   id: number;
   server_id: string;
@@ -68,6 +81,8 @@ export interface UserRow {
   password_hash: string;
   role: UserRole;
   created_at: string;
+  // NULL — обліковий запис чинний.
+  disabled_at: string | null;
 }
 
 export interface SessionWithUser {
@@ -195,8 +210,8 @@ export class OperationsRepository {
         return { outcome: 'claim_mismatch', server: existing };
       }
       this.db
-        .prepare('UPDATE servers SET hostname = ?, institution_code = ? WHERE id = ?')
-        .run(input.hostname, input.institutionCode, input.id);
+        .prepare('UPDATE servers SET hostname = ?, institution_code = ?, product_type = ? WHERE id = ?')
+        .run(input.hostname, input.institutionCode, input.productType, input.id);
       return { outcome: 'updated', server: this.getServer(input.id)! };
     }
     const { pending } = this.db.prepare("SELECT COUNT(*) AS pending FROM servers WHERE status = 'pending'").get() as {
@@ -342,11 +357,14 @@ export class OperationsRepository {
   // same issueApiKey path as after approve. Refuses a server without a
   // claim hash (revoked before migration 10): nobody could ever collect
   // the key.
+  //
+  // approved_at лишається від першого підтвердження: це точка відліку
+  // зв'язку та простроченого бекапу, а перевидача ключа — не сигнал сервера.
   reissueApiKey(id: string, now: string): { changed: boolean; server: ServerRow | undefined } {
     const result = this.db
       .prepare(
         `UPDATE servers
-         SET status = 'approved', api_key_hash = NULL, key_issue_until = ?, approved_at = ?
+         SET status = 'approved', api_key_hash = NULL, key_issue_until = ?, approved_at = COALESCE(approved_at, ?)
          WHERE id = ? AND status IN ('approved', 'revoked') AND enrollment_claim_hash IS NOT NULL`,
       )
       .run(this.keyIssueUntil(now), now, id);
@@ -487,8 +505,18 @@ export class OperationsRepository {
   // Retention (grilling Q15: keep 90 days of history). Returns the
   // deleted row count so the caller can log it rather than delete
   // silently.
+  //
+  // Остання подія кожного потоку кожного сервера не видаляється хоч би як
+  // давно вона була: інакше незакрита ERROR зникла б з огляду сама.
   deleteEventsOlderThan(cutoffIso: string): number {
-    const result = this.db.prepare('DELETE FROM events WHERE created_at < ?').run(cutoffIso);
+    const result = this.db
+      .prepare(
+        `DELETE FROM events WHERE created_at < ? AND id NOT IN (
+           ${LATEST_EVENTS_CTE}
+           SELECT e.id ${LATEST_EVENTS_FROM}
+         )`,
+      )
+      .run(cutoffIso, ...EVENT_STREAMS);
     return result.changes;
   }
 
@@ -502,16 +530,8 @@ export class OperationsRepository {
   private latestEventPerStream(serverId: string | null): EventRow[] {
     return this.db
       .prepare(
-        `WITH streams(stream) AS (VALUES ${EVENT_STREAMS.map(() => '(?)').join(', ')})
-         SELECT e.* FROM servers s
-         CROSS JOIN streams
-         CROSS JOIN events e
-         WHERE (? IS NULL OR s.id = ?) AND e.id = (
-           SELECT e2.id FROM events e2
-           WHERE e2.server_id = s.id AND e2.stream = streams.stream
-           ORDER BY COALESCE(e2.occurred_at, e2.created_at) DESC, e2.created_at DESC, e2.id DESC
-           LIMIT 1
-         )`,
+        `${LATEST_EVENTS_CTE}
+         SELECT e.* ${LATEST_EVENTS_FROM} AND (? IS NULL OR s.id = ?)`,
       )
       .all(...EVENT_STREAMS, serverId, serverId) as EventRow[];
   }
@@ -558,6 +578,42 @@ export class OperationsRepository {
     return this.db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
   }
 
+  listUsers(): UserRow[] {
+    return this.db.prepare('SELECT * FROM users ORDER BY username').all() as UserRow[];
+  }
+
+  // Новий пароль знову вмикає вимкнений запис; усі чинні сесії завершуються.
+  setUserPassword(id: string, passwordHash: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE users SET password_hash = ?, disabled_at = NULL WHERE id = ?').run(passwordHash, id);
+      this.deleteSessionsByUserId(id);
+    })();
+  }
+
+  // Заборона вимкнути останнього чинного адміністратора — в одній
+  // транзакції зі зміною, щоб два одночасні виклики не вимкнули обох.
+  disableUser(id: string, now: string): 'disabled' | 'last_admin' {
+    const run = this.db.transaction((): 'disabled' | 'last_admin' => {
+      const user = this.getUserById(id)!;
+      if (user.role === 'admin' && user.disabled_at === null) {
+        const { others } = this.db
+          .prepare("SELECT COUNT(*) AS others FROM users WHERE role = 'admin' AND disabled_at IS NULL AND id <> ?")
+          .get(id) as { others: number };
+        if (others === 0) {
+          return 'last_admin';
+        }
+      }
+      this.db.prepare('UPDATE users SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ?').run(now, id);
+      this.deleteSessionsByUserId(id);
+      return 'disabled';
+    });
+    return run.immediate();
+  }
+
+  private deleteSessionsByUserId(userId: string): void {
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+
   createSession(input: { tokenHash: string; userId: string; now: string; expiresAt: string }): void {
     this.db
       .prepare(
@@ -575,7 +631,7 @@ export class OperationsRepository {
       .prepare(
         `SELECT s.token_hash, s.expires_at, u.id as user_id, u.username, u.password_hash, u.role, u.created_at as user_created_at
          FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ? AND s.expires_at > ?`,
+         WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL`,
       )
       .get(tokenHash, nowIso) as
       | {
@@ -600,6 +656,7 @@ export class OperationsRepository {
         password_hash: row.password_hash,
         role: row.role,
         created_at: row.user_created_at,
+        disabled_at: null,
       },
     };
   }

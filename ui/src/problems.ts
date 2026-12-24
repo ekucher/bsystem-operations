@@ -87,6 +87,42 @@ function stateReason(key: StateKey, entry: LatestCategoryStatus | undefined): At
   };
 }
 
+// Скільки годин дані ще вважаються свіжими. BAZA тут немає: синхронізацію
+// можна вимкнути.
+export const HEALTH_STALE_HOURS = 26;
+const MAINTENANCE_STALE_HOURS = 50;
+const WORKING_HOURS_STALE_HOURS = 80;
+
+export function staleAfterHours(server: ServerSummary, hours = HEALTH_STALE_HOURS): number {
+  return server.server_profile === 'working-hours' ? WORKING_HOURS_STALE_HOURS : hours;
+}
+
+export function isOlderThan(value: string, hours: number): boolean {
+  return Date.now() - Date.parse(value) > hours * 3_600_000;
+}
+
+// Лише для сервера, який зараз на зв'язку й підключений довше за поріг:
+// мовчання пояснює «Немає зв'язку», а новий сервер ще не мав коли звітувати.
+function staleDataReasons(server: ServerSummary): AttentionReason[] {
+  if (!server.isOnline || !server.approved_at) {
+    return [];
+  }
+  const reasons: AttentionReason[] = [];
+  for (const [key, hours] of [['health', HEALTH_STALE_HOURS], ['maintenance', MAINTENANCE_STALE_HOURS]] as const) {
+    const limit = staleAfterHours(server, hours);
+    if (!isOlderThan(server.approved_at, limit)) {
+      continue;
+    }
+    const entry = server.latestByCategory[key];
+    if (!entry) {
+      reasons.push({ level: 'warning', text: `${STATE_NAMES[key]}: ще не надходило` });
+    } else if (isOlderThan(entry.occurredAt, limit)) {
+      reasons.push({ level: 'warning', text: `${STATE_NAMES[key]}: немає свіжих даних з ${formatShortTime(entry.occurredAt)}` });
+    }
+  }
+  return reasons;
+}
+
 export function attentionReasons(server: ServerSummary): AttentionReason[] {
   if (server.status === 'pending') {
     return [{ level: 'warning', text: 'Очікує підтвердження адміністратора' }];
@@ -133,6 +169,7 @@ export function attentionReasons(server: ServerSummary): AttentionReason[] {
       reasons.push(reason);
     }
   }
+  reasons.push(...staleDataReasons(server));
   return reasons.sort((a, b) => Number(b.level === 'critical') - Number(a.level === 'critical'));
 }
 

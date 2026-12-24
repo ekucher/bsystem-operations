@@ -237,3 +237,150 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose -p ops-ci down -v --remove-orphans
+
+  docker-restore:
+    # backup.sh -> пошкодження бази -> restore.sh на справжньому Docker,
+    # разом із випадками, коли restore.sh має лишити робочу базу цілою.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Start the stack
+        run: |
+          echo "OPERATIONS_BOOTSTRAP_SECRET=$(openssl rand -hex 32)" > .env
+          echo "COMPOSE_PROJECT_NAME=ops-restore" >> .env
+          docker compose up -d --build
+          for i in $(seq 1 30); do
+            docker compose exec -T api wget -qO- http://127.0.0.1:8080/ready && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Create data
+        run: |
+          docker compose exec -T api node dist/cli/create-admin.js \
+            --username before-backup --password "Ci-$(openssl rand -hex 16)" --role admin
+          . ./.env
+          curl -sSf -X POST http://127.0.0.1:8082/api/v1/enroll \
+            -H 'Content-Type: application/json' \
+            -H "X-Bootstrap-Secret: $OPERATIONS_BOOTSTRAP_SECRET" \
+            -H "X-Enrollment-Claim: $(openssl rand -hex 32)" \
+            -d '{"serverId":"11111111-1111-4111-8111-111111111111","institutionCode":"00000000","productType":"LIMS","hostname":"CI-SRV-01"}'
+          cat > data.sh <<'SH'
+          # Очікує рівно дані, що були на момент копії.
+          set -eu
+          out=$(docker compose exec -T api node -e '
+            const db = require("better-sqlite3")("/data/operations.sqlite3", { readonly: true });
+            const names = (sql) => db.prepare(sql).all().map((r) => r.n).join(",");
+            console.log(names("SELECT username AS n FROM users ORDER BY 1") + "|" +
+              names("SELECT hostname AS n FROM servers ORDER BY 1"));
+          ' </dev/null)
+          echo "$out"
+          [ "$out" = "before-backup|CI-SRV-01" ]
+          SH
+          sh data.sh
+
+      - name: Back up
+        run: |
+          out=$(sh deploy/backup.sh "$RUNNER_TEMP/backups")
+          copy=$(printf '%s\n' "$out" | tail -n 1)
+          test -s "$copy/operations.sqlite3"
+          echo "COPY=$copy" >> "$GITHUB_ENV"
+
+      - name: Damage the database, restore, check the data
+        run: |
+          docker compose stop api
+          docker compose run --rm --no-deps -T api sh -c \
+            'rm -f /data/operations.sqlite3-wal /data/operations.sqlite3-shm; echo broken > /data/operations.sqlite3' </dev/null
+          sh deploy/restore.sh "$COPY"
+          sh data.sh
+          docker compose run --rm --no-deps -T api sh -c \
+            'ls -ln /data; ls /data/before-restore-*.sqlite3; [ "$(stat -c %U /data/operations.sqlite3)" = node ]' </dev/null
+
+      - name: Negative cases keep the working database
+        run: |
+          bad=$RUNNER_TEMP/bad
+          mkdir -p "$bad/empty" "$bad/garbage" "$bad/foreign" "$bad/newer"
+          : > "$bad/empty/operations.sqlite3"
+          echo "not a database" > "$bad/garbage/operations.sqlite3"
+          python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("CREATE TABLE t (x)"); db.commit()' \
+            "$bad/foreign/operations.sqlite3"
+          # Проходить перевірку файлу, але api з нею не стартує: перевіряє
+          # повернення вже після заміни бази.
+          cp "$COPY/operations.sqlite3" "$bad/newer/operations.sqlite3"
+          python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("PRAGMA user_version = 999"); db.commit()' \
+            "$bad/newer/operations.sqlite3"
+          for dir in "$bad/missing" "$bad/empty" "$bad/garbage" "$bad/foreign" "$bad/newer"; do
+            echo "== $dir"
+            if sh deploy/restore.sh "$dir"; then
+              echo "::error::restore.sh succeeded for $dir"
+              exit 1
+            fi
+            sh data.sh
+            docker compose exec -T api wget -qO- http://127.0.0.1:8080/ready
+          done
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  docker-lan:
+    # docker-compose.lan.yml: власний центр сертифікації, https із ним і
+    # відсутність ключів агента в журналі проксі.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure and create the CA
+        run: |
+          {
+            echo "OPERATIONS_BOOTSTRAP_SECRET=$(openssl rand -hex 32)"
+            echo "COMPOSE_PROJECT_NAME=ops-lan"
+            echo "COMPOSE_FILE=docker-compose.yml:docker-compose.lan.yml"
+            echo "OPERATIONS_LAN_IP=127.0.0.1"
+          } > .env
+          docker compose config --quiet
+          sudo sh deploy/lan/create-ca.sh 127.0.0.0/24
+
+      - name: Start and call over https with the root certificate
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 30); do
+            sudo curl -fsS --cacert deploy/lan/ca/root.crt https://127.0.0.1/ready && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Proxy errors must not log agent secrets
+        run: |
+          docker compose stop ui
+          status=$(sudo curl -s -o /dev/null -w '%{http_code}' --cacert deploy/lan/ca/root.crt \
+            -H 'X-Api-Key: ci-fake-api-key' \
+            -H 'X-Bootstrap-Secret: ci-fake-bootstrap' \
+            -H 'X-Enrollment-Claim: ci-fake-claim' \
+            https://127.0.0.1/api/v1/heartbeat)
+          [ "$status" = 502 ]
+          sleep 2
+          docker compose logs tls > tls.log
+          # Без запису про помилку перевірка нижче нічого б не доводила.
+          grep -q 'http.log.error' tls.log
+          if grep -E 'ci-fake-(api-key|bootstrap|claim)' tls.log; then
+            echo "::error::agent secrets found in the proxy log"
+            exit 1
+          fi
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v --remove-orphans
