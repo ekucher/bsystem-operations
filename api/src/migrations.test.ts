@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openDb } from './db.js';
 import { MIGRATIONS, runMigrations, type Migration } from './migrations.js';
@@ -75,7 +78,8 @@ describe('runMigrations — upgrading an old-shape DB', () => {
     expect(tableNames(db).sort()).toEqual(['admin_actions', 'events', 'servers', 'sessions', 'users']);
     expect(tableColumns(db, 'servers')).toContain('offline_alerted_at');
     expect(tableColumns(db, 'servers')).toContain('enrollment_claim_hash');
-    expect(tableColumns(db, 'servers')).toContain('pending_api_key_expires_at');
+    expect(tableColumns(db, 'servers')).toContain('key_issue_until');
+    expect(tableColumns(db, 'servers')).not.toContain('pending_api_key');
 
     // Pre-existing data survived the upgrade untouched.
     const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(SERVER_ID) as { offline_alerted_at: unknown };
@@ -177,51 +181,40 @@ describe('runMigrations — idempotency', () => {
   });
 });
 
-describe('runMigrations — Wave-2 C1: legacy plaintext pending_api_key cleanup', () => {
-  it('clears a pre-migration-5 plaintext pending key (NULL expiry) and readPendingApiKey refuses it', () => {
-    const db = buildEtap1ShapeDb();
-    // Simulate a server that was approved under the OLD reveal-once
-    // model, before migration 5 introduced pending_api_key_expires_at:
-    // a plaintext pending_api_key with no expiry at all.
-    db.exec(
-      `UPDATE servers SET pending_api_key = 'legacy-plaintext-key-never-expires' WHERE id = '${SERVER_ID}'`,
-    );
+describe('runMigrations — відкриті ключі', () => {
+  const throughV9 = MIGRATIONS.filter((m) => m.version <= 9);
 
-    runMigrations(db);
+  it('стирає відкриті ключі, зокрема з файла бази, і лишає вікно видачі тим, хто його мав', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ops-migration-'));
+    const file = path.join(dir, 'db.sqlite3');
+    try {
+      const db = new Database(file);
+      runMigrations(db, throughV9);
+      const insert = db.prepare(
+        `INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at, api_key_hash, pending_api_key, pending_api_key_expires_at)
+         VALUES (?, '00000000', 'LIMS', ?, 'approved', '2026-01-01T00:00:00.000Z', 'hash', ?, ?)`,
+      );
+      insert.run('a', 'SRV-01', 'bop_plaintext-in-window', '2026-01-01T00:05:00.000Z');
+      insert.run('b', 'SRV-02', null, null);
 
-    const row = db.prepare('SELECT pending_api_key, pending_api_key_expires_at FROM servers WHERE id = ?').get(SERVER_ID) as {
-      pending_api_key: string | null;
-      pending_api_key_expires_at: string | null;
-    };
-    expect(row.pending_api_key).toBeNull();
-    expect(row.pending_api_key_expires_at).toBeNull();
+      runMigrations(db);
 
-    const repository = new OperationsRepository(db);
-    expect(repository.readPendingApiKey(SERVER_ID, '2026-01-01T00:00:00.000Z')).toBeUndefined();
-
-    db.close();
+      const repository = new OperationsRepository(db);
+      expect(repository.getServer('a')).toMatchObject({ api_key_hash: 'hash', key_issue_until: '2026-01-01T00:05:00.000Z' });
+      expect(repository.getServer('b')).toMatchObject({ api_key_hash: 'hash', key_issue_until: null });
+      expect(tableColumns(db, 'servers').filter((name) => name.startsWith('pending_'))).toEqual([]);
+      db.close();
+      expect(readFileSync(file).includes('bop_plaintext-in-window')).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
-  it('does not touch a pending key that already has a valid (non-NULL) expiry', () => {
-    const db = openDb(':memory:');
-    const repository = new OperationsRepository(db);
-    const serverId = '77777777-7777-4777-8777-777777777777';
-    repository.upsertPendingServer({
-      id: serverId,
-      institutionCode: '01234567',
-      productType: 'LIMS',
-      hostname: 'HOST-fresh',
-      claim: 'test-claim',
-      now: '2026-01-01T00:00:00.000Z',
-    });
-    const approved = repository.approveServer(serverId, 'plaintext-key', 'hash', '2026-01-01T00:00:00.000Z');
-    expect(approved?.pending_api_key).toBe('plaintext-key');
-    expect(approved?.pending_api_key_expires_at).not.toBeNull();
-
-    // Migrations already ran (openDb calls runMigrations); running again
-    // must not clear a well-formed, TTL-bounded pending key.
+  it('ключ без терміну дії (схема до міграції 5) не відкриває видачу', () => {
+    const db = buildEtap1ShapeDb();
+    db.exec(`UPDATE servers SET pending_api_key = 'legacy' WHERE id = '${SERVER_ID}'`);
     runMigrations(db);
-    expect(repository.getServer(serverId)?.pending_api_key).toBe('plaintext-key');
+    expect(new OperationsRepository(db).getServer(SERVER_ID)?.key_issue_until).toBeNull();
   });
 });
 

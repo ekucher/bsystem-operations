@@ -18,7 +18,7 @@ import { EnrollRequest } from '../schemas.js';
 //
 // There is NO agent self-service path back to 'approved' from
 // 'approved' (rotate) or from 'revoked'. An agent holding a stale,
-// invalidated, or never-issued API key cannot recover by calling
+// invalidated, or already-used API key cannot recover by calling
 // POST /enroll again — for an 'approved' or 'revoked' row, POST /enroll
 // always returns 409 already_finalized and never mutates the row (see
 // repository.upsertPendingServer's 'locked' outcome). The only ways
@@ -118,15 +118,17 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
   });
 
   // The agent polls this until an administrator approves it in
-  // Operations UI. D3: the API key is retrievable (not reveal-once) for
-  // as long as PENDING_KEY_TTL_MS hasn't elapsed since approve/reissue —
-  // a same-claim retry recovers from one lost response. D1: both the
-  // fleet bootstrap secret AND this server's own enrollment claim
-  // (X-Enrollment-Claim, now agent-generated — see A1/A2 above) are
-  // required. D7: unknown id, a revoked server, and a present-but-
-  // wrong/missing claim all deterministically produce the exact same
-  // 404 — nothing here should let a caller distinguish "wrong claim"
-  // from "never existed" from "revoked".
+  // Operations UI. The API key is created here, at the moment the agent
+  // asks, and only its hash is stored — see repository.issueApiKey for
+  // the lost-response and concurrency rules. When issuance is closed (key
+  // already used, or ENROLLMENT_KEY_WINDOW_HOURS elapsed) the response is
+  // {status:'approved'} without apiKey, which the agent reports as "needs
+  // an admin reissue". D1: both the fleet bootstrap secret AND this
+  // server's own enrollment claim (X-Enrollment-Claim, agent-generated —
+  // see A1/A2 above) are required. D7: unknown id, a revoked server, and
+  // a present-but-wrong/missing claim all deterministically produce the
+  // exact same 404 — nothing here should let a caller distinguish "wrong
+  // claim" from "never existed" from "revoked".
   router.get('/enroll/:serverId', (req, res) => {
     if (!enrollmentConfigured(res)) {
       return;
@@ -137,7 +139,7 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
     }
     const server = repository.getServer(req.params.serverId);
     const claim = req.header('X-Enrollment-Claim');
-    if (!server || server.status === 'revoked' || !claimMatches(server, claim)) {
+    if (!server || !claim || server.status === 'revoked' || !claimMatches(server, claim)) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
@@ -145,7 +147,7 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
       res.status(200).json({ status: server.status });
       return;
     }
-    const apiKey = repository.readPendingApiKey(server.id, new Date().toISOString());
+    const apiKey = repository.issueApiKey(server.id, hashSecret(claim), new Date().toISOString());
     res.status(200).json({ status: server.status, apiKey });
   });
 

@@ -1,6 +1,6 @@
 import type { Db } from './db.js';
 import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
-import { hashSecret, hashesMatch } from './crypto.js';
+import { generateApiKey, hashSecret, hashesMatch } from './crypto.js';
 import type {
   AdminActionType,
   EventCategory,
@@ -18,8 +18,12 @@ export interface ServerRow {
   hostname: string;
   status: ServerStatus;
   api_key_hash: string | null;
-  pending_api_key: string | null;
-  pending_api_key_expires_at: string | null;
+  // Відкрито видачу ключа до цього часу; NULL — видачу закрито.
+  key_issue_until: string | null;
+  // NULL — агент профілю не повідомляв, тобто always-on.
+  server_profile: string | null;
+  // Перший сигнал після перерви, довшої за вікно зв'язку.
+  online_since: string | null;
   enrollment_claim_hash: string | null;
   bravo_version: string | null;
   created_at: string;
@@ -39,16 +43,8 @@ export interface AdminActionRow {
   created_at: string;
 }
 
-// D3 (agent-enrollment hardening): how long a freshly approved/reissued
-// plaintext key stays retrievable via GET /enroll/:serverId before the
-// TTL sweep (see retention.ts's schedulePendingKeyCleanup) nulls it out.
-// 5 minutes: long enough to cover a couple of retry/backoff cycles if
-// the first poll's HTTP response is lost in transit (Finding 4 in the
-// hardening brief), short enough that a stolen enrollment claim (D1)
-// only has a few minutes of blast radius before the key it could reveal
-// is gone — at which point recovery requires an admin-initiated reissue
-// (D4), not another unauthenticated poll.
-export const PENDING_KEY_TTL_MS = 5 * 60 * 1000;
+// Скільки після approve/reissue агент може отримати ключ (див. issueApiKey).
+export const KEY_ISSUE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface EventRow {
   id: number;
@@ -77,10 +73,10 @@ export interface SessionWithUser {
 }
 
 // Allow-list for anything a ServerRow-shaped object ships to an HTTP
-// response. api_key_hash / pending_api_key deliberately have no
+// response. api_key_hash / enrollment_claim_hash deliberately have no
 // counterpart here — a server row must never be spread directly into
-// res.json() (see routes/admin.ts), or a hash (or the reveal-once
-// plaintext key) leaks to whoever can read that endpoint.
+// res.json() (see routes/admin.ts), or a hash leaks to whoever can read
+// that endpoint.
 export interface PublicServer {
   id: string;
   institution_code: string;
@@ -93,6 +89,11 @@ export interface PublicServer {
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
   last_backup_ok_at: string | null;
+  key_issue_until: string | null;
+  // NULL — агент профілю не повідомляв, тобто always-on.
+  server_profile: string | null;
+  // Перший сигнал після перерви, довшої за вікно зв'язку.
+  online_since: string | null;
 }
 
 export function toPublicServer(server: ServerRow): PublicServer {
@@ -108,17 +109,21 @@ export function toPublicServer(server: ServerRow): PublicServer {
     last_seen_at: server.last_seen_at,
     last_heartbeat_at: server.last_heartbeat_at,
     last_backup_ok_at: server.last_backup_ok_at,
+    key_issue_until: server.key_issue_until,
+    server_profile: server.server_profile,
+    online_since: server.online_since,
   };
 }
 
 export class OperationsRepository {
   constructor(
     private readonly db: Db,
-    private readonly pendingKeyTtlMs: number = PENDING_KEY_TTL_MS,
+    private readonly keyIssueWindowMs: number = KEY_ISSUE_WINDOW_MS,
+    private readonly signalGapMs: number = 2 * 60 * 60 * 1000,
   ) {}
 
-  private pendingKeyExpiry(now: string): string {
-    return new Date(Date.parse(now) + this.pendingKeyTtlMs).toISOString();
+  private keyIssueUntil(now: string): string {
+    return new Date(Date.parse(now) + this.keyIssueWindowMs).toISOString();
   }
 
   // Idempotent by design: an agent that retries POST /enroll after a
@@ -206,20 +211,16 @@ export class OperationsRepository {
     return this.db.prepare('SELECT * FROM servers ORDER BY created_at DESC').all() as ServerRow[];
   }
 
-  // Sets the freshly generated key as both the retrievable plaintext
-  // (retrievable by the agent's enrollment poll, see readPendingApiKey)
-  // and its stored hash (used for every subsequent request's auth
-  // check). The plaintext is bounded by PENDING_KEY_TTL_MS, not
-  // reveal-once (D3) — see readPendingApiKey/expirePendingApiKeys.
-  approveServer(id: string, apiKey: string, apiKeyHash: string, now: string): ServerRow | undefined {
-    const expiresAt = this.pendingKeyExpiry(now);
+  // Підтвердження ключа не створює — лише відкриває його видачу. Сам ключ
+  // народжується в issueApiKey, коли по нього приходить агент.
+  approveServer(id: string, now: string): ServerRow | undefined {
     this.db
       .prepare(
         `UPDATE servers
-         SET status = 'approved', api_key_hash = ?, pending_api_key = ?, pending_api_key_expires_at = ?, approved_at = ?
+         SET status = 'approved', api_key_hash = NULL, key_issue_until = ?, approved_at = ?
          WHERE id = ? AND status = 'pending'`,
       )
-      .run(apiKeyHash, apiKey, expiresAt, now, id);
+      .run(this.keyIssueUntil(now), now, id);
     return this.getServer(id);
   }
 
@@ -234,13 +235,11 @@ export class OperationsRepository {
   // either both persist or neither does.
   approveServerWithAudit(input: {
     id: string;
-    apiKey: string;
-    apiKeyHash: string;
     adminUserId: string;
     now: string;
   }): ServerRow | undefined {
     const run = this.db.transaction(() => {
-      const server = this.approveServer(input.id, input.apiKey, input.apiKeyHash, input.now);
+      const server = this.approveServer(input.id, input.now);
       this.recordAdminAction({
         action: 'approve',
         serverId: input.id,
@@ -252,41 +251,28 @@ export class OperationsRepository {
     return run();
   }
 
-  // D3: TTL-bounded, re-revealable-by-the-same-claim reveal (replaces
-  // the old reveal-once semantics). Deliberately does NOT null the key
-  // on a successful read — that was Finding 4/the original lost-response
-  // bug: if the agent's HTTP response was lost after the server already
-  // cleared the key, the agent could never retrieve it again short of an
-  // admin reissue. Now a same-claim retry within the TTL window gets the
-  // same key again; only the TTL sweep (expirePendingApiKeys) or a fresh
-  // admin action ever clears it. The caller (routes/enroll.ts) is
-  // responsible for verifying the enrollment claim BEFORE calling this —
-  // this method only enforces the TTL, not authorization.
-  readPendingApiKey(id: string, nowIso: string): string | undefined {
-    const server = this.getServer(id);
-    if (!server?.pending_api_key || !server.pending_api_key_expires_at) {
-      return undefined;
-    }
-    if (server.pending_api_key_expires_at <= nowIso) {
-      return undefined;
-    }
-    return server.pending_api_key;
+  // Видача ключа агенту. Відкритий ключ існує лише у відповіді, у базі —
+  // тільки хеш, тож кожен виклик створює НОВИЙ ключ і скасовує попередній:
+  // так агент, що не отримав відповідь, просто питає ще раз. Видачу
+  // закриває перше успішне використання ключа (closeKeyIssuance) або
+  // кінець вікна; далі — лише reissue адміністратора.
+  //
+  // Усі умови, зокрема claim, — в одному UPDATE: з двох одночасних
+  // опитувань чинним лишається рівно один ключ, а revoke чи закриття
+  // видачі між перевіркою й записом неможливі.
+  issueApiKey(id: string, claimHash: string, now: string): string | undefined {
+    const apiKey = generateApiKey();
+    const { changes } = this.db
+      .prepare(
+        `UPDATE servers SET api_key_hash = ?
+         WHERE id = ? AND status = 'approved' AND enrollment_claim_hash = ? AND key_issue_until > ?`,
+      )
+      .run(hashSecret(apiKey), id, claimHash, now);
+    return changes > 0 ? apiKey : undefined;
   }
 
-  // D5: sweep housekeeping for any pending_api_key past its reveal
-  // window, independent of whether it was ever read. Complements the
-  // check-on-read gate in readPendingApiKey (which is what actually
-  // enforces correctness even between sweep runs) by making sure the
-  // plaintext column itself doesn't linger in the DB file past its TTL.
-  expirePendingApiKeys(nowIso: string): number {
-    const result = this.db
-      .prepare(
-        `UPDATE servers
-         SET pending_api_key = NULL, pending_api_key_expires_at = NULL
-         WHERE pending_api_key IS NOT NULL AND pending_api_key_expires_at <= ?`,
-      )
-      .run(nowIso);
-    return result.changes;
+  closeKeyIssuance(id: string, apiKeyHash: string): void {
+    this.db.prepare('UPDATE servers SET key_issue_until = NULL WHERE id = ? AND api_key_hash = ?').run(id, apiKeyHash);
   }
 
   findApprovedServerByApiKeyHash(hash: string): ServerRow | undefined {
@@ -298,16 +284,16 @@ export class OperationsRepository {
   // D4: admin-initiated revoke. Valid from 'pending' (reject an
   // enrollment outright) or 'approved' (shut off an active agent) — not
   // from 'revoked' (no-op, the caller should treat that as 409). Clears
-  // api_key_hash so a revoked key can never authenticate again even if
-  // status were somehow reverted without going through reissueApiKey,
-  // and clears the pending reveal state / enrollment claim too, since
-  // none of them should remain usable against a revoked server.
+  // api_key_hash and closes key issuance, so nothing the server holds
+  // authenticates or can be exchanged for a key while it is revoked. The
+  // claim hash stays: it is the only way the same installation can pick up
+  // a key if an admin deliberately restores it (reissueApiKey) — keys are
+  // never shown to a human who could carry one over by hand.
   revokeServer(id: string, now: string): { changed: boolean; server: ServerRow | undefined } {
     const result = this.db
       .prepare(
         `UPDATE servers
-         SET status = 'revoked', api_key_hash = NULL, pending_api_key = NULL,
-             pending_api_key_expires_at = NULL, enrollment_claim_hash = NULL
+         SET status = 'revoked', api_key_hash = NULL, key_issue_until = NULL
          WHERE id = ? AND status IN ('pending', 'approved')`,
       )
       .run(id);
@@ -339,26 +325,20 @@ export class OperationsRepository {
     return run();
   }
 
-  // D4: admin-initiated reissue — rotates the API key for an 'approved'
-  // server (compromised/lost key) or performs a controlled un-revoke of
-  // a 'revoked' one (never automatic; only reachable through this
-  // admin-only route). The key goes both into the admin response and —
-  // while the server still has its enrollment claim — into the same
-  // TTL-bounded reveal approve uses: that is the ONLY way the BRAVO agent
-  // picks up a reissued key by itself (its documented recovery after an
-  // expired reveal window or a 401 is "admin reissue, then GET /enroll").
-  // Revoke clears the claim, so after an un-revoke nobody can poll and
-  // the key must be entered on the server by hand.
-  reissueApiKey(id: string, apiKey: string, apiKeyHash: string, now: string): { changed: boolean; server: ServerRow | undefined } {
+  // D4: admin-initiated reissue — for an 'approved' server (compromised or
+  // lost key, expired issue window) or a deliberate un-revoke. The old key
+  // stops working immediately; the agent collects a new one through the
+  // same issueApiKey path as after approve. Refuses a server without a
+  // claim hash (revoked before migration 10): nobody could ever collect
+  // the key.
+  reissueApiKey(id: string, now: string): { changed: boolean; server: ServerRow | undefined } {
     const result = this.db
       .prepare(
         `UPDATE servers
-         SET status = 'approved', api_key_hash = ?, approved_at = ?,
-             pending_api_key = CASE WHEN enrollment_claim_hash IS NULL THEN NULL ELSE ? END,
-             pending_api_key_expires_at = CASE WHEN enrollment_claim_hash IS NULL THEN NULL ELSE ? END
-         WHERE id = ? AND status IN ('approved', 'revoked')`,
+         SET status = 'approved', api_key_hash = NULL, key_issue_until = ?, approved_at = ?
+         WHERE id = ? AND status IN ('approved', 'revoked') AND enrollment_claim_hash IS NOT NULL`,
       )
-      .run(apiKeyHash, now, apiKey, this.pendingKeyExpiry(now), id);
+      .run(this.keyIssueUntil(now), now, id);
     return { changed: result.changes > 0, server: this.getServer(id) };
   }
 
@@ -367,14 +347,12 @@ export class OperationsRepository {
   // transaction rather than two independent statements.
   reissueApiKeyWithAudit(input: {
     id: string;
-    apiKey: string;
-    apiKeyHash: string;
     adminUserId: string;
     reason?: string;
     now: string;
   }): { changed: boolean; server: ServerRow | undefined } {
     const run = this.db.transaction(() => {
-      const result = this.reissueApiKey(input.id, input.apiKey, input.apiKeyHash, input.now);
+      const result = this.reissueApiKey(input.id, input.now);
       if (result.changed) {
         this.recordAdminAction({
           action: 'reissue',
@@ -412,20 +390,31 @@ export class OperationsRepository {
       .all(serverId, limit) as AdminActionRow[];
   }
 
-  touchLastSeen(id: string, now: string, bravoVersion?: string): void {
-    this.db
-      .prepare('UPDATE servers SET last_seen_at = ?, bravo_version = COALESCE(?, bravo_version) WHERE id = ?')
-      .run(now, bravoVersion ?? null, id);
-  }
-
-  touchHeartbeat(id: string, now: string, bravoVersion: string | undefined): void {
+  touchLastSeen(id: string, now: string, agent: { bravoVersion?: string; serverProfile?: string } = {}): void {
     this.db
       .prepare(
         `UPDATE servers
-         SET last_heartbeat_at = ?, last_seen_at = ?, bravo_version = COALESCE(?, bravo_version)
+         SET online_since = CASE WHEN online_since IS NULL OR last_seen_at IS NULL OR last_seen_at < ? THEN ? ELSE online_since END,
+             last_seen_at = ?,
+             bravo_version = COALESCE(?, bravo_version),
+             server_profile = COALESCE(?, server_profile)
          WHERE id = ?`,
       )
-      .run(now, now, bravoVersion ?? null, id);
+      .run(
+        new Date(Date.parse(now) - this.signalGapMs).toISOString(),
+        now,
+        now,
+        agent.bravoVersion ?? null,
+        agent.serverProfile ?? null,
+        id,
+      );
+  }
+
+  touchHeartbeat(id: string, now: string, agent: { bravoVersion?: string; serverProfile?: string } = {}): void {
+    this.db.transaction(() => {
+      this.touchLastSeen(id, now, agent);
+      this.db.prepare('UPDATE servers SET last_heartbeat_at = ? WHERE id = ?').run(now, id);
+    })();
   }
 
   // E5: idempotent when `eventId` is supplied — a retried POST for the

@@ -267,6 +267,35 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 10,
+    description: 'Ключ API не зберігається відкритим: вікно видачі замість pending_api_key',
+    up: (db) => {
+      // secure_delete: інакше стертий ключ лишився б у вільних сторінках
+      // файла бази та в кожному його backup.
+      db.pragma('secure_delete = ON');
+      // Хто мав ще не забраний чинний ключ, забере новий у тому самому
+      // вікні; решті потрібен reissue, як і до міграції.
+      db.exec(`
+        ALTER TABLE servers ADD COLUMN key_issue_until TEXT;
+        UPDATE servers SET key_issue_until = pending_api_key_expires_at
+          WHERE status = 'approved' AND pending_api_key IS NOT NULL;
+        UPDATE servers SET pending_api_key = NULL, pending_api_key_expires_at = NULL;
+        ALTER TABLE servers DROP COLUMN pending_api_key;
+        ALTER TABLE servers DROP COLUMN pending_api_key_expires_at;
+      `);
+    },
+  },
+  {
+    version: 11,
+    description: 'Профіль сервера (always-on / working-hours) і час останнього ввімкнення',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE servers ADD COLUMN server_profile TEXT;
+        ALTER TABLE servers ADD COLUMN online_since TEXT;
+      `);
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

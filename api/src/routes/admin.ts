@@ -1,11 +1,10 @@
 import { Router } from 'express';
 import type { AppConfig } from '../config.js';
 import { requireRole, requireSameOrigin, requireSession } from '../auth.js';
-import { generateApiKey, hashSecret } from '../crypto.js';
 import {
   groupLatestEventsByServer,
   isBackupOverdue,
-  isServerOnline,
+  connectionState,
   parseEventPayload,
   type LatestCategoryStatus,
 } from '../serverStatus.js';
@@ -43,13 +42,17 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
         }
       : null;
   };
-  const enrich = (server: ServerRow, latest: Record<string, LatestCategoryStatus>, now: Date) => ({
-    ...toPublicServer(server),
-    isOnline: isServerOnline(server, now, config.heartbeatExpectedIntervalMinutes, config.heartbeatMissedThreshold),
-    backupOverdue: isBackupOverdue(server, now, config.backupOverdueHours),
-    services: servicesOf(server, latest.health),
-    latestByCategory: latest,
-  });
+  const enrich = (server: ServerRow, latest: Record<string, LatestCategoryStatus>, now: Date) => {
+    const connection = connectionState(server, now, config);
+    return {
+      ...toPublicServer(server),
+      connection,
+      isOnline: connection === 'online',
+      backupOverdue: isBackupOverdue(server, now, config),
+      services: servicesOf(server, latest.health),
+      latestByCategory: latest,
+    };
+  };
 
   router.get('/admin/servers', authed, (_req, res) => {
     const servers = repository.listServers();
@@ -100,14 +103,11 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       res.status(409).json({ error: 'not_pending', status: server.status });
       return;
     }
-    const apiKey = generateApiKey();
     const now = new Date().toISOString();
     // Wave-2 C3: state transition + audit row committed atomically (one
     // db.transaction()) — see approveServerWithAudit in repository.ts.
     const approved = repository.approveServerWithAudit({
       id: server.id,
-      apiKey,
-      apiKeyHash: hashSecret(apiKey),
       adminUserId: req.authUser!.id,
       now,
     });
@@ -152,10 +152,10 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
 
   // D4: rotate the key for an 'approved' server (compromised/lost key)
   // or perform a controlled, admin-initiated un-revoke of a 'revoked'
-  // one. Not valid from 'pending' — that's what approve is for. The new
-  // key is returned in this response and, unless the server was revoked,
-  // is also offered to the agent through GET /enroll/:id (see
-  // repository.reissueApiKey).
+  // one. Not valid from 'pending' — that's what approve is for. The
+  // response carries no key: the agent collects it itself through
+  // GET /enroll/:id (see repository.issueApiKey), and nothing in the UI or
+  // the docs needs a human to handle it.
   router.post('/admin/servers/:serverId/reissue', adminOnly, requireSameOrigin(), (req, res) => {
     const server = repository.getServer(req.params.serverId);
     if (!server) {
@@ -171,23 +171,20 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       res.status(400).json({ error: 'invalid_request', details: parsed.error.flatten() });
       return;
     }
-    const apiKey = generateApiKey();
     const now = new Date().toISOString();
     // Wave-2 C3: state transition + audit row committed atomically (one
     // db.transaction()) — see reissueApiKeyWithAudit in repository.ts.
     const result = repository.reissueApiKeyWithAudit({
       id: server.id,
-      apiKey,
-      apiKeyHash: hashSecret(apiKey),
       adminUserId: req.authUser!.id,
       reason: parsed.data.reason,
       now,
     });
     if (!result.changed || !result.server) {
-      res.status(409).json({ error: 'not_revocable', status: server.status });
+      res.status(409).json({ error: 'enrollment_claim_missing', status: server.status });
       return;
     }
-    res.status(200).json({ status: result.server.status, apiKey });
+    res.status(200).json({ status: result.server.status });
   });
 
   return router;

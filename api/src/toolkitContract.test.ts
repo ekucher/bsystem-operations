@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Express } from 'express';
+import { hashSecret } from './crypto.js';
 import type { Db } from './db.js';
 import type { OperationsRepository } from './repository.js';
 import { buildTestApp, createTestUser } from './testUtils.js';
@@ -222,39 +223,141 @@ describe('контракт BRAVO-Toolkit 5.3', () => {
     expect((await send({ ...archiveRun('SUCCESS', 0), pad: 'x'.repeat(300_000) })).status).toBe(202);
   });
 
+  it('startMode: зберігає відомі значення, невідоме не губить подію', async () => {
+    const res = await send({
+      ...envelope(),
+      category: 'health',
+      severity: 'SUCCESS',
+      payload: {
+        message: 'ok',
+        services: [
+          { name: 'BRAVO', status: 'running', startMode: 'Automatic' },
+          { Name: 'exchangAPI', Status: 'stopped', StartMode: 'Disabled' },
+          { name: 'WMI', status: 'stopped', startMode: 'Auto' },
+          { name: 'Дивна', status: 'stopped', startMode: 'Boot' },
+        ],
+      },
+    });
+    expect(res.status).toBe(202);
+    expect((await overview()).services.items).toEqual([
+      { name: 'BRAVO', status: 'running', startMode: 'Automatic' },
+      { name: 'exchangAPI', status: 'stopped', startMode: 'Disabled' },
+      { name: 'WMI', status: 'stopped', startMode: 'Automatic' },
+      { name: 'Дивна', status: 'stopped' },
+    ]);
+  });
+
+  it('exitCode з конверта потрапляє в деталі події, не перекриваючи наявний', async () => {
+    const maintenance = { ...envelope(), category: 'maintenance', severity: 'ERROR', payload: { message: 'm', component: 'Maintenance' } };
+    expect((await send({ ...maintenance, exitCode: 60 })).status).toBe(202);
+    expect((await overview()).latestByCategory.maintenance.payload.details).toEqual({ exitCode: 60 });
+    await send({ ...archiveRun('ERROR', 0), exitCode: 1 });
+    expect((await overview()).latestByCategory.backup.payload.details.exitCode).toBe(40);
+  });
+
+  it('ранній вихід -SyncBAZA з syncBaza=true — це синхронізація, а не збій бекапу', async () => {
+    await send(archiveRun('SUCCESS', HOUR));
+    await send({
+      ...envelope(),
+      category: 'backup',
+      severity: 'ERROR',
+      payload: { message: 'x', component: 'Archive', details: { earlyTermination: true, syncBaza: true, exitCode: 50 } },
+    });
+    const { latestByCategory } = await overview();
+    expect(latestByCategory.backup.severity).toBe('SUCCESS');
+    expect(latestByCategory.bazaSync.severity).toBe('ERROR');
+  });
+
   describe('видача ключа агенту', () => {
-    it('агент забирає перевиданий ключ тим самим claim', async () => {
-      const reissued = await admin.post(`/api/v1/admin/servers/${SERVER_ID}/reissue`);
-      expect((await send(archiveRun('SUCCESS', 0))).status).toBe(401); // старий ключ
-      const polled = await poll();
-      expect(polled.status).toBe(200);
-      expect(polled.body.apiKey).toBe(reissued.body.apiKey);
-      expect((await send(archiveRun('SUCCESS', 0), polled.body.apiKey)).status).toBe(202);
+    const reissue = () => admin.post(`/api/v1/admin/servers/${SERVER_ID}/reissue`);
+    const isValid = (key: string) => repository.findApprovedServerByApiKeyHash(hashSecret(key)) !== undefined;
+
+    it('ключа немає ні в базі, ні у відповідях адміністратору', async () => {
+      expect(JSON.stringify(db.prepare('SELECT * FROM servers').all())).not.toContain(apiKey);
+      expect((await reissue()).body).toEqual({ status: 'approved' });
+      expect(JSON.stringify(db.prepare('SELECT * FROM servers').all())).not.toContain('bop_');
     });
 
-    // Credential Manager окремий для кожного облікового запису Windows:
-    // ключ, забраний ручним запуском адміністратора, планові завдання
-    // (SYSTEM) не бачать і мусять забрати його самі.
-    it('у межах вікна ключ доступний повторно навіть після використання', async () => {
+    it('втрачена відповідь: повторне опитування дає новий ключ і скасовує попередній', async () => {
+      const second = (await poll()).body.apiKey as string;
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(apiKey);
+      expect((await send(archiveRun('SUCCESS', 0), apiKey)).status).toBe(401);
+      // Невдала спроба старим ключем видачу не закриває.
+      expect((await poll()).body.apiKey).toBeTruthy();
+    });
+
+    it('перше використання закриває видачу до reissue', async () => {
+      expect((await send(archiveRun('SUCCESS', 0))).status).toBe(202);
+      const again = await poll();
+      expect(again.status).toBe(200);
+      expect(again.body).toEqual({ status: 'approved' });
+      expect((await send(archiveRun('SUCCESS', 0))).status).toBe(202);
+    });
+
+    it('одночасні опитування: чинним лишається рівно один ключ', async () => {
+      const keys = (await Promise.all(Array.from({ length: 10 }, () => poll()))).map((res) => res.body.apiKey as string);
+      expect(new Set(keys).size).toBe(10);
+      expect(keys.filter(isValid)).toHaveLength(1);
+    });
+
+    it('чужий claim ключа не отримує і чинний не скасовує', async () => {
+      const other = randomUUID();
+      await request(app)
+        .post('/api/v1/enroll')
+        .set('X-Bootstrap-Secret', 'test-bootstrap-secret')
+        .set('X-Enrollment-Claim', 'other-claim')
+        .send({ serverId: other, institutionCode: '1', productType: 'LIMS', hostname: 'SRV-02' });
+      await admin.post(`/api/v1/admin/servers/${other}/approve`);
+      const stolen = await request(app)
+        .get(`/api/v1/enroll/${SERVER_ID}`)
+        .set('X-Bootstrap-Secret', 'test-bootstrap-secret')
+        .set('X-Enrollment-Claim', 'other-claim');
+      expect(stolen.status).toBe(404);
+      expect(isValid(apiKey)).toBe(true);
+      // Те саме на рівні запису, повз перевірку маршруту.
+      expect(repository.issueApiKey(SERVER_ID, hashSecret('other-claim'), new Date().toISOString())).toBeUndefined();
+    });
+
+    it('reissue одразу скасовує старий ключ; новий агент забирає сам', async () => {
       await send(archiveRun('SUCCESS', 0));
-      expect((await poll()).body.apiKey).toBe(apiKey);
+      await reissue();
+      expect((await send(archiveRun('SUCCESS', 0))).status).toBe(401);
+      const next = (await poll()).body.apiKey as string;
+      expect((await send(archiveRun('SUCCESS', 0), next)).status).toBe(202);
     });
 
-    it('після відкликання перевиданий ключ за старим claim не видається', async () => {
+    it('revoke закриває видачу, reissue повертає той самий сервер', async () => {
       await admin.post(`/api/v1/admin/servers/${SERVER_ID}/revoke`);
-      await admin.post(`/api/v1/admin/servers/${SERVER_ID}/reissue`);
       expect((await poll()).status).toBe(404);
-      expect(repository.getServer(SERVER_ID)?.pending_api_key).toBeNull();
+      expect(isValid(apiKey)).toBe(false);
+      await reissue();
+      const next = (await poll()).body.apiKey as string;
+      expect((await send(archiveRun('SUCCESS', 0), next)).status).toBe(202);
     });
 
-    it('ENROLLMENT_KEY_TTL_MINUTES керує вікном видачі', () => {
-      const long = buildTestApp({ enrollmentKeyTtlMinutes: 300 }).repository;
-      long.upsertPendingServer({
+    it('сервер без claim перевидати не можна: ключ ніхто не забрав би', async () => {
+      db.prepare("UPDATE servers SET status = 'revoked', enrollment_claim_hash = NULL WHERE id = ?").run(SERVER_ID);
+      const res = await reissue();
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('enrollment_claim_missing');
+      expect(repository.getServer(SERVER_ID)?.status).toBe('revoked');
+    });
+
+    it('після закінчення вікна ключ не видається, а виданий раніше діє', async () => {
+      db.prepare('UPDATE servers SET key_issue_until = ? WHERE id = ?').run(new Date(Date.now() - 1).toISOString(), SERVER_ID);
+      expect((await poll()).body).toEqual({ status: 'approved' });
+      expect((await send(archiveRun('SUCCESS', 0))).status).toBe(202);
+    });
+
+    it('ENROLLMENT_KEY_WINDOW_HOURS керує вікном', () => {
+      const custom = buildTestApp({ enrollmentKeyWindowHours: 2 }).repository;
+      custom.upsertPendingServer({
         id: SERVER_ID, institutionCode: '0', productType: 'LIMS', hostname: 'SRV-01', claim: CLAIM, now: '2026-01-01T00:00:00.000Z',
       });
-      long.approveServer(SERVER_ID, 'k', 'h', '2026-01-01T00:00:00.000Z');
-      expect(long.readPendingApiKey(SERVER_ID, '2026-01-01T04:59:00.000Z')).toBe('k');
-      expect(long.readPendingApiKey(SERVER_ID, '2026-01-01T05:00:00.000Z')).toBeUndefined();
+      custom.approveServer(SERVER_ID, '2026-01-01T00:00:00.000Z');
+      expect(custom.issueApiKey(SERVER_ID, hashSecret(CLAIM), '2026-01-01T01:59:00.000Z')).toBeTruthy();
+      expect(custom.issueApiKey(SERVER_ID, hashSecret(CLAIM), '2026-01-01T02:00:00.000Z')).toBeUndefined();
     });
   });
 });

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { backupDatabase } from './cli/backup.js';
+import { hashSecret } from './crypto.js';
 import { openDb } from './db.js';
 import { MIGRATIONS, runMigrations } from './migrations.js';
 import { OperationsRepository } from './repository.js';
@@ -42,7 +43,8 @@ describe('backupDatabase (WAL-safe restore round trip)', () => {
       claim: 'test-claim',
       now: '2026-01-01T00:00:00.000Z',
     });
-    repository.approveServer(SERVER_ID, 'plaintext-key', 'hashed-key', '2026-01-01T00:05:00.000Z');
+    repository.approveServer(SERVER_ID, '2026-01-01T00:05:00.000Z');
+    const apiKey = repository.issueApiKey(SERVER_ID, hashSecret('test-claim'), '2026-01-01T00:06:00.000Z')!;
     repository.insertEvent({
       serverId: SERVER_ID,
       category: 'backup',
@@ -92,7 +94,7 @@ describe('backupDatabase (WAL-safe restore round trip)', () => {
     const restoredServer = restoredRepository.getServer(SERVER_ID);
     expect(restoredServer?.hostname).toBe('HOUSE-LIMS-01');
     expect(restoredServer?.status).toBe('approved');
-    expect(restoredServer?.api_key_hash).toBe('hashed-key');
+    expect(restoredServer?.api_key_hash).toBe(hashSecret(apiKey));
 
     const restoredEvents = restoredRepository.listRecentEvents(SERVER_ID, 10);
     expect(restoredEvents).toHaveLength(2);

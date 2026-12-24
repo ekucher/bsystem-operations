@@ -19,17 +19,21 @@ export function createEventsRouter(repository: OperationsRepository): Router {
       return;
     }
     const now = new Date().toISOString();
+    const { exitCode, payload } = parsed.data;
+    if (exitCode !== undefined && payload.details?.exitCode === undefined) {
+      payload.details = { ...payload.details, exitCode };
+    }
     const server = req.operationsServer!;
     repository.insertEvent({
       serverId: server.id,
       category: parsed.data.category,
       severity: parsed.data.severity,
-      payload: parsed.data.payload,
+      payload,
       now,
       eventId: parsed.data.eventId,
       occurredAt: parsed.data.occurredAt,
     });
-    repository.touchLastSeen(server.id, now, parsed.data.bravoVersion);
+    repository.touchLastSeen(server.id, now, parsed.data);
     res.status(202).json({ status: 'accepted' });
   });
 

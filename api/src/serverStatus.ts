@@ -1,3 +1,4 @@
+import type { AppConfig } from './config.js';
 import type { EventStream } from './eventStream.js';
 import type { EventRow, ServerRow } from './repository.js';
 
@@ -53,18 +54,7 @@ export function groupLatestEventsByServer(rows: EventRow[]): Map<string, Record<
   return grouped;
 }
 
-// «Прострочений бекап»: від останнього успішного прогону архівації (а
-// якщо його ще не було — від підтвердження сервера) минуло більше порога.
-export function isBackupOverdue(server: ServerRow, now: Date, overdueHours: number): boolean {
-  if (server.status !== 'approved') {
-    return false;
-  }
-  const reference = server.last_backup_ok_at ?? server.approved_at;
-  return reference !== null && now.getTime() - Date.parse(reference) > overdueHours * 3_600_000;
-}
-
-// The API has no per-server heartbeat interval (agents don't report
-// operationsReportingSettings.HeartbeatIntervalMinutes) — this uses a
+// The API has no per-server heartbeat interval (agents don't report it) — this uses a
 // fleet-wide assumption (config.heartbeatExpectedIntervalMinutes) times
 // the missed-heartbeat threshold (grilling Q20: 2 missed = offline).
 //
@@ -84,9 +74,8 @@ export function isBackupOverdue(server: ServerRow, now: Date, overdueHours: numb
 // since offlineMonitor.ts already skips non-approved servers entirely.
 //
 // Any authenticated request counts as a signal (last_seen_at), not only
-// POST /heartbeat: BRAVO-Toolkit 5.3 registers no scheduled heartbeat, so
-// judging by last_heartbeat_at alone would report every healthy server
-// that delivers events as offline.
+// POST /heartbeat: an agent whose heartbeat task is broken but whose
+// events arrive is not offline.
 export function isServerOnline(
   server: ServerRow,
   now: Date,
@@ -102,4 +91,49 @@ export function isServerOnline(
   const referenceMs = Math.max(...signals);
   const thresholdMs = expectedIntervalMinutes * missedThreshold * 60_000;
   return now.getTime() - referenceMs <= thresholdMs;
+}
+
+export type StatusConfig = Pick<
+  AppConfig,
+  | 'heartbeatExpectedIntervalMinutes'
+  | 'heartbeatMissedThreshold'
+  | 'backupOverdueHours'
+  | 'workingHoursOfflineHours'
+  | 'workingHoursBackupOverdueHours'
+>;
+
+// off-hours — сервер робочого часу мовчить не довше, ніж триває звичайне
+// вимкнення на ніч чи вихідні: це не збій.
+export type Connection = 'online' | 'off-hours' | 'offline';
+
+export function connectionState(server: ServerRow, now: Date, config: StatusConfig): Connection {
+  if (isServerOnline(server, now, config.heartbeatExpectedIntervalMinutes, config.heartbeatMissedThreshold)) {
+    return 'online';
+  }
+  return server.server_profile === 'working-hours' && isServerOnline(server, now, config.workingHoursOfflineHours * 60, 1)
+    ? 'off-hours'
+    : 'offline';
+}
+
+// Скільки після ввімкнення чекати, поки BRAVO наздожене пропущену копію.
+const CATCH_UP_MS = 2 * 3_600_000;
+
+// «Прострочений бекап»: від останнього успішного прогону архівації (а
+// якщо його ще не було — від підтвердження сервера) минуло більше порога.
+// Сервер робочого часу, поки вимкнений, має власний поріг; увімкнений —
+// звичайний, але не раніше, ніж встиг би зробити пропущену копію.
+export function isBackupOverdue(server: ServerRow, now: Date, config: StatusConfig): boolean {
+  const reference = server.last_backup_ok_at ?? server.approved_at;
+  if (server.status !== 'approved' || reference === null) {
+    return false;
+  }
+  const olderThan = (hours: number): boolean => now.getTime() - Date.parse(reference) > hours * 3_600_000;
+  if (server.server_profile !== 'working-hours') {
+    return olderThan(config.backupOverdueHours);
+  }
+  if (connectionState(server, now, config) !== 'online') {
+    return olderThan(config.workingHoursBackupOverdueHours);
+  }
+  const caughtUp = server.online_since === null || now.getTime() - Date.parse(server.online_since) >= CATCH_UP_MS;
+  return caughtUp && olderThan(config.backupOverdueHours);
 }

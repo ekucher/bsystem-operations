@@ -126,10 +126,14 @@ export function requireApiKey(repository: OperationsRepository) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
-    const server = repository.findApprovedServerByApiKeyHash(hashSecret(apiKey));
+    const apiKeyHash = hashSecret(apiKey);
+    const server = repository.findApprovedServerByApiKeyHash(apiKeyHash);
     if (!server) {
       res.status(401).json({ error: 'unauthorized' });
       return;
+    }
+    if (server.key_issue_until !== null) {
+      repository.closeKeyIssuance(server.id, apiKeyHash);
     }
     req.operationsServer = server;
     next();

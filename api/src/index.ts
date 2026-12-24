@@ -4,7 +4,7 @@ import { ConfigError, loadConfig, type AppConfig } from './config.js';
 import { openDb } from './db.js';
 import { OperationsRepository } from './repository.js';
 import { scheduleOfflineMonitor } from './offlineMonitor.js';
-import { schedulePendingKeyCleanup, scheduleRetentionCleanup } from './retention.js';
+import { scheduleRetentionCleanup } from './retention.js';
 
 // Fail fast with a readable message (not a stack trace, not a silent
 // NaN/undefined creeping into request handling) when the environment is
@@ -27,13 +27,16 @@ if (!config.bootstrapSecret) {
 }
 
 const db = openDb(config.dbPath);
-const repository = new OperationsRepository(db, config.enrollmentKeyTtlMinutes * 60_000);
+const repository = new OperationsRepository(
+  db,
+  config.enrollmentKeyWindowHours * 3_600_000,
+  config.heartbeatExpectedIntervalMinutes * config.heartbeatMissedThreshold * 60_000,
+);
 const app = createApp(repository, config, db);
 
 const retentionTimer = scheduleRetentionCleanup(repository, config.eventRetentionDays);
 const offlineTimer = scheduleOfflineMonitor(repository, config);
 const sessionTimer = scheduleSessionCleanup(repository);
-const pendingKeyTimer = schedulePendingKeyCleanup(repository);
 
 const server = app.listen(config.port, () => {
   // eslint-disable-next-line no-console
@@ -58,7 +61,6 @@ function shutdown(signal: NodeJS.Signals): void {
     clearInterval(offlineTimer);
   }
   clearInterval(sessionTimer);
-  clearInterval(pendingKeyTimer);
 
   server.close((err) => {
     if (err) {

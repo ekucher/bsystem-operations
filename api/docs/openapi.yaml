@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BSYSTEM Operations API
-  version: 0.1.0
+  version: 1.0.0-rc.1
   description: >
     Fleet-моніторинг серверів BRAVO-Toolkit (backup, LIMS/VetOffice
     maintenance, health/статус служб). Standalone v1 — без інтеграції з
@@ -29,10 +29,8 @@ components:
       in: header
       name: X-Api-Key
       description: >
-        Виданий після approve/reissue. Спочатку доступний через
-        GET /enroll/{serverId} протягом обмеженого вікна
-        (ENROLLMENT_KEY_TTL_MINUTES, типово 5 хв; не reveal-once), або одразу в тілі відповіді POST
-        /admin/servers/{serverId}/reissue.
+        Створюється в момент GET /enroll/{serverId} після approve/reissue;
+        API зберігає лише хеш. Адміністратору не показується.
     enrollmentClaim:
       type: apiKey
       in: header
@@ -80,6 +78,20 @@ components:
         status:
           type: string
           enum: [running, stopped, unknown]
+        startMode:
+          type: string
+          enum: [Automatic, Manual, Disabled]
+          description: >
+            Необов'язковий тип запуску (приймається й StartMode; Auto =
+            Automatic, інше значення ігнорується). Disabled — службу
+            вимкнено навмисно.
+    ServerProfile:
+      type: string
+      enum: [always-on, working-hours]
+      description: >
+        Необов'язковий профіль сервера; невідоме значення ігнорується.
+        working-hours — сервер вимикають поза робочим часом. Без поля
+        лишається останній відомий профіль, типово always-on.
     EventPayload:
       type: object
       required: [message]
@@ -225,12 +237,12 @@ paths:
   /enroll/{serverId}:
     get:
       summary: >
-        Поллінг статусу enrollment. apiKey повертається, поки не минув
-        TTL (ENROLLMENT_KEY_TTL_MINUTES від approve/reissue, типово 5 хв) — це НЕ reveal-once: той самий
-        claim може повторно прочитати ключ у межах вікна, щоб пережити
-        втрачену відповідь. Вимагає ОБИДВА: X-Bootstrap-Secret (весь
-        флот) і X-Enrollment-Claim (саме цей enrollment, з відповіді
-        POST /enroll).
+        Поллінг статусу enrollment. Після approve/reissue кожен запит
+        створює новий apiKey і скасовує попередній, доки жоден виданий
+        ключ не використано; перше використання або кінець вікна
+        ENROLLMENT_KEY_WINDOW_HOURS (типово 24 год) закриває видачу до
+        reissue. Вимагає ОБИДВА: X-Bootstrap-Secret (весь флот) і
+        X-Enrollment-Claim (саме цей enrollment, генерує агент).
       security:
         - bootstrapSecret: []
           enrollmentClaim: []
@@ -248,7 +260,7 @@ paths:
             type: string
       responses:
         '200':
-          description: Статус (+ apiKey, лише поки approved і в межах TTL-вікна)
+          description: Статус (+ apiKey, лише поки approved і видачу відкрито)
         '401':
           description: Невірний bootstrap-секрет
         '404':
@@ -305,7 +317,7 @@ paths:
 
   /admin/servers/{serverId}/approve:
     post:
-      summary: Підтвердити pending-сервер, видати API-ключ. Лише роль admin.
+      summary: Підтвердити pending-сервер і відкрити агенту видачу API-ключа. Лише роль admin.
       security:
         - sessionCookie: []
       parameters:
@@ -331,9 +343,8 @@ paths:
     post:
       summary: >
         Відкликати сервер (D4). Дійсно з pending (відхилити enrollment)
-        або approved (вимкнути активного агента). Очищає api_key_hash,
-        pending_api_key і enrollment_claim_hash — жодним чином не може
-        далі автентифікуватись чи бути опитаним. Лише роль admin. Пише
+        або approved (вимкнути активного агента). Ключ одразу перестає
+        діяти, видачу закрито; повернути сервер може лише reissue. Лише роль admin. Пише
         рядок в admin_actions.
       security:
         - sessionCookie: []
@@ -372,10 +383,10 @@ paths:
       summary: >
         Видати новий API-ключ (D4): ротація для approved (скомпрометований
         /втрачений ключ) або контрольоване un-revoke для revoked сервера
-        (лише за явною дією admin, ніколи автоматично). Новий ключ
-        повертається у відповіді і, якщо сервер не відкликали, доступний
-        агенту через GET /enroll/{serverId} у межах того самого вікна.
-        Після revoke claim стерто, тож ключ вносять на сервері вручну. Лише роль admin. Пише рядок
+        (лише за явною дією admin, ніколи автоматично). Старий ключ
+        одразу перестає діяти; новий агент забирає сам через
+        GET /enroll/{serverId}, у відповіді його немає. Лише роль admin.
+        Пише рядок
         в admin_actions.
       security:
         - sessionCookie: []
@@ -397,7 +408,7 @@ paths:
                   type: string
       responses:
         '200':
-          description: '{ status: "approved", apiKey }'
+          description: '{ status: "approved" }'
         '400':
           description: Невалідний запит
         '401':
@@ -407,7 +418,7 @@ paths:
         '404':
           description: Не знайдено
         '409':
-          description: Сервер ще pending — спершу approve
+          description: Сервер ще pending або не має claim, тож забрати ключ нікому (enrollment_claim_missing)
 
   /events:
     post:
@@ -457,8 +468,14 @@ paths:
                   type: string
                   maxLength: 100
                   description: >
-                    Опціональна версія BRAVO-Toolkit. Toolkit 5.3 її в
-                    подіях ще не надсилає (лише в heartbeat).
+                    Опціональна версія BRAVO-Toolkit.
+                serverProfile:
+                  $ref: '#/components/schemas/ServerProfile'
+                exitCode:
+                  type: integer
+                  description: >
+                    Опціональний код завершення прогону; зберігається як
+                    payload.details.exitCode, якщо там його немає.
       responses:
         '202':
           description: Прийнято (ідемпотентно за eventId, якщо передано)
@@ -482,6 +499,8 @@ paths:
               properties:
                 bravoVersion:
                   type: string
+                serverProfile:
+                  $ref: '#/components/schemas/ServerProfile'
                 eventId:
                   type: string
                   description: Агент надсилає; API ігнорує (heartbeat ідемпотентний за змістом).

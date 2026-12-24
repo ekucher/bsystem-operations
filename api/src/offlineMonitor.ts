@@ -1,12 +1,12 @@
 import { sendDiscordAlert } from './discordAlerts.js';
-import { isServerOnline } from './serverStatus.js';
+import { connectionState, type StatusConfig } from './serverStatus.js';
 import type { OperationsRepository, ServerRow } from './repository.js';
 import type { AppConfig } from './config.js';
 
 // Etap 4 (grilling: offline-детекція -> наявний Discord alerts-канал, не
 // нова інфраструктура сповіщень). Pure function so the transition logic
 // (who newly went offline, who just recovered) is testable without a DB
-// or a network call — mirrors serverStatus.ts's isServerOnline() split.
+// or a network call — mirrors serverStatus.ts's connectionState() split.
 export interface OfflineTransition {
   server: ServerRow;
   kind: 'went-offline' | 'recovered';
@@ -15,8 +15,7 @@ export interface OfflineTransition {
 export function computeOfflineTransitions(
   servers: ServerRow[],
   now: Date,
-  expectedIntervalMinutes: number,
-  missedThreshold: number,
+  config: StatusConfig,
 ): OfflineTransition[] {
   const transitions: OfflineTransition[] = [];
   for (const server of servers) {
@@ -26,10 +25,10 @@ export function computeOfflineTransitions(
     if (server.status !== 'approved') {
       continue;
     }
-    const online = isServerOnline(server, now, expectedIntervalMinutes, missedThreshold);
-    if (!online && !server.offline_alerted_at) {
+    const connection = connectionState(server, now, config);
+    if (connection === 'offline' && !server.offline_alerted_at) {
       transitions.push({ server, kind: 'went-offline' });
-    } else if (online && server.offline_alerted_at) {
+    } else if (connection === 'online' && server.offline_alerted_at) {
       transitions.push({ server, kind: 'recovered' });
     }
   }
@@ -55,7 +54,7 @@ export async function runOfflineCheck(repository: OperationsRepository, config: 
   }
   const webhookUrl = config.discordAlertsWebhookUrl;
   const servers = repository.listServers();
-  const transitions = computeOfflineTransitions(servers, now, config.heartbeatExpectedIntervalMinutes, config.heartbeatMissedThreshold);
+  const transitions = computeOfflineTransitions(servers, now, config);
   for (const transition of transitions) {
     try {
       if (transition.kind === 'went-offline') {

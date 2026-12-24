@@ -21,6 +21,14 @@ export type Severity = z.infer<typeof Severity>;
 export const ServiceRunState = z.enum(['running', 'stopped', 'unknown']);
 export type ServiceRunState = z.infer<typeof ServiceRunState>;
 
+// Тип запуску служби: Disabled означає, що її вимкнено навмисно. Поле
+// довідкове, тому невідоме значення відкидається, а не відхиляє всю подію
+// (агент відклав би її без повтору). Auto — назва того самого в WMI.
+export const ServiceStartMode = z.preprocess(
+  (value) => (value === 'Auto' ? 'Automatic' : value),
+  z.enum(['Automatic', 'Manual', 'Disabled']).optional().catch(undefined),
+);
+
 // BRAVO-Toolkit 5.3 серіалізує знімок служб із ключами Name/Status
 // (властивості PowerShell-об'єкта), а контракт API — name/status. Без
 // нормалізації кожна Health-подія зі службами отримувала б 400, і агент
@@ -30,12 +38,13 @@ export const ServiceStatusEntry = z.preprocess(
     if (typeof value !== 'object' || value === null || 'name' in value || !('Name' in value)) {
       return value;
     }
-    const entry = value as { Name: unknown; Status?: unknown };
-    return { name: entry.Name, status: entry.Status };
+    const entry = value as { Name: unknown; Status?: unknown; StartMode?: unknown };
+    return { name: entry.Name, status: entry.Status, startMode: entry.StartMode };
   },
   z.object({
     name: z.string().min(1),
     status: ServiceRunState,
+    startMode: ServiceStartMode,
   }),
 );
 export type ServiceStatusEntry = z.infer<typeof ServiceStatusEntry>;
@@ -76,22 +85,28 @@ export type EnrollRequest = z.infer<typeof EnrollRequest>;
 // eventually distinguish "when it actually happened" from
 // "when the API received it" (createdAt) for an event delayed by a
 // durable local outbox during an outage.
+// Довідкове поле: невідоме значення відкидається, а не відхиляє запит.
+export const ServerProfile = z.enum(['always-on', 'working-hours']).optional().catch(undefined);
+export type ServerProfile = z.infer<typeof ServerProfile>;
+
 export const EventRequest = z.object({
+  serverProfile: ServerProfile,
   category: EventCategory,
   severity: Severity,
   payload: EventPayload,
   eventId: z.string().min(1).max(200).optional(),
   occurredAt: z.string().datetime().optional(),
   schemaVersion: z.number().int().positive().optional(),
-  // Toolkit 5.3 цього поля ще не надсилає: версію несе лише heartbeat, а
-  // його в 5.3 запускають вручну. Приймаємо її і в події, щоб версія на
-  // dashboard оновлювалась без окремого завдання, щойно агент її додасть.
+  // Необов'язкові поля конверта: версія Toolkit і код завершення прогону
+  // (exitCode може бути і в payload.details — так його передає Archive).
+  exitCode: z.number().int().optional(),
   bravoVersion: z.string().min(1).max(100).optional(),
 });
 export type EventRequest = z.infer<typeof EventRequest>;
 
 export const HeartbeatRequest = z.object({
   bravoVersion: z.string().optional(),
+  serverProfile: ServerProfile,
 });
 export type HeartbeatRequest = z.infer<typeof HeartbeatRequest>;
 

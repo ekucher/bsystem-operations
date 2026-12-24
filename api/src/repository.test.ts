@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { hashSecret } from './crypto.js';
 import { openDb } from './db.js';
 import { OperationsRepository } from './repository.js';
 
@@ -35,8 +36,6 @@ describe('Wave-2 C3: atomic lifecycle + audit', () => {
     expect(() =>
       repository.approveServerWithAudit({
         id: serverId,
-        apiKey: 'plaintext-key',
-        apiKeyHash: 'hash',
         adminUserId: bogusAdminUserId,
         now: '2026-01-01T00:00:00.000Z',
       }),
@@ -53,7 +52,8 @@ describe('Wave-2 C3: atomic lifecycle + audit', () => {
 
   it('revokeServerWithAudit: rolls back the revoke if the audit insert violates a FK constraint', () => {
     const { repository, serverId, bogusAdminUserId } = setup();
-    repository.approveServer(serverId, 'plaintext-key', 'hash', '2026-01-01T00:00:00.000Z');
+    repository.approveServer(serverId, '2026-01-01T00:00:00.000Z');
+    const keyHash = hashSecret(repository.issueApiKey(serverId, hashSecret('test-claim'), '2026-01-01T00:00:00.000Z')!);
 
     expect(() =>
       repository.revokeServerWithAudit({
@@ -67,19 +67,18 @@ describe('Wave-2 C3: atomic lifecycle + audit', () => {
     // revoke would have cleared is still present.
     const server = repository.getServer(serverId);
     expect(server?.status).toBe('approved');
-    expect(server?.api_key_hash).toBe('hash');
+    expect(server?.api_key_hash).toBe(keyHash);
     expect(repository.listAdminActions(serverId)).toHaveLength(0);
   });
 
   it('reissueApiKeyWithAudit: rolls back the reissue if the audit insert violates a FK constraint', () => {
     const { repository, serverId, bogusAdminUserId } = setup();
-    repository.approveServer(serverId, 'old-plaintext-key', 'old-hash', '2026-01-01T00:00:00.000Z');
+    repository.approveServer(serverId, '2026-01-01T00:00:00.000Z');
+    const keyHash = hashSecret(repository.issueApiKey(serverId, hashSecret('test-claim'), '2026-01-01T00:00:00.000Z')!);
 
     expect(() =>
       repository.reissueApiKeyWithAudit({
         id: serverId,
-        apiKey: 'new-plaintext-key',
-        apiKeyHash: 'new-hash',
         adminUserId: bogusAdminUserId,
         now: '2026-01-01T00:00:00.000Z',
       }),
@@ -88,7 +87,7 @@ describe('Wave-2 C3: atomic lifecycle + audit', () => {
     // The old key hash must still be the active one — the reissue's
     // UPDATE was rolled back along with the failed audit insert.
     const server = repository.getServer(serverId);
-    expect(server?.api_key_hash).toBe('old-hash');
+    expect(server?.api_key_hash).toBe(keyHash);
     expect(repository.listAdminActions(serverId)).toHaveLength(0);
   });
 
@@ -106,8 +105,6 @@ describe('Wave-2 C3: atomic lifecycle + audit', () => {
 
     const result = repository.approveServerWithAudit({
       id: serverId,
-      apiKey: 'plaintext-key',
-      apiKeyHash: 'hash',
       adminUserId,
       now: '2026-01-01T00:00:00.000Z',
     });

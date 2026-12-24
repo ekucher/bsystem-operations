@@ -35,7 +35,9 @@ export function buildTestApp(
     cookieSecure: false,
     heartbeatExpectedIntervalMinutes: 60,
     backupOverdueHours: 30,
-    enrollmentKeyTtlMinutes: 5,
+    workingHoursOfflineHours: 80,
+    workingHoursBackupOverdueHours: 80,
+    enrollmentKeyWindowHours: 24,
     trustProxyHops: 1,
     discordAlertsWebhookUrl: undefined,
     offlineCheckIntervalMinutes: 5,
@@ -43,6 +45,10 @@ export function buildTestApp(
     ...overrides,
   };
   const db = openDb(config.dbPath);
-  const repository = new OperationsRepository(db, config.enrollmentKeyTtlMinutes * 60_000);
-  return { app: createApp(repository, config, db), repository, db };
+  const repository = new OperationsRepository(
+    db,
+    config.enrollmentKeyWindowHours * 3_600_000,
+    config.heartbeatExpectedIntervalMinutes * config.heartbeatMissedThreshold * 60_000,
+  );
+  return { app: createApp(repository, config, db), repository, db, config };
 }

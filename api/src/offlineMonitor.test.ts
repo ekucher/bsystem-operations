@@ -11,6 +11,14 @@ import { OperationsRepository, type ServerRow } from './repository.js';
 
 const SERVER_ID = '44444444-4444-4444-8444-444444444444';
 
+const CONFIG = {
+  heartbeatExpectedIntervalMinutes: 60,
+  heartbeatMissedThreshold: 2,
+  backupOverdueHours: 30,
+  workingHoursOfflineHours: 80,
+  workingHoursBackupOverdueHours: 80,
+};
+
 function isoMinutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString();
 }
@@ -23,7 +31,6 @@ function makeServer(overrides: Partial<ServerRow> = {}): ServerRow {
     hostname: 'HOUSE-LIMS-01',
     status: 'approved',
     api_key_hash: 'hash',
-    pending_api_key: null,
     bravo_version: null,
     created_at: isoMinutesAgo(1000),
     approved_at: isoMinutesAgo(1000),
@@ -31,7 +38,9 @@ function makeServer(overrides: Partial<ServerRow> = {}): ServerRow {
     last_heartbeat_at: null,
     offline_alerted_at: null,
     last_backup_ok_at: null,
-    pending_api_key_expires_at: null,
+    key_issue_until: null,
+    server_profile: null,
+    online_since: null,
     enrollment_claim_hash: null,
     ...overrides,
   };
@@ -40,29 +49,29 @@ function makeServer(overrides: Partial<ServerRow> = {}): ServerRow {
 describe('computeOfflineTransitions', () => {
   it('flags a never-alerted offline server as went-offline', () => {
     const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1000) });
-    const transitions = computeOfflineTransitions([server], new Date(), 60, 2);
+    const transitions = computeOfflineTransitions([server], new Date(), CONFIG);
     expect(transitions).toEqual([{ server, kind: 'went-offline' }]);
   });
 
   it('does not re-flag an already-alerted offline server', () => {
     const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1000), offline_alerted_at: isoMinutesAgo(10) });
-    expect(computeOfflineTransitions([server], new Date(), 60, 2)).toEqual([]);
+    expect(computeOfflineTransitions([server], new Date(), CONFIG)).toEqual([]);
   });
 
   it('flags a recovered server (online again, still marked alerted)', () => {
     const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1), offline_alerted_at: isoMinutesAgo(10) });
-    const transitions = computeOfflineTransitions([server], new Date(), 60, 2);
+    const transitions = computeOfflineTransitions([server], new Date(), CONFIG);
     expect(transitions).toEqual([{ server, kind: 'recovered' }]);
   });
 
   it('ignores an online server with no prior alert', () => {
     const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1) });
-    expect(computeOfflineTransitions([server], new Date(), 60, 2)).toEqual([]);
+    expect(computeOfflineTransitions([server], new Date(), CONFIG)).toEqual([]);
   });
 
   it('ignores a pending (never approved) server even without any heartbeat', () => {
     const server = makeServer({ status: 'pending', api_key_hash: null, last_heartbeat_at: null });
-    expect(computeOfflineTransitions([server], new Date(), 60, 2)).toEqual([]);
+    expect(computeOfflineTransitions([server], new Date(), CONFIG)).toEqual([]);
   });
 });
 
@@ -105,7 +114,7 @@ describe('runOfflineCheck', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
 
     const config = {
@@ -128,7 +137,7 @@ describe('runOfflineCheck', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
 
     const config = {
@@ -156,7 +165,7 @@ describe('runOfflineCheck', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.markOfflineAlerted(SERVER_ID, isoMinutesAgo(30));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1), undefined);
 
@@ -182,7 +191,7 @@ describe('runOfflineCheck', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
 
     const config = {
@@ -220,7 +229,7 @@ describe('runOfflineCheck grace period for freshly-approved servers (D5)', () =>
       now: isoMinutesAgo(5),
     });
     const approvedAt = new Date().toISOString();
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', approvedAt);
+    repository.approveServer(SERVER_ID, approvedAt);
     // No touchHeartbeat call — the agent has not checked in yet.
 
     const config = {
@@ -246,7 +255,7 @@ describe('runOfflineCheck grace period for freshly-approved servers (D5)', () =>
       now: isoMinutesAgo(200),
     });
     const approvedAt = isoMinutesAgo(200);
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', approvedAt);
+    repository.approveServer(SERVER_ID, approvedAt);
     // Still no touchHeartbeat call.
 
     const config = {
@@ -283,7 +292,7 @@ describe('scheduleOfflineMonitor single-flight guard (D6)', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
 
     let resolveFetch: (() => void) | undefined;
