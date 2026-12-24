@@ -9,7 +9,7 @@ reality.
 
 If you find a security issue in this repository (an authentication
 bypass, a way to read/modify another server's data, a way to defeat the
-enrollment claim/TTL mechanism, etc.):
+enrollment claim/key-issuance mechanism, etc.):
 
 - **Do not open a public GitHub issue for it.**
 - Email the maintainer directly: evgen-kucher@ukr.net, or reach them via

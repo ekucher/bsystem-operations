@@ -89,16 +89,17 @@ dist/cli/create-admin.js --username <ім'я> --password <пароль> --role a
    (сесія з роллю `admin`).
 3. Агент поллить `GET /api/v1/enroll/{id}` з ОБОМА заголовками —
    `X-Bootstrap-Secret` і `X-Enrollment-Claim` (той самий, що в
-   кроці 1). API-ключ доступний протягом `ENROLLMENT_KEY_TTL_MINUTES` після
-   approve/reissue — не reveal-once: той самий claim може повторно
-   прочитати ключ у межах вікна, якщо перша відповідь загубилась.
+   кроці 1). API-ключ створюється в момент цього запиту, у базі лишається
+   тільки хеш. Повторне опитування видає новий ключ і скасовує попередній,
+   доки ключ не використано; після першого використання або після
+   `ENROLLMENT_KEY_WINDOW_HOURS` видачу закрито до reissue.
 4. Далі агент відправляє `POST /api/v1/events` і `POST /api/v1/heartbeat`
    з `X-Api-Key`.
 5. Адміністратор може `POST /api/v1/admin/servers/{id}/revoke` (пending
    або approved → revoked, ключ одразу перестає працювати) або
-   `POST /api/v1/admin/servers/{id}/reissue` (новий ключ: у відповіді й
-   для агента через `GET /enroll/{id}`; для revoked — контрольоване
-   повернення, але ключ доведеться внести на сервері вручну) — обидва лише для ролі `admin`,
+   `POST /api/v1/admin/servers/{id}/reissue` (старий ключ одразу перестає
+   діяти, агент забирає новий через `GET /enroll/{id}`; для revoked —
+   контрольоване повернення). У dashboard — кнопки на сторінці сервера; обидва лише для ролі `admin`,
    пишуть аудит-рядок в `admin_actions`.
 
 `GET /api/v1/admin/servers` і `GET /api/v1/admin/servers/{id}` (Etap 3) —
@@ -106,10 +107,14 @@ dist/cli/create-admin.js --username <ім'я> --password <пароль> --role a
 
 - `isOnline` — від останнього сигналу (подія або heartbeat) минуло не
   більше `HEARTBEAT_EXPECTED_INTERVAL_MINUTES` × `HEARTBEAT_MISSED_THRESHOLD`;
+- `connection` — `online`, `offline` або `off-hours`: сервер із профілем
+  `working-hours` вимкнено не довше за `WORKING_HOURS_OFFLINE_HOURS`, тож
+  тривоги й сповіщення немає;
 - `last_backup_ok_at` і `backupOverdue` — час останнього успішного прогону
   архівації (повна копія, код 0 або 10) і чи минуло від нього понад
   `BACKUP_OVERDUE_HOURS`;
-- `services` — останній відомий знімок служб і його час;
+- `services` — останній відомий знімок служб і його час; зупинена служба
+  потребує уваги, якщо її тип запуску (`startMode`) не `Disabled`;
 - `latestByCategory` — останній стан `backup`, `bazaSync`, `maintenance`,
   `health`. Агент надсилає синхронізацію BAZA теж як `category=backup`;
   API розділяє їх полем `events.stream`, щоб успішна синхронізація не
@@ -156,6 +161,9 @@ alerts-канал через `DISCORD_ALERTS_WEBHOOK_URL` при переход�
 `OPERATIONS_BOOTSTRAP_SECRET`), не помилка запуску. `pending`-сервери
 (ще не підтверджені) ніколи не алертяться.
 
+Сервер робочого часу (`serverProfile: working-hours`) вважається офлайн
+лише після `WORKING_HOURS_OFFLINE_HOURS` мовчання.
+
 ## Розгортання й оновлення
 
 `docs/deployment.md` — перше розгортання, підключення сервера BRAVO,
@@ -178,6 +186,14 @@ gitleaks secret-scanning, і реальний наскрізний `docker compo
 logout). Усі пʼять job'ів обов'язкові для merge у `main` — гілка захищена
 (`docs/REPOSITORY_GOVERNANCE.md` — деталі й спосіб змінити/перевірити).
 `SECURITY.md` — як повідомити про вразливість.
+
+## Плани
+
+Не входить до 1.0, заплановано на наступну версію:
+
+- результати навчального відновлення (drill);
+- події відновлення даних;
+- позначка «відомий стан» для проблеми, про яку адміністратор уже знає.
 
 ## Пов'язані джерела
 

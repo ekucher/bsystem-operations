@@ -97,16 +97,14 @@ rollback.
       сервер з'являється в dashboard зі статусом `pending`.
 - [ ] Адміністратор підтверджує (`Approve` в UI або
       `POST /admin/servers/{id}/approve`).
-- [ ] Підтвердити reveal-once API-ключ отримано агентом і збережено
-      (наступний polling `GET /enroll/{id}` більше не повертає ключ).
+- [ ] Підтвердити, що агент забрав і використав API-ключ (в огляді зникло
+      «Чекаємо, поки агент забере ключ»).
 - [ ] Перевірити статус сервера в dashboard → `approved`.
 
 ### 5. Heartbeat і events — реальний потік
 
-- [ ] Реєстрація `BRAVO_OPERATIONS_HEARTBEAT.ps1` як заплановане
-      завдання на пілотному сервері — **вручну** (Task Scheduler
-      реєстрація для heartbeat визнана окремою задачею поза Etap 2,
-      див. [[bravo-bsystem-operations-fleet-monitoring]]).
+- [ ] Перевірити, що завдання `BRAVO_OPERATIONS_HEARTBEAT` зареєстроване
+      (Toolkit 5.3, кожні 30 хв).
 - [ ] Підтвердити heartbeat приходить, `isOnline=true` в overview.
 - [ ] Дочекатись/спровокувати реальну подію Archive/Maintenance/Health
       (наступний штатний backup-цикл або ручний запуск) — підтвердити
