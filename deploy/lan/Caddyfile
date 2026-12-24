@@ -24,7 +24,7 @@
 	}
 }
 
-https://{$OPERATIONS_LAN_IP} {
+{$OPERATIONS_LAN_SITES} {
 	tls {
 		issuer internal {
 			# Типові 12 год означали б заміну двічі на день, і сервер із

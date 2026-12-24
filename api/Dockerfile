@@ -1,4 +1,4 @@
-FROM node:22-alpine AS build
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
 WORKDIR /app
 # better-sqlite3 compiles a native addon via node-gyp at install time —
 # alpine's musl libc means the package's bundled prebuilds (built for
@@ -22,7 +22,7 @@ RUN npm run build --workspace=api
 # harmless; not worth a more complex split for an internal tool.
 RUN npm prune --omit=dev
 
-FROM node:22-alpine
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 WORKDIR /app
 ENV NODE_ENV=production
 # Git revision the image was built from, surfaced by GET /health

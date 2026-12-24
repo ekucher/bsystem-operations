@@ -24,8 +24,13 @@
 2. Створіть центр сертифікації (один раз; потрібен `openssl`):
 
    ```bash
-   sudo sh deploy/lan/create-ca.sh 192.0.2.10
+   sudo sh deploy/lan/create-ca.sh 192.0.2.0/24
+   # або ще й з внутрішнім DNS-ім'ям (тоді задайте OPERATIONS_LAN_DNS у .env):
+   sudo sh deploy/lan/create-ca.sh 192.0.2.0/24 operations.example.internal
    ```
+
+   Перший параметр — підмережа, у якій стоїть dashboard: у її межах адресу
+   можна змінити без нового сертифіката на серверах.
 
    Запишіть відбиток (`sha1 Fingerprint`), який виведе команда. Саме через
    `sudo`: ключ `deploy/lan/ca/root.key` має належати root, інакше
@@ -53,15 +58,17 @@
 
 ## Сертифікати
 
-Dashboard працює лише в локальній мережі за адресою `https://<IP>`.
+Dashboard працює лише в локальній мережі: `https://<IP>` або внутрішнє
+DNS-ім'я.
 Публічний центр сертифікації для такої адреси не підходить, тому власний
 кореневий сертифікат (`root.crt`) встановлюють на кожен сервер BRAVO і
 кожен ПК, з якого відкривають dashboard. Без HTTPS не працює ні вхід, ні
 агент: BRAVO-Toolkit приймає лише `https://`.
 
 Кореневим сертифікатом можна підписати лише сертифікат вебсервера для
-однієї адреси — тієї, з якою його створено. Тож навіть викрадений
-`root.key` не дозволить видати себе за інший сайт. Сам ключ:
+підмережі та імені, з якими його створено. Тож викрадений `root.key` не
+дозволить видати себе за сайт в інтернеті, але дозволить — за будь-яку
+адресу цієї підмережі. Тому сам ключ:
 
 - не передавайте нікому й не копіюйте на Windows-машини — там потрібен
   тільки `root.crt`;
@@ -106,12 +113,14 @@ Edge і Chrome користуються тим самим сховищем; Fire
   `docker volume ls`) і `docker compose up -d`.
 - **Кореневий** діє 10 років. Строк:
   `openssl x509 -in deploy/lan/ca/root.crt -noout -enddate`.
-- **Зміна IP-адреси або витік `root.key`** — потрібен новий кореневий
-  сертифікат: перенесіть старий каталог `deploy/lan/ca` в інше місце,
-  змініть `OPERATIONS_LAN_IP`, повторіть `create-ca.sh`, видаліть том
-  `caddy-data`, як вище, і встановіть новий `root.crt` на всі машини.
-  Старий видаліть: `Remove-Item Cert:\LocalMachine\Root\<відбиток>`.
-  Після зміни адреси оновіть і `ApiBaseUrl` на серверах.
+- **Зміна IP-адреси в тій самій підмережі** — змініть `OPERATIONS_LAN_IP`,
+  виконайте `docker compose up -d` і оновіть `ApiBaseUrl` на серверах.
+  Якщо в `ApiBaseUrl` стоїть DNS-ім'я, досить змінити запис у DNS.
+- **Інша підмережа чи ім'я або витік `root.key`** — потрібен новий
+  кореневий сертифікат: перенесіть старий каталог `deploy/lan/ca` в інше
+  місце, повторіть `create-ca.sh`, видаліть том `caddy-data`, як вище, і
+  встановіть новий `root.crt` на всі машини. Старий видаліть:
+  `Remove-Item Cert:\LocalMachine\Root\<відбиток>`.
 
 ### Власний TLS-проксі замість Caddy
 
@@ -165,7 +174,7 @@ Edge і Chrome користуються тим самим сховищем; Fire
 
 Не перевидавайте ключ серверу, який відкликали через злам: новий ключ
 видається за claim, що зберігається на сервері, і його могли скопіювати.
-Після очищення видаліть `BRAVO_OPERATIONS_SERVER_ID.json` і
+Після очищення замініть `OPERATIONS_BOOTSTRAP_SECRET` і видаліть `BRAVO_OPERATIONS_SERVER_ID.json` і
 `BRAVO_OPERATIONS_ENROLLMENT.json` з каталогу стану BRAVO — сервер
 підключиться як новий. Так само підключають сервер, для якого dashboard
 повідомив, що ключ забрати не вийде.
@@ -190,25 +199,49 @@ Edge і Chrome користуються тим самим сховищем; Fire
 Свята, довші за 80 год, дадуть тривогу. Якщо це заважає, збільште обидва
 пороги.
 
+Одночасно може чекати підтвердження не більше 100 серверів; якщо в огляді
+раптом багато незнайомих заявок, bootstrap-секрет витік: замініть його й
+відкличте зайві.
+
 ## Backup бази
 
+Копію робить `deploy/backup.sh`: база через вбудований інструмент SQLite з
+перевіркою цілісності, `.env` і `deploy/lan/ca/`. API при цьому не
+зупиняється.
+
 ```bash
-mkdir -p backups && chmod 700 backups
-F=operations-$(date -u +%Y-%m-%dT%H%M%SZ).sqlite3
-docker compose exec -T api node dist/cli/backup.js --out /data/$F &&
-  docker compose cp api:/data/$F backups/$F &&
-  docker compose exec -T api rm /data/$F
+sudo sh deploy/backup.sh /srv/backups/operations
 ```
 
-API при цьому не зупиняють. Для щоденного запуску додайте ці команди в
-cron і копіюйте `backups/` на інший хост. Чому не можна просто скопіювати
-файл бази, скільки зберігати копії — [`backup-restore.md`](backup-restore.md).
+Щоденний запуск — `sudo crontab -e`:
+
+```cron
+15 2 * * * cd /opt/bsystem-operations && KEEP_DAYS=30 sh deploy/backup.sh /srv/backups/operations || logger -p user.err 'operations: копія не вдалася'
+```
+
+Копії старші за `KEEP_DAYS` діб видаляються лише після успішної нової.
+У копії є секрети, тому права — `600`, і на інший хост її передавайте
+тільки захищеним каналом. Копія на тому самому диску від його відмови не
+захищає. Відновлення — [`backup-restore.md`](backup-restore.md#відновлення).
+
+## Перевірка доступності
+
+`https://<IP>/ready` відповідає `200`, коли працюють проксі, API і база.
+Про власну недоступність dashboard не сповістить, тому перевіряйте його з
+іншої машини локальної мережі, одним рядком cron:
+
+```cron
+*/5 * * * * curl -fsS --max-time 10 --cacert /etc/ssl/operations-root.crt https://192.0.2.10/ready >/dev/null || curl -fsS -H 'Content-Type: application/json' -d '{"content":"BSYSTEM Operations не відповідає"}' "$(cat /root/.operations-webhook)"
+```
+
+`operations-root.crt` — копія `root.crt`, `/root/.operations-webhook` —
+файл з адресою вебхука Discord (права `600`).
 
 ## Оновлення
 
-1. Зробіть backup бази **до** оновлення й переконайтеся, що файл у
-   `backups/` не порожній. Міграції бази односторонні.
-2. Запишіть поточну версію: `git rev-parse HEAD`.
+1. Зробіть копію **до** оновлення: `sudo sh deploy/backup.sh`. Міграції
+   бази односторонні.
+2. Запишіть поточний commit: `git rev-parse HEAD`.
 3. Оновіть код і порівняйте `.env` з `.env.example`: нові змінні мають
    типові значення, але їх варто переглянути.
 
@@ -228,21 +261,28 @@ cron і копіюйте `backups/` на інший хост. Чому не мо
 
 ## Відкат
 
-Стара версія навмисно не запускається з новішою схемою бази
-(`Database schema version … is newer than supported`), тому разом із кодом
-повертають і базу. Події, отримані після оновлення, буде втрачено.
+Образи мають тег версії (`docker image ls 'bsystem-operations-*'`), тож
+попередній не перезбирають — він лишився на диску. Не запускайте
+`docker image prune -a`, доки не переконалися в новій версії.
 
 ```bash
-docker compose stop api
 git checkout <попередній commit>
-docker compose build
-docker compose run --rm --no-deps -T api sh -c \
-  'cat > /data/restore.tmp && rm -f /data/operations.sqlite3-wal /data/operations.sqlite3-shm && mv /data/restore.tmp /data/operations.sqlite3' \
-  < backups/<файл>
-docker compose run --rm --no-deps api node -e \
-  "console.log(require('better-sqlite3')('/data/operations.sqlite3').pragma('integrity_check'))"
-docker compose up -d
+docker compose up -d --no-build
+docker compose logs --tail 20 api
 ```
 
-Очікувана відповідь перевірки — `[ { integrity_check: 'ok' } ]`. Так само
-відновлюють базу після збою, лише без `git checkout` і `build`.
+Тег береться з `docker-compose.yml` того commit; інший можна задати
+змінною `OPERATIONS_VERSION`. Кожен випуск мусить мати нову версію, інакше
+збірка перезапише попередній образ.
+
+Якщо в журналі `Database schema version … is newer than supported`, нова
+версія вже змінила схему бази, і стара навмисно з нею не запускається.
+Тоді відновіть базу з копії, зробленої перед оновленням
+([`backup-restore.md`](backup-restore.md#відновлення)). Події, отримані
+після оновлення, буде втрачено.
+
+Базові образи закріплено за digest: випадкова збірка не підтягне іншого
+вмісту. Оновлюйте їх свідомо, разом із випуском:
+`docker buildx imagetools inspect node:22-alpine` покаже поточний digest
+для `FROM` у `api/Dockerfile` та `ui/Dockerfile` і для Caddy в
+`docker-compose.lan.yml`.

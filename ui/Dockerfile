@@ -1,4 +1,4 @@
-FROM node:22 AS build
+FROM node:22@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS build
 WORKDIR /app
 # Glibc build stage (not alpine): npm has a known optional-dependency
 # resolution bug (npm/cli#4828) that can skip installing the correct
@@ -21,7 +21,7 @@ RUN npm run build --workspace=ui
 
 # Unprivileged nginx image: runs as uid 101 with no elevated capabilities,
 # matching bsystem-hub's container security baseline.
-FROM nginxinc/nginx-unprivileged:1.30-alpine
+FROM nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
 USER root
 RUN apk upgrade --no-cache
 USER 101
