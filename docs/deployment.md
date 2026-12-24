@@ -274,10 +274,13 @@ sudo sh deploy/backup.sh /srv/backups/operations
    git switch main   # після відновлення чи відкату репозиторій стоїть на commit
    git pull --ff-only
    export GIT_SHA=$(git rev-parse --short HEAD)
-   docker compose up -d --build
+   docker compose up -d --build --force-recreate
    docker compose logs --tail 50 api
    docker compose exec api wget -qO- http://127.0.0.1:8080/ready
    ```
+
+   `--force-recreate` потрібен, щоб TLS-проксі перечитав `Caddyfile`: про
+   зміну самого файлу Compose не знає й лишив би старі налаштування.
 
    Міграції виконуються під час старту. Якщо міграція не вдалася, API не
    запускається, а база лишається на попередньому кроці.
@@ -293,7 +296,7 @@ sudo sh deploy/backup.sh /srv/backups/operations
 
 ```bash
 git checkout <попередній commit>
-docker compose up -d --no-build
+docker compose up -d --no-build --force-recreate
 docker compose logs --tail 20 api
 ```
 
