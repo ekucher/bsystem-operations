@@ -419,24 +419,34 @@ export class OperationsRepository {
       .all(serverId, limit) as AdminActionRow[];
   }
 
-  touchLastSeen(id: string, now: string, agent: { bravoVersion?: string; serverProfile?: string } = {}): void {
+  // `reportedAt` — коли агент склав повідомлення. Подія з його черги може
+  // надійти після новішого heartbeat; вона доводить зв'язок, але її версія
+  // та профіль уже застарілі й новіших не замінюють.
+  touchLastSeen(
+    id: string,
+    now: string,
+    agent: { bravoVersion?: string; serverProfile?: string } = {},
+    reportedAt?: string,
+  ): void {
+    const agentInfoAt = eventTime(reportedAt, now);
     this.db
       .prepare(
         `UPDATE servers
-         SET online_since = CASE WHEN online_since IS NULL OR last_seen_at IS NULL OR last_seen_at < ? THEN ? ELSE online_since END,
-             last_seen_at = ?,
-             bravo_version = COALESCE(?, bravo_version),
-             server_profile = COALESCE(?, server_profile)
-         WHERE id = ?`,
+         SET online_since = CASE WHEN online_since IS NULL OR last_seen_at IS NULL OR last_seen_at < @gapStart THEN @now ELSE online_since END,
+             last_seen_at = @now,
+             bravo_version = CASE WHEN agent_info_at > @infoAt THEN bravo_version ELSE COALESCE(@version, bravo_version) END,
+             server_profile = CASE WHEN agent_info_at > @infoAt THEN server_profile ELSE COALESCE(@profile, server_profile) END,
+             agent_info_at = CASE WHEN agent_info_at > @infoAt THEN agent_info_at ELSE @infoAt END
+         WHERE id = @id`,
       )
-      .run(
-        new Date(Date.parse(now) - this.signalGapMs).toISOString(),
+      .run({
+        gapStart: new Date(Date.parse(now) - this.signalGapMs).toISOString(),
         now,
-        now,
-        agent.bravoVersion ?? null,
-        agent.serverProfile ?? null,
+        infoAt: agentInfoAt,
+        version: agent.bravoVersion ?? null,
+        profile: agent.serverProfile ?? null,
         id,
-      );
+      });
   }
 
   touchHeartbeat(id: string, now: string, agent: { bravoVersion?: string; serverProfile?: string } = {}): void {

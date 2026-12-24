@@ -362,17 +362,18 @@ jobs:
       - name: Proxy errors must not log agent secrets
         run: |
           docker compose stop ui
+          fake="fake-$(openssl rand -hex 16)"
           status=$(sudo curl -s -o /dev/null -w '%{http_code}' --cacert deploy/lan/ca/root.crt \
-            -H 'X-Api-Key: ci-fake-api-key' \
-            -H 'X-Bootstrap-Secret: ci-fake-bootstrap' \
-            -H 'X-Enrollment-Claim: ci-fake-claim' \
+            -H "X-Api-Key: $fake" \
+            -H "X-Bootstrap-Secret: $fake" \
+            -H "X-Enrollment-Claim: $fake" \
             https://127.0.0.1/api/v1/heartbeat)
           [ "$status" = 502 ]
           sleep 2
           docker compose logs tls > tls.log
           # Без запису про помилку перевірка нижче нічого б не доводила.
           grep -q 'http.log.error' tls.log
-          if grep -E 'ci-fake-(api-key|bootstrap|claim)' tls.log; then
+          if grep -q "$fake" tls.log; then
             echo "::error::agent secrets found in the proxy log"
             exit 1
           fi

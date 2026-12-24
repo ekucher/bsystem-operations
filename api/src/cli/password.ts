@@ -11,7 +11,7 @@ function promptHiddenPassword(promptText: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const stdin = process.stdin;
     if (!stdin.isTTY) {
-      reject(new Error('stdin is not a TTY — pass --password explicitly for non-interactive use.'));
+      reject(new Error('stdin is not a TTY — cannot ask for a password without a terminal.'));
       return;
     }
     process.stdout.write(promptText);

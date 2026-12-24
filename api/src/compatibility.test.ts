@@ -72,6 +72,17 @@ describe('Toolkit новіший за dashboard', () => {
     expect(JSON.parse(stored()[0].payload).services).toEqual([{ name: 'BRAVO', status: 'unknown' }]);
   });
 
+  it('категорія з пробілами проходить ту саму перевірку, що й звичайна', async () => {
+    const send = (payload: unknown) =>
+      request(ctx.app)
+        .post('/api/v1/events')
+        .set('X-Api-Key', apiKey)
+        .send({ category: ' health ', severity: 'SUCCESS', payload });
+    expect((await send({ message: 'm', services: [null] })).status).toBe(400);
+    expect((await send({ message: 'm' })).status).toBe(202);
+    expect(stored().map((event) => event.category)).toEqual(['health']);
+  });
+
   it('подію без категорії відхиляє', async () => {
     const res = await request(ctx.app).post('/api/v1/events').set('X-Api-Key', apiKey).send({ severity: 'SUCCESS', payload: {} });
     expect(res.status).toBe(400);

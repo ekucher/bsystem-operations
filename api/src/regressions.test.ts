@@ -183,3 +183,21 @@ describe('повідомлення Discord', () => {
     expect(content).toBe(`${'a'.repeat(1998)}…`);
   });
 });
+
+describe('запізніла подія з черги агента', () => {
+  it('доводить зв\'язок, але не повертає старі версію та профіль', () => {
+    const repository = new OperationsRepository(openDb(':memory:'));
+    const id = enroll(repository);
+    repository.approveServer(id, hoursAgo(500));
+    repository.touchHeartbeat(id, hoursAgo(1), { bravoVersion: '5.3.0', serverProfile: 'always-on' });
+    repository.touchLastSeen(id, hoursAgo(0), { bravoVersion: '5.2.7', serverProfile: 'working-hours' }, hoursAgo(30));
+    expect(repository.getServer(id)).toMatchObject({
+      last_seen_at: hoursAgo(0),
+      bravo_version: '5.3.0',
+      server_profile: 'always-on',
+    });
+
+    repository.touchHeartbeat(id, NOW.toISOString(), { bravoVersion: '5.3.1', serverProfile: 'working-hours' });
+    expect(repository.getServer(id)).toMatchObject({ bravo_version: '5.3.1', server_profile: 'working-hours' });
+  });
+});

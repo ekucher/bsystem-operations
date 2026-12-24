@@ -321,7 +321,7 @@ describe('App', () => {
                 category: 'restore',
                 stream: 'other',
                 severity: 'WARNING',
-                payload: JSON.stringify({ message: 'Подія невідомого типу', summary: 5 }),
+                payload: JSON.stringify({ message: 'Подія невідомого типу', summary: 5, component: { name: 'Restore' }, details: ['x'] }),
                 created_at: '2026-09-23T00:02:00.000Z',
               },
               {

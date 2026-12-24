@@ -41,11 +41,26 @@ interface ServerDetailPageProps {
 
 const POLL_INTERVAL_MS = 30_000;
 
+// Подія невідомої категорії зберігається як є, тож поля, які показує
+// сторінка, можуть мати будь-який тип: беруться лише придатні.
 function parsePayload(raw: string): EventPayload {
+  const unreadable = { message: '(не вдалося розпарсити подію)' };
   try {
-    return JSON.parse(raw) as EventPayload;
+    const value = JSON.parse(raw) as Partial<Record<keyof EventPayload, unknown>> | null;
+    if (typeof value !== 'object' || value === null) {
+      return unreadable;
+    }
+    const { message, component, details } = value;
+    return {
+      message: typeof message === 'string' ? message : unreadable.message,
+      component: typeof component === 'string' ? component : undefined,
+      details:
+        typeof details === 'object' && details !== null && !Array.isArray(details)
+          ? (details as Record<string, unknown>)
+          : undefined,
+    };
   } catch {
-    return { message: '(не вдалося розпарсити подію)' };
+    return unreadable;
   }
 }
 

@@ -334,6 +334,13 @@ export const MIGRATIONS: Migration[] = [
       db.exec('ALTER TABLE users ADD COLUMN disabled_at TEXT;');
     },
   },
+  {
+    version: 14,
+    description: 'Час, на який чинні версія та профіль сервера (servers.agent_info_at)',
+    up: (db) => {
+      db.exec('ALTER TABLE servers ADD COLUMN agent_info_at TEXT;');
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current
