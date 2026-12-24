@@ -7,6 +7,7 @@
 // loudly at startup (see loadConfig()/index.ts), not silently become NaN
 // or a nonsensical negative duration three layers deep in some route.
 import { z } from 'zod';
+import type { AlertTargets } from './alertChannels.js';
 
 export interface AppConfig {
   port: number;
@@ -22,7 +23,7 @@ export interface AppConfig {
   // BRAVO.config's operationsReportingSettings.HeartbeatIntervalMinutes
   // default — the API has no per-server interval (agents don't report
   // it), so this is a fleet-wide assumption used only to flag a server
-  // "offline" in the overview/detail UI. Etap 4's Discord alerting reuses
+  // "offline" in the overview/detail UI. Offline alerting reuses
   // the same threshold.
   // The reference signal is any authenticated request (event or
   // heartbeat). Toolkit 5.3 sends a heartbeat every 30 minutes.
@@ -41,11 +42,8 @@ export interface AppConfig {
   // Number of trusted reverse proxies in front of the API (Express
   // `trust proxy`).
   trustProxyHops: number;
-  // Etap 4 (grilling: offline-детекція -> наявний Discord alerts-канал,
-  // не нова інфраструктура сповіщень). Undefined = alerting disabled
-  // (fail-safe no-op, not a crash) — same "explicit opt-in" posture as
-  // bootstrapSecret.
-  discordAlertsWebhookUrl: string | undefined;
+  // Месенджери для сповіщень; незаданий канал просто вимкнено.
+  alertTargets: AlertTargets;
   offlineCheckIntervalMinutes: number;
   // Build/deploy metadata (git revision), surfaced by GET /health for
   // "which build is actually running" debugging. Baked into the image at
@@ -102,6 +100,21 @@ function optionalUrl() {
   );
 }
 
+// Адреса вебхука — секрет, тож повідомлення про помилку її не повторює.
+function optionalHttpsUrl() {
+  return z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim() || undefined : value),
+    z.url({ protocol: /^https$/, message: 'must be a valid https:// URL' }).optional(),
+  );
+}
+
+function optionalPattern(pattern: RegExp, message: string) {
+  return z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim() || undefined : value),
+    z.string().regex(pattern, message).optional(),
+  );
+}
+
 // Stricter than a loose truthy check on purpose: an unset/empty value
 // falls back to `defaultValue`, but a *set* value that is neither "true"
 // nor "false" (e.g. a typo like "flase") is now a startup error instead
@@ -142,6 +155,10 @@ const envSchema = z.object({
   ENROLLMENT_KEY_WINDOW_HOURS: positiveInt(24),
   TRUST_PROXY_HOPS: positiveInt(1),
   DISCORD_ALERTS_WEBHOOK_URL: optionalUrl(),
+  SLACK_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
+  TEAMS_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
+  TELEGRAM_BOT_TOKEN: optionalPattern(/^\d+:[A-Za-z0-9_-]{30,}$/, 'must look like 123456789:AA... (issued by @BotFather)'),
+  TELEGRAM_CHAT_ID: optionalPattern(/^(-?\d+|@[A-Za-z][A-Za-z0-9_]{3,})$/, 'must be a numeric chat id or @channelname'),
   OFFLINE_CHECK_INTERVAL_MINUTES: positiveInt(5),
   GIT_SHA: z.preprocess((value) => (value === undefined || value === '' ? 'unknown' : value), z.string().min(1)),
 });
@@ -166,7 +183,30 @@ function parseEnv(env: NodeJS.ProcessEnv): RawEnv {
       .join('\n');
     throw new ConfigError(`Invalid environment configuration:\n${details}`);
   }
+  // Половина налаштувань Telegram — це мовчки вимкнений канал, а не вибір.
+  if ((result.data.TELEGRAM_BOT_TOKEN === undefined) !== (result.data.TELEGRAM_CHAT_ID === undefined)) {
+    throw new ConfigError(
+      'Invalid environment configuration:\n  - TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID: set both or neither',
+    );
+  }
   return result.data;
+}
+
+function alertTargetsFrom(parsed: RawEnv): AlertTargets {
+  const targets: AlertTargets = {};
+  if (parsed.DISCORD_ALERTS_WEBHOOK_URL) {
+    targets.discord = { url: parsed.DISCORD_ALERTS_WEBHOOK_URL };
+  }
+  if (parsed.TELEGRAM_BOT_TOKEN && parsed.TELEGRAM_CHAT_ID) {
+    targets.telegram = { botToken: parsed.TELEGRAM_BOT_TOKEN, chatId: parsed.TELEGRAM_CHAT_ID };
+  }
+  if (parsed.SLACK_ALERTS_WEBHOOK_URL) {
+    targets.slack = { url: parsed.SLACK_ALERTS_WEBHOOK_URL };
+  }
+  if (parsed.TEAMS_ALERTS_WEBHOOK_URL) {
+    targets.teams = { url: parsed.TEAMS_ALERTS_WEBHOOK_URL };
+  }
+  return targets;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -185,7 +225,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     workingHoursBackupOverdueHours: parsed.WORKING_HOURS_BACKUP_OVERDUE_HOURS,
     enrollmentKeyWindowHours: parsed.ENROLLMENT_KEY_WINDOW_HOURS,
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
-    discordAlertsWebhookUrl: parsed.DISCORD_ALERTS_WEBHOOK_URL,
+    alertTargets: alertTargetsFrom(parsed),
     offlineCheckIntervalMinutes: parsed.OFFLINE_CHECK_INTERVAL_MINUTES,
     gitSha: parsed.GIT_SHA,
   };

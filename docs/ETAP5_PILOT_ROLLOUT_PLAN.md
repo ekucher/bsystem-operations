@@ -120,10 +120,10 @@ rollback.
       (Task Scheduler disable), дочекатись `HEARTBEAT_EXPECTED_INTERVAL_MINUTES × HEARTBEAT_MISSED_THRESHOLD` +
       один цикл `OFFLINE_CHECK_INTERVAL_MINUTES`.
 - [ ] Підтвердити alert прийшов у Discord alerts-канал, `isOnline=false`
-      в dashboard, `offline_alerted_at` заповнено (перевірка через
+      в dashboard, рядок у `offline_alerts` є (перевірка через
       dashboard/логи API, не пряме читання БД на проді без потреби).
 - [ ] Увімкнути heartbeat-задачу назад, підтвердити recovery-alert і
-      скидання `offline_alerted_at`.
+      видалення рядка з `offline_alerts`.
 
 ### 7. Критерії успіху пілоту
 

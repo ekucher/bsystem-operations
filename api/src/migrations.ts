@@ -354,6 +354,30 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 16,
+    description: 'Кілька месенджерів: вибір каналів і окрема мітка доставки для кожного',
+    up: (db) => {
+      // Досі єдиним каналом був Discord, тож наявні мітки — його.
+      db.exec(`
+        CREATE TABLE alert_channels (
+          channel TEXT PRIMARY KEY,
+          enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+          updated_at TEXT NOT NULL,
+          updated_by TEXT NOT NULL REFERENCES users(id)
+        );
+        CREATE TABLE offline_alerts (
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          channel TEXT NOT NULL,
+          alerted_at TEXT NOT NULL,
+          PRIMARY KEY (server_id, channel)
+        );
+        INSERT INTO offline_alerts (server_id, channel, alerted_at)
+          SELECT id, 'discord', offline_alerted_at FROM servers WHERE offline_alerted_at IS NOT NULL;
+        ALTER TABLE servers DROP COLUMN offline_alerted_at;
+      `);
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

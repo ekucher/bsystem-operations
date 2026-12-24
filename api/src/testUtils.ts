@@ -39,7 +39,7 @@ export function buildTestApp(
     workingHoursBackupOverdueHours: 80,
     enrollmentKeyWindowHours: 24,
     trustProxyHops: 1,
-    discordAlertsWebhookUrl: undefined,
+    alertTargets: {},
     offlineCheckIntervalMinutes: 5,
     gitSha: 'test-sha',
     ...overrides,

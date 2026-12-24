@@ -1,4 +1,4 @@
-import type { AuthUser, ServerDetail, ServerSummary } from './types';
+import type { AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, ServerDetail, ServerSummary } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -103,4 +103,16 @@ export function reissueServerKey(id: string): Promise<{ status: string }> {
 
 export function revokeServer(id: string): Promise<{ status: string }> {
   return request(`/api/v1/admin/servers/${id}/revoke`, { method: 'POST' });
+}
+
+export function listAlertChannels(): Promise<{ channels: AlertChannelState[] }> {
+  return request('/api/v1/admin/alert-channels');
+}
+
+export function setAlertChannel(channel: AlertChannelName, enabled: boolean): Promise<{ channels: AlertChannelState[] }> {
+  return request(`/api/v1/admin/alert-channels/${channel}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
+}
+
+export function testAlertChannel(channel: AlertChannelName): Promise<AlertTestResult> {
+  return request(`/api/v1/admin/alert-channels/${channel}/test`, { method: 'POST' });
 }

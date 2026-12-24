@@ -57,9 +57,7 @@ function shutdown(signal: NodeJS.Signals): void {
   console.log(`${signal} received, shutting down...`);
 
   clearInterval(retentionTimer);
-  if (offlineTimer) {
-    clearInterval(offlineTimer);
-  }
+  clearInterval(offlineTimer);
   clearInterval(sessionTimer);
 
   server.close((err) => {

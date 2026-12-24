@@ -39,7 +39,7 @@ function scenario(profile?: 'always-on' | 'working-hours') {
       return {
         connection: connectionState(server, now, config),
         overdue: isBackupOverdue(server, now, config),
-        alerts: computeOfflineTransitions([server], now, config).map((t) => t.kind),
+        alerts: computeOfflineTransitions([server], repository.listOfflineAlerts('discord'), now, config).map((t) => t.kind),
       };
     },
   };
@@ -75,7 +75,7 @@ describe('сервер робочого часу', () => {
     s.workday('2026-01-09');
     expect(s.at('2026-01-13T01:00')).toMatchObject({ connection: 'off-hours', alerts: [] });
     expect(s.at('2026-01-13T01:31')).toEqual({ connection: 'offline', overdue: true, alerts: ['went-offline'] });
-    s.repository.markOfflineAlerted(ID, '2026-01-13T01:31:00.000Z');
+    s.repository.markOfflineAlerted('discord', ID, '2026-01-13T01:31:00.000Z');
     s.signal('2026-01-15T08:00:00.000Z');
     expect(s.at('2026-01-15T08:05')).toEqual({ connection: 'online', overdue: true, alerts: ['recovered'] });
   });

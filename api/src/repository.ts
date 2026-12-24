@@ -1,3 +1,4 @@
+import type { AlertChannel } from './alertChannels.js';
 import type { Db } from './db.js';
 import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
 import { generateApiKey, hashSecret, hashesMatch } from './crypto.js';
@@ -30,8 +31,13 @@ export interface ServerRow {
   approved_at: string | null;
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
-  offline_alerted_at: string | null;
   last_backup_ok_at: string | null;
+}
+
+export interface AlertChannelSetting {
+  enabled: boolean;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface AdminActionRow {
@@ -681,13 +687,53 @@ export class OperationsRepository {
     return result.changes;
   }
 
-  // ===== Etap 4: offline-alert dedup marker =====
+  // ===== Сповіщення: вибір каналів і мітки доставки =====
 
-  markOfflineAlerted(id: string, now: string): void {
-    this.db.prepare('UPDATE servers SET offline_alerted_at = ? WHERE id = ?').run(now, id);
+  listAlertChannelSettings(): Map<string, AlertChannelSetting> {
+    const rows = this.db
+      .prepare(
+        `SELECT c.channel, c.enabled, c.updated_at, u.username
+         FROM alert_channels c JOIN users u ON u.id = c.updated_by`,
+      )
+      .all() as Array<{ channel: string; enabled: number; updated_at: string; username: string }>;
+    return new Map(
+      rows.map((r) => [r.channel, { enabled: r.enabled === 1, updatedAt: r.updated_at, updatedBy: r.username }]),
+    );
   }
 
-  clearOfflineAlert(id: string): void {
-    this.db.prepare('UPDATE servers SET offline_alerted_at = NULL WHERE id = ?').run(id);
+  setAlertChannelEnabled(channel: AlertChannel, enabled: boolean, userId: string, now: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO alert_channels (channel, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?)
+         ON CONFLICT (channel) DO UPDATE SET
+           enabled = excluded.enabled, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      )
+      .run(channel, enabled ? 1 : 0, now, userId);
+  }
+
+  // server_id → коли в цей канал сповіщено про поточний офлайн-епізод.
+  listOfflineAlerts(channel: AlertChannel): Map<string, string> {
+    const rows = this.db.prepare('SELECT server_id, alerted_at FROM offline_alerts WHERE channel = ?').all(channel) as Array<{
+      server_id: string;
+      alerted_at: string;
+    }>;
+    return new Map(rows.map((r) => [r.server_id, r.alerted_at]));
+  }
+
+  markOfflineAlerted(channel: AlertChannel, id: string, now: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO offline_alerts (server_id, channel, alerted_at) VALUES (?, ?, ?)
+         ON CONFLICT (server_id, channel) DO UPDATE SET alerted_at = excluded.alerted_at`,
+      )
+      .run(id, channel, now);
+  }
+
+  clearOfflineAlert(channel: AlertChannel, id: string): void {
+    this.db.prepare('DELETE FROM offline_alerts WHERE server_id = ? AND channel = ?').run(id, channel);
+  }
+
+  clearOfflineAlerts(channel: AlertChannel): void {
+    this.db.prepare('DELETE FROM offline_alerts WHERE channel = ?').run(channel);
   }
 }

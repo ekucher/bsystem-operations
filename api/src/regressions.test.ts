@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LoginAttemptLimiter } from './auth.js';
 import { ConfigError, loadConfig } from './config.js';
 import { openDb } from './db.js';
-import { sendDiscordAlert } from './discordAlerts.js';
+import { sendAlert } from './alertChannels.js';
 import { computeOfflineTransitions } from './offlineMonitor.js';
 import { OperationsRepository } from './repository.js';
 import { EnrollRequest, LoginRequest, ReissueRequest, RevokeRequest } from './schemas.js';
@@ -38,24 +38,24 @@ describe('перевидача ключа не є сигналом сервер�
     const repository = new OperationsRepository(openDb(':memory:'));
     const id = enroll(repository);
     repository.approveServer(id, hoursAgo(500));
-    repository.markOfflineAlerted(id, hoursAgo(400));
+    repository.markOfflineAlerted('discord', id, hoursAgo(400));
     repository.reissueApiKey(id, hoursAgo(0));
 
     const server = repository.getServer(id)!;
     expect(server.approved_at).toBe(hoursAgo(500));
     expect(connectionState(server, NOW, CONFIG)).toBe('offline');
     expect(isBackupOverdue(server, NOW, CONFIG)).toBe(true);
-    expect(computeOfflineTransitions([server], NOW, CONFIG)).toEqual([]);
+    expect(computeOfflineTransitions([server], repository.listOfflineAlerts('discord'), NOW, CONFIG)).toEqual([]);
   });
 
   it('«знову онлайн» — лише коли сигнал пізніший за сповіщення', () => {
     const repository = new OperationsRepository(openDb(':memory:'));
     const id = enroll(repository);
     repository.approveServer(id, hoursAgo(1));
-    repository.markOfflineAlerted(id, hoursAgo(0.5));
-    expect(computeOfflineTransitions([repository.getServer(id)!], NOW, CONFIG)).toEqual([]);
+    repository.markOfflineAlerted('discord', id, hoursAgo(0.5));
+    expect(computeOfflineTransitions([repository.getServer(id)!], repository.listOfflineAlerts('discord'), NOW, CONFIG)).toEqual([]);
     repository.touchLastSeen(id, hoursAgo(0.1));
-    expect(computeOfflineTransitions([repository.getServer(id)!], NOW, CONFIG)).toMatchObject([{ kind: 'recovered' }]);
+    expect(computeOfflineTransitions([repository.getServer(id)!], repository.listOfflineAlerts('discord'), NOW, CONFIG)).toMatchObject([{ kind: 'recovered' }]);
   });
 });
 
@@ -178,7 +178,7 @@ describe('повідомлення Discord', () => {
   it('обрізається до 2000 символів без розрізаної сурогатної пари', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetchMock);
-    await sendDiscordAlert('https://example.invalid/hook', `${'a'.repeat(1998)}😀${'b'.repeat(100)}`);
+    await sendAlert('discord', { discord: { url: 'https://example.invalid/hook' } }, `${'a'.repeat(1998)}😀${'b'.repeat(100)}`);
     const { content } = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as { content: string };
     expect(content).toBe(`${'a'.repeat(1998)}…`);
   });

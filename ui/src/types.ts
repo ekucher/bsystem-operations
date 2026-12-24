@@ -122,3 +122,19 @@ export interface AuthUser {
   username: string;
   role: UserRole;
 }
+
+export type AlertChannelName = 'discord' | 'telegram' | 'slack' | 'teams';
+
+export interface AlertChannelState {
+  channel: AlertChannelName;
+  configured: boolean;
+  enabled: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface AlertTestResult {
+  delivered: boolean;
+  reason?: 'timeout' | 'network' | 'rate_limited' | 'rejected';
+  status?: number | null;
+}

@@ -183,6 +183,8 @@ export const RevokeRequest = z.object({
 });
 export type RevokeRequest = z.infer<typeof RevokeRequest>;
 
+export const AlertChannelUpdate = z.object({ enabled: z.boolean() });
+
 export const ReissueRequest = z.object({
   reason: z.string().min(1).max(MAX_REASON_LENGTH).optional(),
 });

@@ -822,6 +822,36 @@ table.servers-table {
   margin-left: auto;
 }
 
+/* ============ Notifications ============ */
+.channel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.8rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+.channel-row:last-child {
+  border-bottom: none;
+}
+.channel-name {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 11rem;
+  font-weight: 500;
+}
+.channel-meta {
+  flex: 1;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.channel-result {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* ============ Event timeline ============ */
 .event-timeline {
   list-style: none;

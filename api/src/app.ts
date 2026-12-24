@@ -4,6 +4,7 @@ import type { Db } from './db.js';
 import { createHealthRouter } from './health.js';
 import type { OperationsRepository } from './repository.js';
 import { createAdminRouter } from './routes/admin.js';
+import { createAlertChannelsRouter } from './routes/alertChannels.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createEnrollRouter } from './routes/enroll.js';
 import { createEventsRouter } from './routes/events.js';
@@ -39,6 +40,7 @@ export function createApp(repository: OperationsRepository, config: AppConfig, d
   app.use('/api/v1', createAuthRouter(repository, config));
   app.use('/api/v1', createEnrollRouter(repository, config));
   app.use('/api/v1', createAdminRouter(repository, config));
+  app.use('/api/v1', createAlertChannelsRouter(repository, config));
   app.use('/api/v1', createEventsRouter(repository));
   app.use('/api/v1', createHeartbeatRouter(repository));
 

@@ -67,6 +67,8 @@ function tableNames(db: Database.Database): string[] {
   ).map((r) => r.name);
 }
 
+const LATEST_TABLES = ['admin_actions', 'alert_channels', 'events', 'offline_alerts', 'servers', 'sessions', 'users'];
+
 describe('runMigrations — upgrading an old-shape DB', () => {
   it('brings a pre-Etap-3/4 DB up to the latest schema without losing existing rows', () => {
     const db = buildEtap1ShapeDb();
@@ -75,16 +77,15 @@ describe('runMigrations — upgrading an old-shape DB', () => {
     runMigrations(db);
 
     expect(db.pragma('user_version', { simple: true })).toBe(MIGRATIONS[MIGRATIONS.length - 1].version);
-    expect(tableNames(db).sort()).toEqual(['admin_actions', 'events', 'servers', 'sessions', 'users']);
-    expect(tableColumns(db, 'servers')).toContain('offline_alerted_at');
+    expect(tableNames(db).sort()).toEqual(LATEST_TABLES);
+    expect(tableColumns(db, 'servers')).not.toContain('offline_alerted_at');
     expect(tableColumns(db, 'servers')).toContain('enrollment_claim_hash');
     expect(tableColumns(db, 'servers')).toContain('key_issue_until');
     expect(tableColumns(db, 'servers')).not.toContain('pending_api_key');
 
     // Pre-existing data survived the upgrade untouched.
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(SERVER_ID) as { offline_alerted_at: unknown };
+    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(SERVER_ID);
     expect(server).toBeDefined();
-    expect(server.offline_alerted_at).toBeNull();
     const event = db.prepare('SELECT * FROM events WHERE server_id = ?').get(SERVER_ID) as { payload: string };
     expect(JSON.parse(event.payload).message).toBe('pre-migration event');
 
@@ -129,7 +130,7 @@ describe('runMigrations — upgrading an old-shape DB', () => {
 
     expect(db.pragma('user_version', { simple: true })).toBe(versionAfterFirst);
     expect(tableColumns(db, 'servers')).toEqual(columnsAfterFirst);
-    expect(tableNames(db).sort()).toEqual(['admin_actions', 'events', 'servers', 'sessions', 'users']);
+    expect(tableNames(db).sort()).toEqual(LATEST_TABLES);
     // Pre-existing data still intact after the redundant second run.
     const server = db.prepare('SELECT hostname FROM servers WHERE id = ?').get(SERVER_ID) as { hostname: string };
     expect(server.hostname).toBe('HOUSE-LIMS-01');
@@ -177,7 +178,7 @@ describe('runMigrations — idempotency', () => {
     // each table exists (sqlite_master would contain duplicates or the
     // second run would have thrown on CREATE TABLE without IF NOT
     // EXISTS if steps had re-run).
-    expect(tableNames(db).sort()).toEqual(['admin_actions', 'events', 'servers', 'sessions', 'users']);
+    expect(tableNames(db).sort()).toEqual(LATEST_TABLES);
   });
 });
 

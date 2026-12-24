@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BSYSTEM Operations API
-  version: 1.0.0-rc.2
+  version: 1.0.0-rc.3
   description: >
     Fleet-моніторинг серверів BRAVO-Toolkit (backup, LIMS/VetOffice
     maintenance, health/статус служб). Standalone v1 — без інтеграції з
@@ -49,7 +49,40 @@ components:
         enrollment без жодного сервер-side rotation, яким міг би
         скористатись хтось інший.
 
+  parameters:
+    AlertChannel:
+      name: channel
+      in: path
+      required: true
+      schema:
+        type: string
+        enum: [discord, telegram, slack, teams]
   schemas:
+    AlertChannels:
+      type: object
+      required: [channels]
+      properties:
+        channels:
+          type: array
+          items:
+            type: object
+            required: [channel, configured, enabled, updatedAt, updatedBy]
+            properties:
+              channel:
+                type: string
+                enum: [discord, telegram, slack, teams]
+              configured:
+                type: boolean
+              enabled:
+                type: boolean
+              updatedAt:
+                type: string
+                nullable: true
+                format: date-time
+              updatedBy:
+                type: string
+                nullable: true
+                description: Ім'я користувача, який востаннє змінив вибір
     ProductType:
       type: string
       enum: [LIMS, VETOFFICE]
@@ -426,6 +459,96 @@ paths:
           description: Не знайдено
         '409':
           description: Сервер ще pending або не має claim, тож забрати ключ нікому (enrollment_claim_missing)
+
+  /admin/alert-channels:
+    get:
+      summary: >
+        Месенджери для сповіщень: чи задано канал у .env і чи його ввімкнено.
+        Адрес і токенів у відповіді немає. Лише роль admin.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Стан каналів
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannels'
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+
+  /admin/alert-channels/{channel}:
+    put:
+      summary: Увімкнути або вимкнути канал. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AlertChannel'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Новий стан каналів
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannels'
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+        '404':
+          description: Невідомий канал
+        '409':
+          description: Канал не задано в .env
+
+  /admin/alert-channels/{channel}/test:
+    post:
+      summary: >
+        Надіслати перевірне повідомлення, зокрема й у вимкнений канал.
+        Відмова месенджера — теж 200, із причиною. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AlertChannel'
+      responses:
+        '200':
+          description: Результат відправки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delivered]
+                properties:
+                  delivered:
+                    type: boolean
+                  reason:
+                    type: string
+                    enum: [timeout, network, rate_limited, rejected]
+                  status:
+                    type: integer
+                    nullable: true
+                    description: HTTP-код відповіді месенджера
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+        '404':
+          description: Невідомий канал
+        '409':
+          description: Канал не задано в .env
 
   /events:
     post:

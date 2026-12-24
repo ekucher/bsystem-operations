@@ -51,7 +51,7 @@ const INTENTIONALLY_NOT_PASSED_THROUGH: Record<string, string> = {
   // `true` default (Secure-cookie) stands in production. Only
   // docker-compose.override.yml(.example) — local-dev-only, gitignored —
   // sets this to "false". See docker-compose.yml's own comment above the
-  // DISCORD_ALERTS_WEBHOOK_URL line.
+  // messenger settings.
   COOKIE_SECURE: 'intentionally omitted from the base file so the secure-by-default value stands (dev opts out via docker-compose.override.yml)',
 };
 
