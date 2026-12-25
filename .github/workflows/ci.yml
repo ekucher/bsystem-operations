@@ -394,3 +394,204 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v --remove-orphans
+
+  docker-ingest:
+    # Вхід для закладів (профіль ingest): типово вимкнений, а ввімкнений
+    # віддає назовні лише шість маршрутів. Сертифікат тут самопідписаний,
+    # тож отримання справжнього від Let's Encrypt цей job не перевіряє.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Without the profile nothing is exposed
+        run: |
+          {
+            echo "OPERATIONS_BOOTSTRAP_SECRET=$(openssl rand -hex 32)"
+            echo "COMPOSE_PROJECT_NAME=ops-ingest"
+          } > .env
+          cat > lib.sh <<'SH'
+          base=https://ingest.example.org:8443
+          # Друкує лише код відповіді; тіло — у body.json. 000 = не з'єдналося.
+          call() {
+            curl -sk --max-time 15 --resolve ingest.example.org:8443:127.0.0.1 \
+              -o body.json -w '%{http_code}' -H 'Content-Type: application/json' "$@" || true
+          }
+          # expect <код> [параметри curl] <адреса>
+          expect() {
+            local want=$1 got
+            shift
+            got=$(call "$@")
+            echo "$got ${*: -1}"
+            if [ "$got" != "$want" ]; then
+              echo "::error::expected $want, got $got: ${*: -1}"
+              exit 1
+            fi
+          }
+          retry() {
+            for _ in $(seq 1 30); do
+              if "$@" >/dev/null 2>&1; then return 0; fi
+              sleep 2
+            done
+            echo "::error::timed out: $*"
+            exit 1
+          }
+          api_ready() { docker compose exec -T api wget -qO- http://127.0.0.1:8080/ready; }
+          ingest_ready() { [ "$(call "$base/ready")" = 200 ]; }
+          SH
+          . ./lib.sh
+          docker compose config --quiet
+          [ "$(docker compose config --services | sort | xargs)" = "api ui" ]
+          docker compose up -d --build
+          retry api_ready
+          [ "$(docker compose --profile ingest ps -a --services | sort | xargs)" = "api ui" ]
+          expect 000 "$base/ready"
+          if docker compose exec -T api wget -T 5 -qO- http://127.0.0.1:8081/ready; then
+            echo "::error::the ingest port is open without INGEST_PORT"
+            exit 1
+          fi
+
+      - name: Enable the profile
+        run: |
+          . ./lib.sh
+          {
+            echo "INGEST_PORT=8081"
+            echo "OPERATIONS_PUBLIC_URL=https://ingest.example.org"
+            echo "COMPOSE_PROFILES=ingest"
+          } >> .env
+          docker compose config --quiet
+          [ "$(docker compose config --services | sort | xargs)" = "api ingest ingest-gate ui" ]
+          OPERATIONS_LAN_IP=192.0.2.10 docker compose -f docker-compose.yml -f docker-compose.lan.yml config --quiet
+          # Справжній Caddyfile; далі — він же, але із самопідписаним сертифікатом.
+          docker compose run --rm --no-deps -T ingest caddy validate --config /etc/caddy/Caddyfile
+          sed '/issuer acme {/,/}/c\issuer internal' deploy/public/Caddyfile > Caddyfile.ci
+          grep -qx 'issuer internal' Caddyfile.ci
+          cat > ingest-ci.yml <<'YAML'
+          services:
+            ingest:
+              volumes:
+                - ./Caddyfile.ci:/etc/caddy/Caddyfile:ro
+              networks:
+                ingest:
+                  aliases: [ingest.example.org]
+          YAML
+          echo "COMPOSE_FILE=docker-compose.yml:ingest-ci.yml" >> .env
+          docker compose up -d
+          retry ingest_ready
+          [ "$(docker port "$(docker compose ps -q ingest)")" = "443/tcp -> 0.0.0.0:8443" ]
+
+      - name: Only six routes answer, everything else is 404
+        run: |
+          . ./lib.sh
+          ui=http://localhost:8082
+          password="Ci-$(openssl rand -hex 16)"
+          docker compose exec -T api node dist/cli/create-admin.js \
+            --username ci-admin --password "$password" --role admin
+          # Secure-cookie: для localhost curl надсилає його й через http.
+          curl -sSf -c cookies.txt -H 'Content-Type: application/json' -H "Origin: $ui" \
+            -d "{\"username\":\"ci-admin\",\"password\":\"$password\"}" "$ui/api/v1/auth/login"
+          code=$(curl -sSf -b cookies.txt -H 'Content-Type: application/json' -H "Origin: $ui" \
+            -d '{"institutionName":"CI","institutionCode":"00000000","productType":"LIMS"}' \
+            "$ui/api/v1/admin/enrollment-codes" | jq -er .code)
+          claim=$(openssl rand -hex 32)
+          id=22222222-2222-4222-8222-222222222222
+
+          expect 200 "$base/ready"
+          expect 200 -H "X-Enrollment-Claim: $claim" \
+            -d "{\"code\":\"$code\",\"serverId\":\"11111111-1111-4111-8111-111111111111\",\"hostname\":\"CI-SRV-01\"}" \
+            "$base/api/v1/register"
+          key=$(jq -er .apiKey body.json)
+          expect 202 -H "X-Api-Key: $key" -d '{}' "$base/api/v1/heartbeat"
+          expect 202 -H "X-Api-Key: $key" \
+            -d '{"category":"backup","severity":"SUCCESS","payload":{"message":"CI"}}' "$base/api/v1/events"
+          expect 202 -H "X-Api-Key: $key" \
+            -d "{\"schemaVersion\":1,\"notificationId\":\"$id\",\"occurredAt\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"route\":\"general\",\"severity\":\"SUCCESS\",\"title\":\"CI\",\"text\":\"CI\"}" \
+            "$base/api/v1/notifications"
+          expect 200 -H "X-Api-Key: $key" "$base/api/v1/notifications/$id"
+
+          for path in / /health /api/v1/enroll /api/v1/enroll/x /api/v1/auth/login /api/v1/auth/me \
+            /api/v1/admin/servers /api/v1/admin/enrollment-codes /api/v1/admin/notifications; do
+            expect 404 "$base$path"
+            expect 404 -d '{}' "$base$path"
+          done
+
+          docker compose logs > all.log
+          if grep -qF -e "$key" -e "$code" -e "$claim" all.log; then
+            echo "::error::a key, code or claim found in the logs"
+            exit 1
+          fi
+
+      - name: The public proxy cannot reach api or ui directly
+        run: |
+          address() {
+            docker inspect -f '{{(index .NetworkSettings.Networks "ops-ingest_default").IPAddress}}' "$(docker compose ps -q "$1")"
+          }
+          api=$(address api)
+          ui=$(address ui)
+          # Спершу — що самі адреси й wget справні.
+          docker compose exec -T ingest-gate wget -T 5 -qO- "http://$api:8080/ready"
+          docker compose exec -T ingest-gate wget -T 5 -qO- "http://$ui:8080/healthz"
+          docker compose exec -T ingest wget -T 5 -qO- http://ingest-gate:8081/ready
+          for target in "api:8080/ready" "$api:8080/ready" "$api:8081/ready" "ui:8080/healthz" "$ui:8080/healthz"; do
+            if docker compose exec -T ingest timeout 5 wget -T 5 -qO- "http://$target"; then
+              echo "::error::ingest reaches $target"
+              exit 1
+            fi
+          done
+
+      - name: A forged X-Forwarded-For is ignored, real addresses are kept apart
+        run: |
+          . ./lib.sh
+          # Межа — 30 хибних ключів з адреси за 10 хв. Якби API вірив
+          # заголовку, кожен запит був би з нової адреси.
+          for i in $(seq 1 30); do
+            expect 401 -H "X-Forwarded-For: 198.51.100.$i" "$base/api/v1/notifications/x"
+          done
+          expect 429 -H "X-Forwarded-For: 198.51.100.31" "$base/api/v1/notifications/x"
+          # Інший клієнт (контейнер ingest-gate) має власну межу, отже API
+          # бачить адресу клієнта, а не проксі.
+          docker compose exec -T ingest-gate wget -S -O /dev/null --no-check-certificate \
+            https://ingest.example.org/api/v1/notifications/x > other.log 2>&1 || true
+          cat other.log
+          grep -q ' 401 ' other.log
+
+      - name: Proxy errors must not log agent secrets
+        run: |
+          . ./lib.sh
+          docker compose stop api
+          fake="fake-$(openssl rand -hex 16)"
+          for version in --http1.1 --http2; do
+            expect 502 "$version" -H "X-Api-Key: $fake" -H "X-Bootstrap-Secret: $fake" \
+              -H "X-Enrollment-Claim: $fake" -d "{\"code\":\"$fake\"}" "$base/api/v1/register"
+          done
+          sleep 2
+          docker compose logs ingest ingest-gate > ingest.log
+          # Без запису про помилку перевірка нижче нічого б не доводила.
+          grep -q 'http.log.error' ingest.log
+          if grep -q "$fake" ingest.log; then
+            echo "::error::agent secrets found in the proxy log"
+            exit 1
+          fi
+          docker compose start api
+          retry ingest_ready
+
+      - name: restore.sh leaves the entry stopped
+        run: |
+          . ./lib.sh
+          out=$(sh deploy/backup.sh "$RUNNER_TEMP/backups")
+          sh deploy/restore.sh "$(printf '%s\n' "$out" | tail -n 1)" > restore.log
+          cat restore.log
+          grep -q 'docker compose start ingest' restore.log
+          api_ready
+          [ "$(docker compose ps --services | sort | xargs)" = "api ingest-gate ui" ]
+          expect 000 "$base/ready"
+          docker compose start ingest
+          retry ingest_ready
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile ingest down -v --remove-orphans
