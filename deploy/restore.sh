@@ -109,11 +109,16 @@ in_data node -e '
 ' "$new" </dev/null
 
 # База щойно повернулася в минуле: без цієї позначки api дасть серверам час
-# озватися, перш ніж сповіщати про «офлайн». У старіших копіях таблиці немає.
+# озватися, перш ніж сповіщати про «офлайн». Коди підключення з копії
+# скасовуються. У старіших копіях цих таблиць немає.
 in_data node -e '
   const db = require("better-sqlite3")(process.argv[1], { fileMustExist: true });
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?").get("table", "offline_alerts")) {
     db.prepare("DELETE FROM offline_alerts WHERE channel = ?").run("monitor-check");
+  }
+  // Код, використаний чи скасований після копії, у ній ще чинний.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?").get("table", "enrollment_codes")) {
+    db.prepare("UPDATE enrollment_codes SET revoked_at = ? WHERE revoked_at IS NULL").run(new Date().toISOString());
   }
   db.close();
 ' "$new" </dev/null

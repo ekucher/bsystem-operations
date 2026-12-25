@@ -211,7 +211,8 @@ components:
         доставлено в усі канали; partial — в частину каналів не доставлено;
         failed — за 72 год не доставлено в жоден; stored — лише збережено в
         дашборді: канал не задано чи вимкнено, повідомлення увійшло у
-        зведення «ще N» або SUCCESS старший за 24 год.
+        зведення «ще N», SUCCESS старший за 24 год або сервер відкликано.
+        72 год рахуються від прийому (receivedAt) для кожного повідомлення.
     NotificationState:
       type: object
       required: [notificationId, status, receivedAt]
@@ -408,9 +409,10 @@ components:
                 nullable: true
                 description: >
                   Для pending і failed — остання відмова месенджера (значення
-                  AlertDeliveryFailure). Для skipped: over_limit — увійшло у
+                  AlertDeliveryFailure); expired — failed без жодної спроби:
+                  72 год минули раніше. Для skipped: over_limit — увійшло у
                   зведення «ще N»; channel_off — канал вимкнено; stale —
-                  SUCCESS старший за 24 год.
+                  SUCCESS старший за 24 год; revoked — сервер відкликано.
                 enum:
                   - timeout
                   - network
@@ -421,6 +423,8 @@ components:
                   - over_limit
                   - channel_off
                   - stale
+                  - revoked
+                  - expired
                   - null
               httpStatus:
                 type: integer
@@ -1235,7 +1239,11 @@ paths:
                     payload.details.exitCode, якщо там його немає.
       responses:
         '202':
-          description: Прийнято (ідемпотентно за eventId, якщо передано)
+          description: >
+            Прийнято (ідемпотентно за eventId, якщо передано). Тіло події понад
+            64 КБ зберігається вкороченим із details.truncated = true; назва
+            служби понад 256 знаків, служби після сотої та bravoVersion понад
+            100 знаків відкидаються.
         '400':
           description: Невалідний payload або зіпсований JSON
         '401':
@@ -1244,9 +1252,11 @@ paths:
           description: Тіло понад 1 МБ
         '429':
           description: >
-            Лише порт для закладів: понад 600 подій і heartbeat за 10 хв або
-            50 МБ за добу з одним ключем, чи забагато невдалих автентифікацій
-            з адреси. Див. Retry-After; подія лишається в черзі агента.
+            Лише порт для закладів: понад 600 подій за 10 хв чи вичерпано
+            добовий обсяг ключа (після 5 МБ у базі події зберігаються
+            вкороченими, після 6 МБ — 429), або забагато невдалих
+            автентифікацій з адреси. Див. Retry-After; подія лишається в черзі
+            агента.
 
   /heartbeat:
     post:
@@ -1279,4 +1289,6 @@ paths:
         '401':
           description: Невірний/відкликаний API-ключ
         '429':
-          description: Лише порт для закладів, межі ті самі, що для /events
+          description: Лише порт для закладів, понад 600 heartbeat за 10 хв або забагато невдалих автентифікацій з адреси
+        '413':
+          description: Лише порт для закладів, тіло понад 4 КБ

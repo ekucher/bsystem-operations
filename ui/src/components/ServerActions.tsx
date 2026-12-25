@@ -22,6 +22,9 @@ function errorText(err: unknown): string {
     if (err.message === 'enrollment_claim_missing') {
       return 'Цей сервер відкликано до оновлення dashboard, тому новий ключ він забрати не зможе. Підключіть його заново: див. «Підключення сервера BRAVO» в docs/deployment.md.';
     }
+    if (err.message === 'use_enrollment_code') {
+      return 'Цей сервер підключено за одноразовим кодом. Щоб замінити ключ, видайте для нього новий код підключення.';
+    }
     if (err.status === 409) {
       return 'Стан сервера вже змінився. Дані на сторінці оновлено — перевірте й повторіть за потреби.';
     }

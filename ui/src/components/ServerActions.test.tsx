@@ -83,6 +83,14 @@ describe('дії адміністратора на сторінці сервер
     expect(await screen.findByRole('alert')).toHaveTextContent('Підключіть його заново');
   });
 
+  it('сервер, підключений за кодом: радить видати новий код', async () => {
+    reply = () => json({ error: 'use_enrollment_code', status: 'approved' }, 409);
+    await openServer();
+    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Так, перевидати' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('видайте для нього новий код підключення');
+  });
+
   it('viewer кнопок не бачить', async () => {
     role = 'viewer';
     await openServer();
