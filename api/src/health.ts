@@ -62,6 +62,24 @@ function createWriteCheck(db: Db): () => boolean {
   };
 }
 
+// null — готовий.
+export function createReadinessCheck(
+  db: Db,
+  config: Pick<AppConfig, 'offlineCheckIntervalMinutes'>,
+  monitor: MonitorState,
+): () => string | null {
+  const isWritable = createWriteCheck(db);
+  return () => {
+    if (!isDbReady(db)) {
+      return 'database unavailable';
+    }
+    if (!isWritable()) {
+      return 'database not writable';
+    }
+    return monitor.isStalled(config.offlineCheckIntervalMinutes * 60_000) ? 'offline monitor stalled' : null;
+  };
+}
+
 // Liveness (/health) vs readiness (/ready) split: liveness must answer
 // even if the database is temporarily locked/unavailable, or a naive
 // "the healthcheck failed, restart the container" reaction to a passing
@@ -74,16 +92,7 @@ export function createHealthRouter(
   monitor: MonitorState,
 ): Router {
   const router = Router();
-  const isWritable = createWriteCheck(db);
-  const notReadyReason = (): string | null => {
-    if (!isDbReady(db)) {
-      return 'database unavailable';
-    }
-    if (!isWritable()) {
-      return 'database not writable';
-    }
-    return monitor.isStalled(config.offlineCheckIntervalMinutes * 60_000) ? 'offline monitor stalled' : null;
-  };
+  const notReadyReason = createReadinessCheck(db, config, monitor);
 
   // Contract required of every BSYSTEM module by the platform's Module
   // Registry (ТЗ §27): GET /health -> {status, service, version, timestamp}.

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { createApp } from './app.js';
+import { createIngestApp } from './ingestApp.js';
 import type { AppConfig } from './config.js';
 import { hashPassword, hashSecret } from './crypto.js';
 import { openDb, type Db } from './db.js';
@@ -25,7 +26,7 @@ export async function createTestUser(
 
 export function buildTestApp(
   overrides: Partial<AppConfig> = {},
-): { app: Express; repository: OperationsRepository; db: Db; config: AppConfig; monitor: MonitorState } {
+): { app: Express; ingest: Express; repository: OperationsRepository; db: Db; config: AppConfig; monitor: MonitorState } {
   const config: AppConfig = {
     port: 0,
     dbPath: ':memory:',
@@ -55,7 +56,14 @@ export function buildTestApp(
     config.heartbeatExpectedIntervalMinutes * config.heartbeatMissedThreshold * 60_000,
   );
   const monitor = new MonitorState();
-  return { app: createApp(repository, config, db, monitor), repository, db, config, monitor };
+  return {
+    app: createApp(repository, config, db, monitor),
+    ingest: createIngestApp(repository, config, db, monitor),
+    repository,
+    db,
+    config,
+    monitor,
+  };
 }
 
 // Підтверджений сервер із чинним ключем.

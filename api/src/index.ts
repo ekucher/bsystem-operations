@@ -3,6 +3,7 @@ import { scheduleSessionCleanup } from './auth.js';
 import { ConfigError, loadConfig, type AppConfig } from './config.js';
 import { openDb } from './db.js';
 import { MonitorState } from './monitorState.js';
+import { createIngestApp } from './ingestApp.js';
 import { NotificationStore } from './notificationStore.js';
 import { NotificationWorker } from './notificationWorker.js';
 import { OperationsRepository } from './repository.js';
@@ -51,6 +52,21 @@ const server = app.listen(config.port, () => {
   console.log(`bsystem-operations-api listening on :${config.port}`);
 });
 
+const ingestServer =
+  config.ingestPort === undefined
+    ? undefined
+    : createIngestApp(repository, config, db, monitor).listen(config.ingestPort, () => {
+        // eslint-disable-next-line no-console
+        console.log(`ingest for institutions listening on :${config.ingestPort}`);
+      });
+if (ingestServer) {
+  // Повільний клієнт не тримає з'єднання годинами. Очікування між запитами,
+  // навпаки, довше за проксі: інакше той писав би в щойно закрите.
+  ingestServer.headersTimeout = 10_000;
+  ingestServer.requestTimeout = 30_000;
+  ingestServer.keepAliveTimeout = 150_000;
+}
+
 // Simple, direct shutdown — no hook framework needed at this codebase's
 // size: stop the background timers so they can't fire mid-shutdown, stop
 // accepting new connections but let in-flight ones finish, then close the
@@ -71,6 +87,8 @@ function shutdown(signal: NodeJS.Signals): void {
   clearInterval(sessionTimer);
 
   const deliveriesDone = notificationWorker.stop();
+  const ingestClosed = new Promise<void>((resolve) => (ingestServer ? ingestServer.close(() => resolve()) : resolve()));
+  ingestServer?.closeIdleConnections();
   server.close(async (err) => {
     if (err) {
       // eslint-disable-next-line no-console
@@ -78,7 +96,7 @@ function shutdown(signal: NodeJS.Signals): void {
     }
     // Розпочата відправка встигне записати результат, інакше після запуску
     // пішов би дубль. Docker чекає на зупинку 10 с.
-    await Promise.race([deliveriesDone, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))]);
+    await Promise.race([Promise.all([deliveriesDone, ingestClosed]), new Promise((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))]);
     try {
       db.close();
     } catch (dbErr) {

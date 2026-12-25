@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { requireApiKey } from '../auth.js';
 import type { OperationsRepository } from '../repository.js';
 import { EventCategory, EventRequest, UnrecognizedEventRequest, type EventPayload } from '../schemas.js';
@@ -6,13 +6,17 @@ import { EventCategory, EventRequest, UnrecognizedEventRequest, type EventPayloa
 // Grilling Q18: Operations receives every event (SUCCESS included),
 // independent of the agent's Discord NotificationMode — that filtering
 // stays entirely on the BRAVO.Notifications side.
-export function createEventsRouter(repository: OperationsRepository): Router {
+export function createEventsRouter(
+  repository: OperationsRepository,
+  // Порт для закладів додає сюди обмеження й читання тіла (ingestApp.ts).
+  guards: RequestHandler[] = [requireApiKey(repository)],
+): Router {
   const router = Router();
 
   // Per-route, not router.use() — see admin.ts for why a blanket
   // path-less middleware on a router sharing '/api/v1' with sibling
   // routers is unsafe.
-  router.post('/events', requireApiKey(repository), (req, res) => {
+  router.post('/events', ...guards, (req, res) => {
     // Категорія зводиться до звичайного вигляду ще до вибору схеми: інакше
     // «' health '» обійшла б перевірку тіла й потрапила в потік health.
     const raw = req.body as { category?: unknown } | undefined;

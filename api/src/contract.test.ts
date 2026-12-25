@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import request from 'supertest';
 import { parse as parseYaml } from 'yaml';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AlertTargets } from './alertChannels.js';
 import { hashSecret } from './crypto.js';
 import { EnrollmentCodeStore } from './enrollmentCodes.js';
@@ -31,6 +31,9 @@ const TWO: AlertTargets = {
   'slack-general': { url: 'https://slack.test/hook' },
 };
 
+// Обидва порти мають відповідати однаково.
+let port: 'app' | 'ingest';
+
 function setup(alertTargets: AlertTargets = TWO) {
   const ctx = buildTestApp({ alertTargets });
   const { apiKey, id } = addApprovedServer(ctx.repository);
@@ -38,7 +41,7 @@ function setup(alertTargets: AlertTargets = TWO) {
     const headers = Object.fromEntries(
       Object.entries(req.headers).map(([name, value]) => [name, value === '<ключ сервера>' ? apiKey : value]),
     );
-    const call = request(ctx.app)[req.method === 'GET' ? 'get' : 'post'](req.path).set(headers);
+    const call = request(ctx[port])[req.method === 'GET' ? 'get' : 'post'](req.path).set(headers);
     return req.method === 'GET'
       ? call
       : call.set('Content-Type', 'application/json; charset=utf-8').send(req.bodyText ?? JSON.stringify(req.body));
@@ -46,7 +49,12 @@ function setup(alertTargets: AlertTargets = TWO) {
   return { ...ctx, id, apiKey, send, store: new NotificationStore(ctx.db) };
 }
 
-describe('контракт: повідомлення', () => {
+beforeEach(() => void vi.spyOn(console, 'log').mockImplementation(() => undefined));
+afterEach(() => vi.restoreAllMocks());
+
+describe.each(['app', 'ingest'] as const)('контракт: повідомлення (%s)', (name) => {
+  beforeEach(() => void (port = name));
+
   it.each(names('notification-').filter((name) => !name.startsWith('notification-state-')))('%s', async (name) => {
     const ctx = setup();
     const example = load(name);
@@ -80,7 +88,12 @@ describe('контракт: повідомлення', () => {
   });
 });
 
-describe('контракт: реєстрація', () => {
+describe.each(['app', 'ingest'] as const)('контракт: реєстрація (%s)', (name) => {
+  beforeEach(() => {
+    port = name;
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
   // Код і ключ у прикладах вигадані: у відповіді замінюється ключ, у базі —
   // хеш коду.
   async function prepare(given: string | undefined) {
@@ -94,7 +107,7 @@ describe('контракт: реєстрація', () => {
     if (given?.startsWith('register')) {
       const { body } = await ctx.send(load('register'));
       if (given.endsWith('ключ використано')) {
-        await request(ctx.app).post('/api/v1/heartbeat').set('X-Api-Key', body.apiKey).send({});
+        await request(ctx[port]).post('/api/v1/heartbeat').set('X-Api-Key', body.apiKey).send({});
       }
     } else if (given === 'код прострочено') {
       set('expires_at', new Date().toISOString());
