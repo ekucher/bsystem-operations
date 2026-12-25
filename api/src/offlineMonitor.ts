@@ -101,9 +101,9 @@ export function formatOfflineMessage(server: ServerRow, channel: AlertChannel, n
   const backup = kyivTime(server.last_backup_ok_at);
   return [
     headline('⚠️', server, channel, "сервер не на зв'язку"),
-    `Останній сигнал: ${at === null ? 'ще не було' : ago === null ? at : `${at} (${ago} тому)`}`,
-    ...(backup === null ? [] : [`Остання справна копія: ${backup}`]),
     'Потрібна дія: перевірити, чи ввімкнений сервер і чи є на ньому інтернет.',
+    `Останній сигнал: ${at === null ? 'ще не було' : ago === null ? at : `${at} (${ago} тому)`}`,
+    ...(backup === null ? [] : [`Остання успішна резервна копія: ${backup}`]),
   ].join('\n');
 }
 
@@ -123,7 +123,7 @@ export function formatRecoveryMessage(server: ServerRow, channel: AlertChannel, 
 // Перший рядок — те, що видно в push: де і що сталося. Назви закладу
 // dashboard не знає, лише код.
 function headline(icon: string, server: ServerRow, channel: AlertChannel, event: string): string {
-  const line = `${icon} ${plainName(server.hostname, channel)} (${plainName(server.institution_code, channel)}): ${event}`;
+  const line = `${icon} ${plainName(server.institution_code, channel)} · ${plainName(server.hostname, channel)}: ${event}`;
   return channel === 'discord' ? `**${line}**` : line;
 }
 

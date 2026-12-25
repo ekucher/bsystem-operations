@@ -102,26 +102,26 @@ describe('тексти сповіщень', () => {
     const bold = (line: string) => (channel === 'discord' ? `**${line}**` : line);
     expect(await delivered(channel, formatOfflineMessage(winter, channel, now))).toBe(
       [
-        bold("⚠️ SRV-01 (01234567): сервер не на зв'язку"),
-        'Останній сигнал: 23.12.2026 14:05 (2 год. 10 хв. тому)',
-        'Остання справна копія: 22.12.2026 23:00',
+        bold("⚠️ 01234567 · SRV-01: сервер не на зв'язку"),
         'Потрібна дія: перевірити, чи ввімкнений сервер і чи є на ньому інтернет.',
+        'Останній сигнал: 23.12.2026 14:05 (2 год. 10 хв. тому)',
+        'Остання успішна резервна копія: 22.12.2026 23:00',
       ].join('\n'),
     );
     expect(await delivered(channel, formatRecoveryMessage(winter, channel, mark))).toBe(
       [
-        bold("✅ SRV-01 (01234567): сервер знову на зв'язку"),
+        bold("✅ 01234567 · SRV-01: сервер знову на зв'язку"),
         'Сигнал відновлено: 23.12.2026 17:20 (сповіщення про втрату: 23.12.2026 14:50)',
       ].join('\n'),
     );
   });
 
   it.each([
-    ['discord', '**⚠️ a\\_b\\*\\[x\\] \\# y @\u200Beveryone \\<!channel\\> (0\\_1):'],
-    ['teams', '⚠️ a\\_b\\*\\[x\\] \\# y @\u200Beveryone \\<!channel\\> (0\\_1):'],
-    ['telegram', '⚠️ a_b*[x] # y @\u200Beveryone <!channel> (0_1):'],
-    ['slack', '⚠️ a_b*[x] # y @\u200Beveryone &lt;!channel&gt; (0_1):'],
-    ['viber', '⚠️ a_b*[x] # y @\u200Beveryone <!channel> (0_1):'],
+    ['discord', '**⚠️ 0\\_1 · a\\_b\\*\\[x\\] \\# y @\u200Beveryone \\<!channel\\>:'],
+    ['teams', '⚠️ 0\\_1 · a\\_b\\*\\[x\\] \\# y @\u200Beveryone \\<!channel\\>:'],
+    ['telegram', '⚠️ 0_1 · a_b*[x] # y @\u200Beveryone <!channel>:'],
+    ['slack', '⚠️ 0_1 · a_b*[x] # y @\u200Beveryone &lt;!channel&gt;:'],
+    ['viber', '⚠️ 0_1 · a_b*[x] # y @\u200Beveryone <!channel>:'],
   ] as const)('%s: шкідлива назва лишається текстом у першому рядку', async (channel, start) => {
     const server = makeServer({ hostname: 'a_b*[x]\n# y @everyone <!channel>', institution_code: '0_1' });
     for (const message of [formatOfflineMessage(server, channel, now), formatRecoveryMessage(server, channel, mark)]) {
@@ -138,7 +138,7 @@ describe('тексти сповіщень', () => {
     });
     const offline = formatOfflineMessage(server, 'telegram', new Date('2026-08-01T22:30:00.000Z'));
     expect(offline).toContain('Останній сигнал: 01.08.2026 00:30 (1 дн. 1 год. тому)');
-    expect(offline).toContain('Остання справна копія: 29.03.2026 04:00');
+    expect(offline).toContain('Остання успішна резервна копія: 29.03.2026 04:00');
     expect(formatRecoveryMessage(server, 'telegram', '2026-08-01T22:00:00.000Z')).toContain(
       'Сигнал відновлено: 02.08.2026 03:00 (сповіщення про втрату: 02.08.2026 01:00)',
     );
@@ -148,18 +148,18 @@ describe('тексти сповіщень', () => {
     const server = makeServer();
     expect(formatOfflineMessage(server, 'telegram', now)).toBe(
       [
-        "⚠️ HOUSE-LIMS-01 (01234567): сервер не на зв'язку",
-        'Останній сигнал: ще не було',
+        "⚠️ 01234567 · HOUSE-LIMS-01: сервер не на зв'язку",
         'Потрібна дія: перевірити, чи ввімкнений сервер і чи є на ньому інтернет.',
+        'Останній сигнал: ще не було',
       ].join('\n'),
     );
-    expect(formatRecoveryMessage(server, 'telegram', mark)).toBe("✅ HOUSE-LIMS-01 (01234567): сервер знову на зв'язку");
+    expect(formatRecoveryMessage(server, 'telegram', mark)).toBe("✅ 01234567 · HOUSE-LIMS-01: сервер знову на зв'язку");
   });
 
   it('останній сигнал береться з heartbeat, коли last_seen_at порожній', () => {
     const server = makeServer({ last_heartbeat_at: '2026-12-23T14:14:30.000Z' });
     // Менше хвилини — без «тому».
-    expect(formatOfflineMessage(server, 'telegram', now)).toContain('Останній сигнал: 23.12.2026 16:14\n');
+    expect(formatOfflineMessage(server, 'telegram', now).split('\n')).toContain('Останній сигнал: 23.12.2026 16:14');
   });
 
   it('відновлення: без online_since — last_seen_at; старий online_since не називається', () => {
