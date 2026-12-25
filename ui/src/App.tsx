@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { logout, me, setSessionExpiredHandler } from './api';
 import LoginPage from './components/LoginPage';
+import NotificationsPage from './components/NotificationsPage';
 import OverviewPage from './components/OverviewPage';
 import ServerDetailPage from './components/ServerDetailPage';
 import ThemeToggle from './components/ThemeToggle';
+import { version } from '../package.json';
 import { IconRack } from './icons';
 import type { HeartbeatConfig } from './staleness';
 import type { AuthUser } from './types';
 import { useTheme } from './useTheme';
 
-type View = { name: 'overview' } | { name: 'detail'; serverId: string };
+type View = { name: 'overview' } | { name: 'detail'; serverId: string } | { name: 'notifications' };
 
-// No router dependency: the app has exactly three screens (login,
-// overview, detail) and the detail screen only ever comes from clicking
-// a row in overview — a full router would add a dependency for
+// No router dependency: the app has only a few screens (login,
+// overview, detail, notifications), each one click away from overview — a full router would add a dependency for
 // navigation this small state machine already covers.
 export default function App() {
   const [authState, setAuthState] = useState<'checking' | 'anonymous' | 'authenticated'>('checking');
@@ -92,6 +93,11 @@ export default function App() {
         </div>
         <div className="header-right">
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
+          {user.role === 'admin' && (
+            <button type="button" className="btn btn-ghost" onClick={() => setView({ name: 'notifications' })}>
+              Сповіщення
+            </button>
+          )}
           <div className="user-chip">
             <span className="user-avatar">{user.username.charAt(0).toUpperCase()}</span>
             {user.username} ({user.role})
@@ -108,14 +114,18 @@ export default function App() {
             onOpenServer={(serverId) => setView({ name: 'detail', serverId })}
             onHeartbeatConfig={setHeartbeatConfig}
           />
+        ) : view.name === 'notifications' ? (
+          <NotificationsPage onBack={() => setView({ name: 'overview' })} />
         ) : (
           <ServerDetailPage
+            user={user}
             serverId={view.serverId}
             onBack={() => setView({ name: 'overview' })}
             heartbeatConfig={heartbeatConfig}
           />
         )}
       </main>
+      <footer className="app-footer">BSYSTEM Operations {version}</footer>
     </div>
   );
 }

@@ -8,6 +8,8 @@ export type UserRole = 'admin' | 'viewer';
 export interface ServiceStatusEntry {
   name: string;
   status: ServiceRunState;
+  // Немає — агент не повідомив тип запуску.
+  startMode?: 'Automatic' | 'Manual' | 'Disabled';
 }
 
 // Опційна структура всередині EventPayload.details.stages — надсилається
@@ -56,8 +58,18 @@ export interface EventPayload {
   details?: Record<string, unknown>;
 }
 
+// Ключі «останнього стану» сервера. bazaSync — окремо від backup, хоча
+// агент надсилає обидва як category=backup (див. api/src/eventStream.ts).
+export type StateKey = EventCategory | 'bazaSync';
+
+export interface ServicesSnapshot {
+  items: ServiceStatusEntry[];
+  reportedAt: string;
+}
+
 export interface LatestCategoryStatus {
   severity: Severity;
+  occurredAt: string;
   createdAt: string;
   payload: EventPayload;
 }
@@ -73,29 +85,61 @@ export interface ServerSummary {
   approved_at: string | null;
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
+  last_backup_ok_at: string | null;
+  // Не null — ключ видано або дозволено забрати, але ще не використано.
+  key_issue_until: string | null;
+  // off-hours — сервер робочого часу вимкнено, це не збій.
+  connection?: 'online' | 'off-hours' | 'offline';
+  server_profile?: string | null;
   isOnline: boolean;
-  latestByCategory: Partial<Record<EventCategory, LatestCategoryStatus>>;
+  backupOverdue: boolean;
+  services: ServicesSnapshot | null;
+  latestByCategory: Partial<Record<StateKey, LatestCategoryStatus>>;
 }
 
 export interface EventRow {
   id: number;
   server_id: string;
-  category: EventCategory | 'heartbeat';
+  category: string;
   severity: Severity;
   // Raw JSON string as stored — components parse it with JSON.parse
   // rather than the API pre-parsing every row in the (potentially
   // 1000-entry) timeline.
   payload: string;
   created_at: string;
+  occurred_at: string | null;
+  stream: string;
 }
 
 export interface ServerDetail {
   server: ServerSummary;
-  latestByCategory: Partial<Record<EventCategory, LatestCategoryStatus>>;
+  latestByCategory: Partial<Record<StateKey, LatestCategoryStatus>>;
+  backupOverdueHours: number;
   events: EventRow[];
 }
 
 export interface AuthUser {
   username: string;
   role: UserRole;
+}
+
+export type AlertChannelName = 'discord' | 'telegram' | 'slack' | 'teams' | 'viber';
+
+export interface AlertChannelState {
+  channel: AlertChannelName;
+  configured: boolean;
+  enabled: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  // Від запуску API; null — ще не було.
+  lastSuccessAt: string | null;
+  lastFailure: { at: string; reason: DeliveryFailure; status: number | null } | null;
+}
+
+export type DeliveryFailure = 'timeout' | 'network' | 'rate_limited' | 'rejected' | 'no_superadmin' | 'bad_response';
+
+export interface AlertTestResult {
+  delivered: boolean;
+  reason?: DeliveryFailure;
+  status?: number | null;
 }

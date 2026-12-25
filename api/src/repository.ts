@@ -1,5 +1,7 @@
-import type { Db } from './db.js';
-import { hashSecret, hashesMatch } from './crypto.js';
+import type { AlertChannel } from './alertChannels.js';
+import { assertWritable, type Db } from './db.js';
+import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
+import { generateApiKey, hashSecret, hashesMatch } from './crypto.js';
 import type {
   AdminActionType,
   EventCategory,
@@ -17,15 +19,29 @@ export interface ServerRow {
   hostname: string;
   status: ServerStatus;
   api_key_hash: string | null;
-  pending_api_key: string | null;
-  pending_api_key_expires_at: string | null;
+  // Відкрито видачу ключа до цього часу; NULL — видачу закрито.
+  key_issue_until: string | null;
+  // NULL — агент профілю не повідомляв, тобто always-on.
+  server_profile: string | null;
+  // Перший сигнал після перерви, довшої за вікно зв'язку.
+  online_since: string | null;
   enrollment_claim_hash: string | null;
   bravo_version: string | null;
   created_at: string;
   approved_at: string | null;
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
-  offline_alerted_at: string | null;
+  last_backup_ok_at: string | null;
+}
+
+// Службові рядки offline_alerts; monitor-check видаляє й deploy/restore.sh.
+const MONITOR_CHECK = 'monitor-check';
+const MONITOR_SETTLING = 'monitor-settling';
+
+export interface AlertChannelSetting {
+  enabled: boolean;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface AdminActionRow {
@@ -37,26 +53,36 @@ export interface AdminActionRow {
   created_at: string;
 }
 
-// D3 (agent-enrollment hardening): how long a freshly approved/reissued
-// plaintext key stays retrievable via GET /enroll/:serverId before the
-// TTL sweep (see retention.ts's schedulePendingKeyCleanup) nulls it out.
-// 5 minutes: long enough to cover a couple of retry/backoff cycles if
-// the first poll's HTTP response is lost in transit (Finding 4 in the
-// hardening brief), short enough that a stolen enrollment claim (D1)
-// only has a few minutes of blast radius before the key it could reveal
-// is gone — at which point recovery requires an admin-initiated reissue
-// (D4), not another unauthenticated poll.
-export const PENDING_KEY_TTL_MS = 5 * 60 * 1000;
+// Заявки створює будь-хто з bootstrap-секретом, спільним для всіх
+// серверів: без межі витік секрету дав би заповнити базу й огляд.
+export const MAX_PENDING_SERVERS = 100;
+
+// Скільки після approve/reissue агент може отримати ключ (див. issueApiKey).
+export const KEY_ISSUE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// Спільне для огляду та ретенції визначення «останньої події потоку».
+// Параметри CTE — значення EVENT_STREAMS.
+const LATEST_EVENTS_CTE = `WITH streams(stream) AS (VALUES ${EVENT_STREAMS.map(() => '(?)').join(', ')})`;
+const LATEST_EVENTS_FROM = `FROM servers s
+  CROSS JOIN streams
+  CROSS JOIN events e
+  WHERE e.id = (
+    SELECT e2.id FROM events e2
+    WHERE e2.server_id = s.id AND e2.stream = streams.stream
+    ORDER BY COALESCE(e2.occurred_at, e2.created_at) DESC, e2.created_at DESC, e2.id DESC
+    LIMIT 1
+  )`;
 
 export interface EventRow {
   id: number;
   server_id: string;
-  category: EventCategory | 'heartbeat';
+  category: string;
   severity: Severity;
   payload: string;
   created_at: string;
   event_id: string | null;
   occurred_at: string | null;
+  stream: EventStream;
 }
 
 export interface UserRow {
@@ -65,6 +91,8 @@ export interface UserRow {
   password_hash: string;
   role: UserRole;
   created_at: string;
+  // NULL — обліковий запис чинний.
+  disabled_at: string | null;
 }
 
 export interface SessionWithUser {
@@ -74,10 +102,10 @@ export interface SessionWithUser {
 }
 
 // Allow-list for anything a ServerRow-shaped object ships to an HTTP
-// response. api_key_hash / pending_api_key deliberately have no
+// response. api_key_hash / enrollment_claim_hash deliberately have no
 // counterpart here — a server row must never be spread directly into
-// res.json() (see routes/admin.ts), or a hash (or the reveal-once
-// plaintext key) leaks to whoever can read that endpoint.
+// res.json() (see routes/admin.ts), or a hash leaks to whoever can read
+// that endpoint.
 export interface PublicServer {
   id: string;
   institution_code: string;
@@ -89,6 +117,12 @@ export interface PublicServer {
   approved_at: string | null;
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
+  last_backup_ok_at: string | null;
+  key_issue_until: string | null;
+  // NULL — агент профілю не повідомляв, тобто always-on.
+  server_profile: string | null;
+  // Перший сигнал після перерви, довшої за вікно зв'язку.
+  online_since: string | null;
 }
 
 export function toPublicServer(server: ServerRow): PublicServer {
@@ -103,11 +137,23 @@ export function toPublicServer(server: ServerRow): PublicServer {
     approved_at: server.approved_at,
     last_seen_at: server.last_seen_at,
     last_heartbeat_at: server.last_heartbeat_at,
+    last_backup_ok_at: server.last_backup_ok_at,
+    key_issue_until: server.key_issue_until,
+    server_profile: server.server_profile,
+    online_since: server.online_since,
   };
 }
 
 export class OperationsRepository {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly keyIssueWindowMs: number = KEY_ISSUE_WINDOW_MS,
+    private readonly signalGapMs: number = 2 * 60 * 60 * 1000,
+  ) {}
+
+  private keyIssueUntil(now: string): string {
+    return new Date(Date.parse(now) + this.keyIssueWindowMs).toISOString();
+  }
 
   // Idempotent by design: an agent that retries POST /enroll after a
   // network hiccup must not create a second row or reset an
@@ -162,6 +208,7 @@ export class OperationsRepository {
   }):
     | { outcome: 'created' | 'updated'; server: ServerRow }
     | { outcome: 'locked'; server: ServerRow }
+    | { outcome: 'pending_limit' }
     | { outcome: 'claim_mismatch'; server: ServerRow } {
     const existing = this.getServer(input.id);
     if (existing && existing.status !== 'pending') {
@@ -173,9 +220,15 @@ export class OperationsRepository {
         return { outcome: 'claim_mismatch', server: existing };
       }
       this.db
-        .prepare('UPDATE servers SET hostname = ?, institution_code = ? WHERE id = ?')
-        .run(input.hostname, input.institutionCode, input.id);
+        .prepare('UPDATE servers SET hostname = ?, institution_code = ?, product_type = ? WHERE id = ?')
+        .run(input.hostname, input.institutionCode, input.productType, input.id);
       return { outcome: 'updated', server: this.getServer(input.id)! };
+    }
+    const { pending } = this.db.prepare("SELECT COUNT(*) AS pending FROM servers WHERE status = 'pending'").get() as {
+      pending: number;
+    };
+    if (pending >= MAX_PENDING_SERVERS) {
+      return { outcome: 'pending_limit' };
     }
     this.db
       .prepare(
@@ -194,20 +247,16 @@ export class OperationsRepository {
     return this.db.prepare('SELECT * FROM servers ORDER BY created_at DESC').all() as ServerRow[];
   }
 
-  // Sets the freshly generated key as both the retrievable plaintext
-  // (retrievable by the agent's enrollment poll, see readPendingApiKey)
-  // and its stored hash (used for every subsequent request's auth
-  // check). The plaintext is bounded by PENDING_KEY_TTL_MS, not
-  // reveal-once (D3) — see readPendingApiKey/expirePendingApiKeys.
-  approveServer(id: string, apiKey: string, apiKeyHash: string, now: string): ServerRow | undefined {
-    const expiresAt = new Date(Date.parse(now) + PENDING_KEY_TTL_MS).toISOString();
+  // Підтвердження ключа не створює — лише відкриває його видачу. Сам ключ
+  // народжується в issueApiKey, коли по нього приходить агент.
+  approveServer(id: string, now: string): ServerRow | undefined {
     this.db
       .prepare(
         `UPDATE servers
-         SET status = 'approved', api_key_hash = ?, pending_api_key = ?, pending_api_key_expires_at = ?, approved_at = ?
+         SET status = 'approved', api_key_hash = NULL, key_issue_until = ?, approved_at = ?
          WHERE id = ? AND status = 'pending'`,
       )
-      .run(apiKeyHash, apiKey, expiresAt, now, id);
+      .run(this.keyIssueUntil(now), now, id);
     return this.getServer(id);
   }
 
@@ -222,13 +271,11 @@ export class OperationsRepository {
   // either both persist or neither does.
   approveServerWithAudit(input: {
     id: string;
-    apiKey: string;
-    apiKeyHash: string;
     adminUserId: string;
     now: string;
   }): ServerRow | undefined {
     const run = this.db.transaction(() => {
-      const server = this.approveServer(input.id, input.apiKey, input.apiKeyHash, input.now);
+      const server = this.approveServer(input.id, input.now);
       this.recordAdminAction({
         action: 'approve',
         serverId: input.id,
@@ -240,41 +287,28 @@ export class OperationsRepository {
     return run();
   }
 
-  // D3: TTL-bounded, re-revealable-by-the-same-claim reveal (replaces
-  // the old reveal-once semantics). Deliberately does NOT null the key
-  // on a successful read — that was Finding 4/the original lost-response
-  // bug: if the agent's HTTP response was lost after the server already
-  // cleared the key, the agent could never retrieve it again short of an
-  // admin reissue. Now a same-claim retry within the TTL window gets the
-  // same key again; only the TTL sweep (expirePendingApiKeys) or a fresh
-  // admin action ever clears it. The caller (routes/enroll.ts) is
-  // responsible for verifying the enrollment claim BEFORE calling this —
-  // this method only enforces the TTL, not authorization.
-  readPendingApiKey(id: string, nowIso: string): string | undefined {
-    const server = this.getServer(id);
-    if (!server?.pending_api_key || !server.pending_api_key_expires_at) {
-      return undefined;
-    }
-    if (server.pending_api_key_expires_at <= nowIso) {
-      return undefined;
-    }
-    return server.pending_api_key;
+  // Видача ключа агенту. Відкритий ключ існує лише у відповіді, у базі —
+  // тільки хеш, тож кожен виклик створює НОВИЙ ключ і скасовує попередній:
+  // так агент, що не отримав відповідь, просто питає ще раз. Видачу
+  // закриває перше успішне використання ключа (closeKeyIssuance) або
+  // кінець вікна; далі — лише reissue адміністратора.
+  //
+  // Усі умови, зокрема claim, — в одному UPDATE: з двох одночасних
+  // опитувань чинним лишається рівно один ключ, а revoke чи закриття
+  // видачі між перевіркою й записом неможливі.
+  issueApiKey(id: string, claimHash: string, now: string): string | undefined {
+    const apiKey = generateApiKey();
+    const { changes } = this.db
+      .prepare(
+        `UPDATE servers SET api_key_hash = ?
+         WHERE id = ? AND status = 'approved' AND enrollment_claim_hash = ? AND key_issue_until > ?`,
+      )
+      .run(hashSecret(apiKey), id, claimHash, now);
+    return changes > 0 ? apiKey : undefined;
   }
 
-  // D5: sweep housekeeping for any pending_api_key past its reveal
-  // window, independent of whether it was ever read. Complements the
-  // check-on-read gate in readPendingApiKey (which is what actually
-  // enforces correctness even between sweep runs) by making sure the
-  // plaintext column itself doesn't linger in the DB file past its TTL.
-  expirePendingApiKeys(nowIso: string): number {
-    const result = this.db
-      .prepare(
-        `UPDATE servers
-         SET pending_api_key = NULL, pending_api_key_expires_at = NULL
-         WHERE pending_api_key IS NOT NULL AND pending_api_key_expires_at <= ?`,
-      )
-      .run(nowIso);
-    return result.changes;
+  closeKeyIssuance(id: string, apiKeyHash: string): void {
+    this.db.prepare('UPDATE servers SET key_issue_until = NULL WHERE id = ? AND api_key_hash = ?').run(id, apiKeyHash);
   }
 
   findApprovedServerByApiKeyHash(hash: string): ServerRow | undefined {
@@ -286,16 +320,16 @@ export class OperationsRepository {
   // D4: admin-initiated revoke. Valid from 'pending' (reject an
   // enrollment outright) or 'approved' (shut off an active agent) — not
   // from 'revoked' (no-op, the caller should treat that as 409). Clears
-  // api_key_hash so a revoked key can never authenticate again even if
-  // status were somehow reverted without going through reissueApiKey,
-  // and clears the pending reveal state / enrollment claim too, since
-  // none of them should remain usable against a revoked server.
+  // api_key_hash and closes key issuance, so nothing the server holds
+  // authenticates or can be exchanged for a key while it is revoked. The
+  // claim hash stays: it is the only way the same installation can pick up
+  // a key if an admin deliberately restores it (reissueApiKey) — keys are
+  // never shown to a human who could carry one over by hand.
   revokeServer(id: string, now: string): { changed: boolean; server: ServerRow | undefined } {
     const result = this.db
       .prepare(
         `UPDATE servers
-         SET status = 'revoked', api_key_hash = NULL, pending_api_key = NULL,
-             pending_api_key_expires_at = NULL, enrollment_claim_hash = NULL
+         SET status = 'revoked', api_key_hash = NULL, key_issue_until = NULL
          WHERE id = ? AND status IN ('pending', 'approved')`,
       )
       .run(id);
@@ -327,23 +361,23 @@ export class OperationsRepository {
     return run();
   }
 
-  // D4: admin-initiated reissue — rotates the API key for an 'approved'
-  // server (compromised/lost key) or performs a controlled un-revoke of
-  // a 'revoked' one (never automatic; only reachable through this
-  // admin-only route). The new key is returned directly in the admin
-  // response by the caller (routes/admin.ts) rather than through the
-  // claim/poll reveal mechanism — this is an authenticated admin action,
-  // not agent self-service, so there is no separate party that needs to
-  // "poll" for it.
-  reissueApiKey(id: string, apiKey: string, apiKeyHash: string, now: string): { changed: boolean; server: ServerRow | undefined } {
+  // D4: admin-initiated reissue — for an 'approved' server (compromised or
+  // lost key, expired issue window) or a deliberate un-revoke. The old key
+  // stops working immediately; the agent collects a new one through the
+  // same issueApiKey path as after approve. Refuses a server without a
+  // claim hash (revoked before migration 10): nobody could ever collect
+  // the key.
+  //
+  // approved_at лишається від першого підтвердження: це точка відліку
+  // зв'язку та простроченого бекапу, а перевидача ключа — не сигнал сервера.
+  reissueApiKey(id: string, now: string): { changed: boolean; server: ServerRow | undefined } {
     const result = this.db
       .prepare(
         `UPDATE servers
-         SET status = 'approved', api_key_hash = ?, pending_api_key = NULL,
-             pending_api_key_expires_at = NULL, approved_at = ?
-         WHERE id = ? AND status IN ('approved', 'revoked')`,
+         SET status = 'approved', api_key_hash = NULL, key_issue_until = ?, approved_at = COALESCE(approved_at, ?)
+         WHERE id = ? AND status IN ('approved', 'revoked') AND enrollment_claim_hash IS NOT NULL`,
       )
-      .run(apiKeyHash, now, id);
+      .run(this.keyIssueUntil(now), now, id);
     return { changed: result.changes > 0, server: this.getServer(id) };
   }
 
@@ -352,14 +386,12 @@ export class OperationsRepository {
   // transaction rather than two independent statements.
   reissueApiKeyWithAudit(input: {
     id: string;
-    apiKey: string;
-    apiKeyHash: string;
     adminUserId: string;
     reason?: string;
     now: string;
   }): { changed: boolean; server: ServerRow | undefined } {
     const run = this.db.transaction(() => {
-      const result = this.reissueApiKey(input.id, input.apiKey, input.apiKeyHash, input.now);
+      const result = this.reissueApiKey(input.id, input.now);
       if (result.changed) {
         this.recordAdminAction({
           action: 'reissue',
@@ -397,18 +429,42 @@ export class OperationsRepository {
       .all(serverId, limit) as AdminActionRow[];
   }
 
-  touchLastSeen(id: string, now: string): void {
-    this.db.prepare('UPDATE servers SET last_seen_at = ? WHERE id = ?').run(now, id);
-  }
-
-  touchHeartbeat(id: string, now: string, bravoVersion: string | undefined): void {
+  // `reportedAt` — коли агент склав повідомлення. Подія з його черги може
+  // надійти після новішого heartbeat; вона доводить зв'язок, але її версія
+  // та профіль новіших не замінюють. Час ведеться окремо для кожного поля:
+  // повідомлення без профілю не робить застарілим той, що ще в черзі.
+  touchLastSeen(
+    id: string,
+    now: string,
+    agent: { bravoVersion?: string; serverProfile?: string } = {},
+    reportedAt?: string,
+  ): void {
     this.db
       .prepare(
         `UPDATE servers
-         SET last_heartbeat_at = ?, last_seen_at = ?, bravo_version = COALESCE(?, bravo_version)
-         WHERE id = ?`,
+         SET online_since = CASE WHEN online_since IS NULL OR last_seen_at IS NULL OR last_seen_at < @gapStart THEN @now ELSE online_since END,
+             last_seen_at = @now,
+             bravo_version = CASE WHEN @version IS NULL OR bravo_version_at > @reportedAt THEN bravo_version ELSE @version END,
+             bravo_version_at = CASE WHEN @version IS NULL OR bravo_version_at > @reportedAt THEN bravo_version_at ELSE @reportedAt END,
+             server_profile = CASE WHEN @profile IS NULL OR server_profile_at > @reportedAt THEN server_profile ELSE @profile END,
+             server_profile_at = CASE WHEN @profile IS NULL OR server_profile_at > @reportedAt THEN server_profile_at ELSE @reportedAt END
+         WHERE id = @id`,
       )
-      .run(now, now, bravoVersion ?? null, id);
+      .run({
+        gapStart: new Date(Date.parse(now) - this.signalGapMs).toISOString(),
+        now,
+        reportedAt: eventTime(reportedAt, now),
+        version: agent.bravoVersion ?? null,
+        profile: agent.serverProfile ?? null,
+        id,
+      });
+  }
+
+  touchHeartbeat(id: string, now: string, agent: { bravoVersion?: string; serverProfile?: string } = {}): void {
+    this.db.transaction(() => {
+      this.touchLastSeen(id, now, agent);
+      this.db.prepare('UPDATE servers SET last_heartbeat_at = ? WHERE id = ?').run(now, id);
+    })();
   }
 
   // E5: idempotent when `eventId` is supplied — a retried POST for the
@@ -420,102 +476,107 @@ export class OperationsRepository {
   // (E7) — older agents/events without it leave the column NULL.
   insertEvent(input: {
     serverId: string;
-    category: EventCategory | 'heartbeat';
+    category: string;
     severity: Severity;
     payload: EventPayload | Record<string, never>;
     now: string;
     eventId?: string;
     occurredAt?: string;
   }): void {
-    this.db
-      .prepare(
-        `INSERT INTO events (server_id, category, severity, payload, created_at, event_id, occurred_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (server_id, event_id) WHERE event_id IS NOT NULL DO NOTHING`,
-      )
-      .run(
-        input.serverId,
-        input.category,
-        input.severity,
-        JSON.stringify(input.payload),
-        input.now,
-        input.eventId ?? null,
-        input.occurredAt ?? null,
-      );
+    const payload = input.payload as EventPayload;
+    const stream = classifyEvent(input.category, input.severity, payload);
+    const occurredAt = input.occurredAt ? eventTime(input.occurredAt, input.now) : null;
+    this.db.transaction(() => {
+      const { changes } = this.db
+        .prepare(
+          `INSERT INTO events (server_id, category, severity, payload, created_at, event_id, occurred_at, stream)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (server_id, event_id) WHERE event_id IS NOT NULL DO NOTHING`,
+        )
+        .run(
+          input.serverId,
+          input.category,
+          input.severity,
+          JSON.stringify(input.payload),
+          input.now,
+          input.eventId ?? null,
+          occurredAt,
+          stream,
+        );
+      if (changes > 0 && isSuccessfulBackup(stream, input.severity, payload)) {
+        // Окремо від events: ретенція не стирає час останнього бекапу, а
+        // запізнілий старий успіх не відсуває його назад.
+        const okAt = occurredAt ?? eventTime(null, input.now);
+        this.db
+          .prepare(
+            `UPDATE servers SET last_backup_ok_at = ?
+             WHERE id = ? AND (last_backup_ok_at IS NULL OR last_backup_ok_at < ?)`,
+          )
+          .run(okAt, input.serverId, okAt);
+      }
+    })();
   }
 
   listRecentEvents(serverId: string, limit: number): EventRow[] {
     return this.db
-      .prepare('SELECT * FROM events WHERE server_id = ? ORDER BY created_at DESC LIMIT ?')
+      .prepare('SELECT * FROM events WHERE server_id = ? ORDER BY COALESCE(occurred_at, created_at) DESC, id DESC LIMIT ?')
       .all(serverId, limit) as EventRow[];
   }
 
   // Retention (grilling Q15: keep 90 days of history). Returns the
   // deleted row count so the caller can log it rather than delete
   // silently.
+  //
+  // Остання подія кожного потоку кожного сервера не видаляється хоч би як
+  // давно вона була: інакше незакрита ERROR зникла б з огляду сама.
   deleteEventsOlderThan(cutoffIso: string): number {
-    const result = this.db.prepare('DELETE FROM events WHERE created_at < ?').run(cutoffIso);
+    const result = this.db
+      .prepare(
+        `DELETE FROM events WHERE created_at < ? AND id NOT IN (
+           ${LATEST_EVENTS_CTE}
+           SELECT e.id ${LATEST_EVENTS_FROM}
+         )`,
+      )
+      .run(cutoffIso, ...EVENT_STREAMS);
     return result.changes;
   }
 
-  // Latest event per (server, category) across the WHOLE fleet in a
-  // single query — the overview page needs this for every server at
-  // once, and an N+1 per-server query would not scale to ~50 servers on
-  // every poll. Correlated subquery rather than a window function: keeps
-  // the SQL portable across whatever sqlite3 version better-sqlite3
-  // bundles, and the events table stays small enough (90-day retention)
-  // for this to be cheap.
-  //
-  // D1/D2 (Wave 2 hardening): ordered by COALESCE(occurred_at, created_at)
-  // DESC, not created_at DESC alone. Once a durable agent-side outbox can
-  // deliver events late/out of order after an outage, "received last"
-  // (created_at) is no longer the same thing as "happened last"
-  // (occurred_at) — an old ERROR delivered late after a network partition
-  // must not clobber a newer SUCCESS that already arrived. created_at
-  // DESC, id DESC remains as the explicit tie-breaker for events that
-  // share an occurred_at (or lack one entirely and fall back to
-  // created_at for both the primary and tie-break key — a harmless
-  // no-op comparison in that case).
-  //
-  // Index decision: deliberately NOT adding a new index for this COALESCE
-  // ordering. idx_events_server_category_created (server_id, category,
-  // created_at DESC, id DESC), added in Wave 1, cannot satisfy an
-  // expression-based ORDER BY, so this subquery now does a small in-memory
-  // sort per (server_id, category) group instead of a pure index range
-  // seek. At this project's actual scale — dozens of servers, a handful
-  // of categories each, 90-day retention keeping the events table small,
-  // and this query running on dashboard polls rather than a hot request
-  // path — that sort is cheap enough that a SQLite expression index (which
-  // would need to duplicate occurred_at/created_at into an indexed
-  // computed column, a bigger schema change than this hardening pass
-  // warrants) is not justified. Revisit if event volume or poll frequency
-  // grow by an order of magnitude.
-  listLatestEventPerCategoryForAllServers(): EventRow[] {
+  // Остання подія кожного потоку (див. eventStream.ts) — для всього флоту
+  // або для одного сервера. «Остання» = та, що пізніше СТАЛАСЬ
+  // (occurred_at), а не пізніше надійшла: outbox агента може доставити
+  // стару помилку після новішого успіху. Обхід іде від servers × потоки з
+  // одним пошуком в idx_events_server_stream_time на пару; корельований
+  // підзапит від кожного рядка events на 90 днях історії 50 серверів
+  // блокував би event loop на кожному опитуванні dashboard.
+  private latestEventPerStream(serverId: string | null): EventRow[] {
     return this.db
       .prepare(
-        `SELECT e.* FROM events e
-         WHERE e.id = (
-           SELECT e2.id FROM events e2
-           WHERE e2.server_id = e.server_id AND e2.category = e.category
-           ORDER BY COALESCE(e2.occurred_at, e2.created_at) DESC, e2.created_at DESC, e2.id DESC
-           LIMIT 1
-         )`,
+        `${LATEST_EVENTS_CTE}
+         SELECT e.* ${LATEST_EVENTS_FROM} AND (? IS NULL OR s.id = ?)`,
       )
-      .all() as EventRow[];
+      .all(...EVENT_STREAMS, serverId, serverId) as EventRow[];
+  }
+
+  listLatestEventPerCategoryForAllServers(): EventRow[] {
+    return this.latestEventPerStream(null);
   }
 
   listLatestEventPerCategory(serverId: string): EventRow[] {
+    return this.latestEventPerStream(serverId);
+  }
+
+  // Остання Health-подія зі знімком служб: подія «недоступне середовище»
+  // знімка не несе, але попередній відомий стан служб від цього не зникає.
+  getLatestServicesEvent(serverId: string): EventRow | undefined {
     return this.db
       .prepare(
-        `SELECT e.* FROM events e
-         WHERE e.server_id = ? AND e.id = (
-           SELECT e2.id FROM events e2
-           WHERE e2.server_id = e.server_id AND e2.category = e.category
-           ORDER BY COALESCE(e2.occurred_at, e2.created_at) DESC, e2.created_at DESC, e2.id DESC
-           LIMIT 1
-         )`,
+        `SELECT * FROM events
+         WHERE server_id = ? AND stream = 'health'
+           AND CASE WHEN json_valid(payload) THEN json_type(payload, '$.services') = 'array' ELSE 0 END
+         ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC
+         LIMIT 1`,
       )
-      .all(serverId) as EventRow[];
+      .get(serverId) as EventRow | undefined;
   }
 
   // ===== Etap 3: local accounts / sessions =====
@@ -538,6 +599,42 @@ export class OperationsRepository {
     return this.db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
   }
 
+  listUsers(): UserRow[] {
+    return this.db.prepare('SELECT * FROM users ORDER BY username').all() as UserRow[];
+  }
+
+  // Новий пароль знову вмикає вимкнений запис; усі чинні сесії завершуються.
+  setUserPassword(id: string, passwordHash: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE users SET password_hash = ?, disabled_at = NULL WHERE id = ?').run(passwordHash, id);
+      this.deleteSessionsByUserId(id);
+    })();
+  }
+
+  // Заборона вимкнути останнього чинного адміністратора — в одній
+  // транзакції зі зміною, щоб два одночасні виклики не вимкнули обох.
+  disableUser(id: string, now: string): 'disabled' | 'last_admin' {
+    const run = this.db.transaction((): 'disabled' | 'last_admin' => {
+      const user = this.getUserById(id)!;
+      if (user.role === 'admin' && user.disabled_at === null) {
+        const { others } = this.db
+          .prepare("SELECT COUNT(*) AS others FROM users WHERE role = 'admin' AND disabled_at IS NULL AND id <> ?")
+          .get(id) as { others: number };
+        if (others === 0) {
+          return 'last_admin';
+        }
+      }
+      this.db.prepare('UPDATE users SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ?').run(now, id);
+      this.deleteSessionsByUserId(id);
+      return 'disabled';
+    });
+    return run.immediate();
+  }
+
+  private deleteSessionsByUserId(userId: string): void {
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+
   createSession(input: { tokenHash: string; userId: string; now: string; expiresAt: string }): void {
     this.db
       .prepare(
@@ -555,7 +652,7 @@ export class OperationsRepository {
       .prepare(
         `SELECT s.token_hash, s.expires_at, u.id as user_id, u.username, u.password_hash, u.role, u.created_at as user_created_at
          FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ? AND s.expires_at > ?`,
+         WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL`,
       )
       .get(tokenHash, nowIso) as
       | {
@@ -580,6 +677,7 @@ export class OperationsRepository {
         password_hash: row.password_hash,
         role: row.role,
         created_at: row.user_created_at,
+        disabled_at: null,
       },
     };
   }
@@ -593,13 +691,86 @@ export class OperationsRepository {
     return result.changes;
   }
 
-  // ===== Etap 4: offline-alert dedup marker =====
+  // ===== Сповіщення: вибір каналів і мітки доставки =====
 
-  markOfflineAlerted(id: string, now: string): void {
-    this.db.prepare('UPDATE servers SET offline_alerted_at = ? WHERE id = ?').run(now, id);
+  listAlertChannelSettings(): Map<string, AlertChannelSetting> {
+    const rows = this.db
+      .prepare(
+        `SELECT c.channel, c.enabled, c.updated_at, u.username
+         FROM alert_channels c JOIN users u ON u.id = c.updated_by`,
+      )
+      .all() as Array<{ channel: string; enabled: number; updated_at: string; username: string }>;
+    return new Map(
+      rows.map((r) => [r.channel, { enabled: r.enabled === 1, updatedAt: r.updated_at, updatedBy: r.username }]),
+    );
   }
 
-  clearOfflineAlert(id: string): void {
-    this.db.prepare('UPDATE servers SET offline_alerted_at = NULL WHERE id = ?').run(id);
+  setAlertChannelEnabled(channel: AlertChannel, enabled: boolean, userId: string, now: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO alert_channels (channel, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?)
+         ON CONFLICT (channel) DO UPDATE SET
+           enabled = excluded.enabled, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      )
+      .run(channel, enabled ? 1 : 0, now, userId);
+  }
+
+  // server_id → коли в цей канал сповіщено про поточний офлайн-епізод.
+  listOfflineAlerts(channel: AlertChannel): Map<string, string> {
+    const rows = this.db.prepare('SELECT server_id, alerted_at FROM offline_alerts WHERE channel = ?').all(channel) as Array<{
+      server_id: string;
+      alerted_at: string;
+    }>;
+    return new Map(rows.map((r) => [r.server_id, r.alerted_at]));
+  }
+
+  markOfflineAlerted(channel: AlertChannel, id: string, now: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO offline_alerts (server_id, channel, alerted_at) VALUES (?, ?, ?)
+         ON CONFLICT (server_id, channel) DO UPDATE SET alerted_at = excluded.alerted_at`,
+      )
+      .run(id, channel, now);
+  }
+
+  clearOfflineAlert(channel: AlertChannel, id: string): void {
+    this.db.prepare('DELETE FROM offline_alerts WHERE server_id = ? AND channel = ?').run(id, channel);
+  }
+
+  clearOfflineAlerts(channel: AlertChannel): void {
+    this.db.prepare('DELETE FROM offline_alerts WHERE channel = ?').run(channel);
+  }
+
+  assertWritable(): void {
+    assertWritable(this.db);
+  }
+
+  // Коли монітор востаннє перевіряв сервери і, якщо він саме чекає, поки
+  // вони озвуться, — від якого часу. Живе службовими рядками
+  // offline_alerts, а не в новій таблиці: міграція закрила б відкат на
+  // попередню версію, а рядок із невідомим каналом вона просто не помічає.
+  // Без серверів рядків немає, але тоді й сповіщати нема про кого.
+  lastMonitorCheck(): { at: string; settlingSince: string | null } | null {
+    const time = (key: string): string | null => {
+      const row = this.db.prepare('SELECT alerted_at FROM offline_alerts WHERE channel = ?').get(key) as
+        | { alerted_at: string }
+        | undefined;
+      return row?.alerted_at ?? null;
+    };
+    const at = time(MONITOR_CHECK);
+    return at === null ? null : { at, settlingSince: time(MONITOR_SETTLING) };
+  }
+
+  saveMonitorCheck(now: string, settlingSince: string | null = null): void {
+    const save = this.db.prepare(
+      'INSERT INTO offline_alerts (server_id, channel, alerted_at) SELECT id, ?, ? FROM servers LIMIT 1',
+    );
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM offline_alerts WHERE channel IN (?, ?)').run(MONITOR_CHECK, MONITOR_SETTLING);
+      save.run(MONITOR_CHECK, now);
+      if (settlingSince !== null) {
+        save.run(MONITOR_SETTLING, settlingSince);
+      }
+    })();
   }
 }

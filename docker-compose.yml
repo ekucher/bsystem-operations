@@ -1,5 +1,8 @@
 services:
   api:
+    # Тег = версія пакета: попередній образ лишається на диску для відкату
+    # без перезбирання (docs/deployment.md).
+    image: "bsystem-operations-api:${OPERATIONS_VERSION:-1.0.0-rc.5}"
     build:
       context: .
       dockerfile: api/Dockerfile
@@ -31,8 +34,13 @@ services:
       # docker-compose.override.yml (see
       # docker-compose.override.yml.example), not the base file.
       DISCORD_ALERTS_WEBHOOK_URL: "${DISCORD_ALERTS_WEBHOOK_URL:-}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+      SLACK_ALERTS_WEBHOOK_URL: "${SLACK_ALERTS_WEBHOOK_URL:-}"
+      TEAMS_ALERTS_WEBHOOK_URL: "${TEAMS_ALERTS_WEBHOOK_URL:-}"
+      VIBER_AUTH_TOKEN: "${VIBER_AUTH_TOKEN:-}"
       OFFLINE_CHECK_INTERVAL_MINUTES: "${OFFLINE_CHECK_INTERVAL_MINUTES:-5}"
-      # These four are genuinely operator-tunable (api/src/config.ts has
+      # These are genuinely operator-tunable (api/src/config.ts has
       # non-security defaults for all of them) but were previously only
       # documented in api/.env.example (the no-Docker `npm run dev` file)
       # — an operator setting them in the root .env had no effect because
@@ -44,6 +52,11 @@ services:
       HEARTBEAT_MISSED_THRESHOLD: "${HEARTBEAT_MISSED_THRESHOLD:-2}"
       SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-24}"
       HEARTBEAT_EXPECTED_INTERVAL_MINUTES: "${HEARTBEAT_EXPECTED_INTERVAL_MINUTES:-60}"
+      BACKUP_OVERDUE_HOURS: "${BACKUP_OVERDUE_HOURS:-30}"
+      WORKING_HOURS_OFFLINE_HOURS: "${WORKING_HOURS_OFFLINE_HOURS:-80}"
+      WORKING_HOURS_BACKUP_OVERDUE_HOURS: "${WORKING_HOURS_BACKUP_OVERDUE_HOURS:-80}"
+      ENROLLMENT_KEY_WINDOW_HOURS: "${ENROLLMENT_KEY_WINDOW_HOURS:-24}"
+      TRUST_PROXY_HOPS: "${TRUST_PROXY_HOPS:-1}"
     volumes:
       - operations-data:/data
     restart: unless-stopped
@@ -58,11 +71,14 @@ services:
         max-file: "3"
 
   ui:
+    image: "bsystem-operations-ui:${OPERATIONS_VERSION:-1.0.0-rc.5}"
     build:
       context: .
       dockerfile: ui/Dockerfile
     ports:
-      - "8082:8080"
+      # Лише з цієї машини: порт без шифрування. З мережі dashboard доступний
+      # через TLS-проксі (docker-compose.lan.yml).
+      - "127.0.0.1:8082:8080"
     depends_on:
       - api
     restart: unless-stopped

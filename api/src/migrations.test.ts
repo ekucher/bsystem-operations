@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openDb } from './db.js';
 import { MIGRATIONS, runMigrations, type Migration } from './migrations.js';
@@ -64,6 +67,8 @@ function tableNames(db: Database.Database): string[] {
   ).map((r) => r.name);
 }
 
+const LATEST_TABLES = ['admin_actions', 'alert_channels', 'events', 'offline_alerts', 'servers', 'sessions', 'users'];
+
 describe('runMigrations — upgrading an old-shape DB', () => {
   it('brings a pre-Etap-3/4 DB up to the latest schema without losing existing rows', () => {
     const db = buildEtap1ShapeDb();
@@ -72,15 +77,15 @@ describe('runMigrations — upgrading an old-shape DB', () => {
     runMigrations(db);
 
     expect(db.pragma('user_version', { simple: true })).toBe(MIGRATIONS[MIGRATIONS.length - 1].version);
-    expect(tableNames(db).sort()).toEqual(['admin_actions', 'events', 'servers', 'sessions', 'users']);
-    expect(tableColumns(db, 'servers')).toContain('offline_alerted_at');
+    expect(tableNames(db).sort()).toEqual(LATEST_TABLES);
+    expect(tableColumns(db, 'servers')).not.toContain('offline_alerted_at');
     expect(tableColumns(db, 'servers')).toContain('enrollment_claim_hash');
-    expect(tableColumns(db, 'servers')).toContain('pending_api_key_expires_at');
+    expect(tableColumns(db, 'servers')).toContain('key_issue_until');
+    expect(tableColumns(db, 'servers')).not.toContain('pending_api_key');
 
     // Pre-existing data survived the upgrade untouched.
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(SERVER_ID) as { offline_alerted_at: unknown };
+    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(SERVER_ID);
     expect(server).toBeDefined();
-    expect(server.offline_alerted_at).toBeNull();
     const event = db.prepare('SELECT * FROM events WHERE server_id = ?').get(SERVER_ID) as { payload: string };
     expect(JSON.parse(event.payload).message).toBe('pre-migration event');
 
@@ -125,7 +130,7 @@ describe('runMigrations — upgrading an old-shape DB', () => {
 
     expect(db.pragma('user_version', { simple: true })).toBe(versionAfterFirst);
     expect(tableColumns(db, 'servers')).toEqual(columnsAfterFirst);
-    expect(tableNames(db).sort()).toEqual(['admin_actions', 'events', 'servers', 'sessions', 'users']);
+    expect(tableNames(db).sort()).toEqual(LATEST_TABLES);
     // Pre-existing data still intact after the redundant second run.
     const server = db.prepare('SELECT hostname FROM servers WHERE id = ?').get(SERVER_ID) as { hostname: string };
     expect(server.hostname).toBe('HOUSE-LIMS-01');
@@ -173,55 +178,62 @@ describe('runMigrations — idempotency', () => {
     // each table exists (sqlite_master would contain duplicates or the
     // second run would have thrown on CREATE TABLE without IF NOT
     // EXISTS if steps had re-run).
-    expect(tableNames(db).sort()).toEqual(['admin_actions', 'events', 'servers', 'sessions', 'users']);
+    expect(tableNames(db).sort()).toEqual(LATEST_TABLES);
   });
 });
 
-describe('runMigrations — Wave-2 C1: legacy plaintext pending_api_key cleanup', () => {
-  it('clears a pre-migration-5 plaintext pending key (NULL expiry) and readPendingApiKey refuses it', () => {
-    const db = buildEtap1ShapeDb();
-    // Simulate a server that was approved under the OLD reveal-once
-    // model, before migration 5 introduced pending_api_key_expires_at:
-    // a plaintext pending_api_key with no expiry at all.
-    db.exec(
-      `UPDATE servers SET pending_api_key = 'legacy-plaintext-key-never-expires' WHERE id = '${SERVER_ID}'`,
-    );
+describe('runMigrations — відкриті ключі', () => {
+  const throughV9 = MIGRATIONS.filter((m) => m.version <= 9);
 
-    runMigrations(db);
+  it('стирає відкриті ключі, зокрема з файла бази, і лишає вікно видачі тим, хто його мав', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ops-migration-'));
+    const file = path.join(dir, 'db.sqlite3');
+    try {
+      const db = new Database(file);
+      runMigrations(db, throughV9);
+      const insert = db.prepare(
+        `INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at, api_key_hash, pending_api_key, pending_api_key_expires_at)
+         VALUES (?, '00000000', 'LIMS', ?, 'approved', '2026-01-01T00:00:00.000Z', 'hash', ?, ?)`,
+      );
+      insert.run('a', 'SRV-01', 'bop_plaintext-in-window', '2026-01-01T00:05:00.000Z');
+      insert.run('b', 'SRV-02', null, null);
 
-    const row = db.prepare('SELECT pending_api_key, pending_api_key_expires_at FROM servers WHERE id = ?').get(SERVER_ID) as {
-      pending_api_key: string | null;
-      pending_api_key_expires_at: string | null;
-    };
-    expect(row.pending_api_key).toBeNull();
-    expect(row.pending_api_key_expires_at).toBeNull();
+      runMigrations(db);
 
-    const repository = new OperationsRepository(db);
-    expect(repository.readPendingApiKey(SERVER_ID, '2026-01-01T00:00:00.000Z')).toBeUndefined();
-
-    db.close();
+      const repository = new OperationsRepository(db);
+      expect(repository.getServer('a')).toMatchObject({ api_key_hash: 'hash', key_issue_until: '2026-01-01T00:05:00.000Z' });
+      expect(repository.getServer('b')).toMatchObject({ api_key_hash: 'hash', key_issue_until: null });
+      expect(tableColumns(db, 'servers').filter((name) => name.startsWith('pending_'))).toEqual([]);
+      db.close();
+      expect(readFileSync(file).includes('bop_plaintext-in-window')).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
-  it('does not touch a pending key that already has a valid (non-NULL) expiry', () => {
-    const db = openDb(':memory:');
-    const repository = new OperationsRepository(db);
-    const serverId = '77777777-7777-4777-8777-777777777777';
-    repository.upsertPendingServer({
-      id: serverId,
-      institutionCode: '01234567',
-      productType: 'LIMS',
-      hostname: 'HOST-fresh',
-      claim: 'test-claim',
-      now: '2026-01-01T00:00:00.000Z',
-    });
-    const approved = repository.approveServer(serverId, 'plaintext-key', 'hash', '2026-01-01T00:00:00.000Z');
-    expect(approved?.pending_api_key).toBe('plaintext-key');
-    expect(approved?.pending_api_key_expires_at).not.toBeNull();
-
-    // Migrations already ran (openDb calls runMigrations); running again
-    // must not clear a well-formed, TTL-bounded pending key.
+  it('перебудова events зберігає рядки, id та індекси', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 11));
+    db.exec(`
+      INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at) VALUES ('a', '0', 'LIMS', 'SRV-01', 'approved', 'x');
+      INSERT INTO events (id, server_id, category, severity, payload, created_at, event_id, occurred_at, stream)
+        VALUES (7, 'a', 'backup', 'SUCCESS', '{}', 'c', 'e', 'o', 'backup');
+    `);
+    const indexes = () => db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'events' ORDER BY name").all();
+    const rows = db.prepare('SELECT * FROM events').all();
+    const before = indexes();
     runMigrations(db);
-    expect(repository.getServer(serverId)?.pending_api_key).toBe('plaintext-key');
+    expect(db.prepare('SELECT * FROM events').all()).toEqual(rows);
+    expect(indexes()).toEqual(before);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  });
+
+  it('ключ без терміну дії (схема до міграції 5) не відкриває видачу', () => {
+    const db = buildEtap1ShapeDb();
+    db.exec(`UPDATE servers SET pending_api_key = 'legacy' WHERE id = '${SERVER_ID}'`);
+    runMigrations(db);
+    expect(new OperationsRepository(db).getServer(SERVER_ID)?.key_issue_until).toBeNull();
   });
 });
 
@@ -281,5 +293,40 @@ describe('runMigrations — failure safety', () => {
     // The CREATE TABLE from within the same failed transaction was
     // rolled back — SQLite's transactional DDL guarantee.
     expect(tableNames(db)).toEqual([]);
+  });
+});
+
+describe('migration 9: event streams and last successful backup', () => {
+  it('backfills existing rows and keeps their data', () => {
+    const db = new Database(':memory:');
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 8));
+    db.exec(`INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at)
+             VALUES ('${SERVER_ID}', '00000000', 'LIMS', 'SRV-01', 'approved', '2026-01-01T00:00:00.000Z')`);
+    const insert = db.prepare(
+      'INSERT INTO events (server_id, category, severity, payload, created_at, occurred_at) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    const complete = JSON.stringify({ message: 'ok', component: 'Archive', details: { status: 'COMPLETE' } });
+    insert.run(SERVER_ID, 'backup', 'SUCCESS', complete, '2026-01-02T01:00:00.000Z', '2026-01-02T00:00:00.1234567Z');
+    insert.run(SERVER_ID, 'backup', 'SUCCESS', complete, '2026-01-03T01:00:00.000Z', null);
+    insert.run(SERVER_ID, 'backup', 'SUCCESS', JSON.stringify({ message: 's', details: { syncBaza: true } }), '2026-01-04T01:00:00.000Z', null);
+    insert.run(SERVER_ID, 'health', 'SUCCESS', 'not json', '2026-01-04T02:00:00.000Z', null);
+
+    runMigrations(db);
+
+    expect(db.prepare('SELECT stream FROM events ORDER BY id').pluck().all()).toEqual(['backup', 'backup', 'baza_sync', 'health']);
+    expect(new OperationsRepository(db).getServer(SERVER_ID)?.last_backup_ok_at).toBe('2026-01-03T01:00:00.000Z');
+  });
+
+  it('serves the latest-event lookup from the new index, without a sort', () => {
+    const db = openDb(':memory:');
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM events WHERE server_id = ? AND stream = ?
+         ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC LIMIT 1`,
+      )
+      .all('x', 'backup') as Array<{ detail: string }>;
+    const details = plan.map((row) => row.detail).join(' | ');
+    expect(details).toContain('idx_events_server_stream_time');
+    expect(details).not.toContain('TEMP B-TREE');
   });
 });

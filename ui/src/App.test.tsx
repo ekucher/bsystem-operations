@@ -42,7 +42,7 @@ function installFetchMock(state: MockState): void {
               status: 'approved',
               bravo_version: '5.3.0',
               created_at: '2026-09-01T00:00:00.000Z',
-              approved_at: '2026-09-01T00:00:00.000Z',
+              approved_at: new Date().toISOString(),
               last_seen_at: '2026-09-23T00:00:00.000Z',
               last_heartbeat_at: '2026-09-23T00:00:00.000Z',
               isOnline: true,
@@ -65,10 +65,11 @@ function installFetchMock(state: MockState): void {
             status: 'approved',
             bravo_version: '5.3.0',
             created_at: '2026-09-01T00:00:00.000Z',
-            approved_at: '2026-09-01T00:00:00.000Z',
+            approved_at: new Date().toISOString(),
             last_seen_at: '2026-09-23T00:00:00.000Z',
             last_heartbeat_at: '2026-09-23T00:00:00.000Z',
             isOnline: true,
+            latestByCategory: {},
           },
           latestByCategory: {
             backup: { severity: 'SUCCESS', createdAt: '2026-09-23T00:00:00.000Z', payload: { message: 'архів OK' } },
@@ -155,6 +156,58 @@ describe('App', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Логін')).toBeInTheDocument();
     });
+  });
+
+  it('спершу показує проблемні сервери з поясненням, службами й версією', async () => {
+    state.loggedIn = true;
+    const base = {
+      institution_code: '00000000', product_type: 'LIMS', status: 'approved',
+      created_at: '2026-01-01T00:00:00.000Z', approved_at: '2026-01-01T00:00:00.000Z',
+      last_seen_at: '2026-01-02T00:00:00.000Z', last_heartbeat_at: null, last_backup_ok_at: '2026-01-01T00:00:00.000Z',
+      isOnline: true,
+      latestByCategory: {
+        health: { severity: 'SUCCESS', occurredAt: new Date().toISOString(), payload: { message: 'OK' } },
+        maintenance: { severity: 'SUCCESS', occurredAt: new Date().toISOString(), payload: { message: 'OK' } },
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith('/auth/me')
+        ? jsonResponse({ username: 'viewer', role: 'viewer' })
+        : jsonResponse({
+            servers: [
+              { ...base, id: 'c', hostname: 'SRV-03', bravo_version: '5.3.0', backupOverdue: false, services: null, isOnline: false, connection: 'off-hours', server_profile: 'working-hours' },
+              { ...base, id: 'a', hostname: 'SRV-01', bravo_version: '5.3.0', backupOverdue: false, services: null },
+              {
+                ...base, id: 'b', hostname: 'SRV-02', bravo_version: null, backupOverdue: true,
+                services: { items: [{ name: 'BRAVO', status: 'stopped' }], reportedAt: '2026-01-02T00:00:00.000Z' },
+              },
+            ],
+            heartbeatExpectedIntervalMinutes: 60, heartbeatMissedThreshold: 2, backupOverdueHours: 30,
+          })));
+    render(<App />);
+    await waitFor(() => screen.getByText('SRV-01'));
+
+    const [, first, second] = screen.getAllByRole('row');
+    expect(first).toHaveTextContent('SRV-02');
+    expect(first).toHaveTextContent('Бекап прострочено');
+    expect(first).toHaveTextContent('BRAVO: зупинена');
+    expect(first).toHaveTextContent('невідома');
+    expect(screen.getByRole('contentinfo')).toHaveTextContent(/BSYSTEM Operations \d+\.\d+\.\d+/);
+    expect(second).toHaveTextContent('зауважень немає');
+    expect(second).toHaveTextContent('5.3.0');
+
+    const offHours = screen.getAllByRole('row')[3];
+    expect(offHours).toHaveTextContent('SRV-03');
+    expect(offHours).toHaveTextContent('вимкнено, сервер робочого часу');
+    expect(offHours).not.toHaveTextContent("немає зв'язку");
+    expect(screen.getByText("немає зв'язку").previousSibling).toHaveTextContent('0');
+
+    await userEvent.selectOptions(screen.getByLabelText('Статус'), 'attention');
+    expect(screen.queryByText('SRV-01')).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Режим'), 'working-hours');
+    await userEvent.selectOptions(screen.getByLabelText('Статус'), 'all');
+    expect(screen.getByText('SRV-03')).toBeInTheDocument();
+    expect(screen.queryByText('SRV-02')).not.toBeInTheDocument();
   });
 
   it('shows polling copy that matches the actual 30s refresh interval (F4)', async () => {
@@ -250,6 +303,7 @@ describe('App', () => {
               last_seen_at: '2026-09-23T00:00:00.000Z',
               last_heartbeat_at: '2026-09-23T00:00:00.000Z',
               isOnline: true,
+              latestByCategory: {},
             },
             latestByCategory: {},
             events: [
@@ -260,6 +314,15 @@ describe('App', () => {
                 severity: 'WARNING',
                 payload: JSON.stringify({ message: 'подія з рядком замість масиву', details: { stages: 'not-an-array' } }),
                 created_at: '2026-09-23T00:00:00.000Z',
+              },
+              {
+                id: 3,
+                server_id: SERVER_ID,
+                category: 'restore',
+                stream: 'other',
+                severity: 'WARNING',
+                payload: JSON.stringify({ message: 'Подія невідомого типу', summary: 5, component: { name: 'Restore' }, details: ['x'] }),
+                created_at: '2026-09-23T00:02:00.000Z',
               },
               {
                 id: 2,
@@ -288,6 +351,8 @@ describe('App', () => {
     // Both malformed events render without throwing.
     await waitFor(() => screen.getByText('подія з рядком замість масиву'));
     expect(screen.getByText('подія з частково зіпсованими етапами')).toBeInTheDocument();
+
+    expect(screen.getByText('Нерозпізнана подія (restore)')).toBeInTheDocument();
 
     // Expanding the second event shows the one valid stage and a note that
     // the rest were skipped, instead of crashing.

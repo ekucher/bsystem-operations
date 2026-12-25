@@ -1,0 +1,92 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from '../App';
+import type { ServerStatus, UserRole } from '../types';
+
+const AT = '2026-01-02T00:00:00.000Z';
+
+let posts: string[];
+let status: ServerStatus;
+let role: UserRole;
+let reply: () => Response;
+
+function json(body: unknown, code = 200): Response {
+  return new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json' } });
+}
+
+function server() {
+  return {
+    id: 'a', institution_code: '00000000', product_type: 'LIMS', hostname: 'SRV-01', status, bravo_version: '5.3.0',
+    created_at: AT, approved_at: AT, last_seen_at: AT, last_heartbeat_at: AT, last_backup_ok_at: AT, key_issue_until: null,
+    isOnline: true, backupOverdue: false, services: null, latestByCategory: {},
+  };
+}
+
+async function openServer(): Promise<void> {
+  render(<App />);
+  await userEvent.click(await screen.findByText('SRV-01'));
+  await screen.findByRole('heading', { name: /SRV-01/ });
+}
+
+beforeEach(() => {
+  posts = [];
+  status = 'approved';
+  role = 'admin';
+  reply = () => json({ status });
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST') {
+      posts.push(url);
+      return reply();
+    }
+    if (url.endsWith('/auth/me')) {
+      return json({ username: 'u', role });
+    }
+    return url.endsWith('/servers')
+      ? json({ servers: [server()], heartbeatExpectedIntervalMinutes: 60, heartbeatMissedThreshold: 2, backupOverdueHours: 30 })
+      : json({ server: server(), latestByCategory: {}, backupOverdueHours: 30, events: [] });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('дії адміністратора на сторінці сервера', () => {
+  it('перевидача: без підтвердження нічого не надсилає, скасування повертає кнопки', async () => {
+    await openServer();
+    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ' }));
+    expect(screen.getByText(/Поточний ключ перестане діяти одразу/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
+    expect(posts).toEqual([]);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Так, перевидати' }));
+    await waitFor(() => expect(posts).toEqual(['/api/v1/admin/servers/a/reissue']));
+  });
+
+  it('відкликання: після нього лишається тільки перевидача', async () => {
+    await openServer();
+    await userEvent.click(screen.getByRole('button', { name: 'Відкликати' }));
+    expect(screen.getByText(/Самі бекапи на сервері триватимуть/)).toBeInTheDocument();
+    status = 'revoked';
+    await userEvent.click(screen.getByRole('button', { name: 'Так, відкликати' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Відкликати' })).not.toBeInTheDocument());
+    expect(posts).toEqual(['/api/v1/admin/servers/a/revoke']);
+    expect(await screen.findByRole('button', { name: 'Перевидати ключ' })).toBeInTheDocument();
+  });
+
+  it('відмову API пояснює словами', async () => {
+    status = 'revoked';
+    reply = () => json({ error: 'enrollment_claim_missing' }, 409);
+    await openServer();
+    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Так, перевидати' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Підключіть його заново');
+  });
+
+  it('viewer кнопок не бачить', async () => {
+    role = 'viewer';
+    await openServer();
+    expect(screen.queryByRole('button', { name: 'Перевидати ключ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Відкликати' })).not.toBeInTheDocument();
+  });
+});

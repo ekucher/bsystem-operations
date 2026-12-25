@@ -11,6 +11,14 @@ import { OperationsRepository, type ServerRow } from './repository.js';
 
 const SERVER_ID = '44444444-4444-4444-8444-444444444444';
 
+const CONFIG = {
+  heartbeatExpectedIntervalMinutes: 60,
+  heartbeatMissedThreshold: 2,
+  backupOverdueHours: 30,
+  workingHoursOfflineHours: 80,
+  workingHoursBackupOverdueHours: 80,
+};
+
 function isoMinutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString();
 }
@@ -23,13 +31,16 @@ function makeServer(overrides: Partial<ServerRow> = {}): ServerRow {
     hostname: 'HOUSE-LIMS-01',
     status: 'approved',
     api_key_hash: 'hash',
-    pending_api_key: null,
     bravo_version: null,
     created_at: isoMinutesAgo(1000),
     approved_at: isoMinutesAgo(1000),
     last_seen_at: null,
     last_heartbeat_at: null,
-    offline_alerted_at: null,
+    last_backup_ok_at: null,
+    key_issue_until: null,
+    server_profile: null,
+    online_since: null,
+    enrollment_claim_hash: null,
     ...overrides,
   };
 }
@@ -37,36 +48,36 @@ function makeServer(overrides: Partial<ServerRow> = {}): ServerRow {
 describe('computeOfflineTransitions', () => {
   it('flags a never-alerted offline server as went-offline', () => {
     const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1000) });
-    const transitions = computeOfflineTransitions([server], new Date(), 60, 2);
+    const transitions = computeOfflineTransitions([server], new Map(), new Date(), CONFIG);
     expect(transitions).toEqual([{ server, kind: 'went-offline' }]);
   });
 
   it('does not re-flag an already-alerted offline server', () => {
-    const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1000), offline_alerted_at: isoMinutesAgo(10) });
-    expect(computeOfflineTransitions([server], new Date(), 60, 2)).toEqual([]);
+    const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1000) });
+    expect(computeOfflineTransitions([server], new Map([[SERVER_ID, isoMinutesAgo(10)]]), new Date(), CONFIG)).toEqual([]);
   });
 
   it('flags a recovered server (online again, still marked alerted)', () => {
-    const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1), offline_alerted_at: isoMinutesAgo(10) });
-    const transitions = computeOfflineTransitions([server], new Date(), 60, 2);
+    const server = makeServer({ last_seen_at: isoMinutesAgo(1) });
+    const transitions = computeOfflineTransitions([server], new Map([[SERVER_ID, isoMinutesAgo(10)]]), new Date(), CONFIG);
     expect(transitions).toEqual([{ server, kind: 'recovered' }]);
   });
 
   it('ignores an online server with no prior alert', () => {
     const server = makeServer({ last_heartbeat_at: isoMinutesAgo(1) });
-    expect(computeOfflineTransitions([server], new Date(), 60, 2)).toEqual([]);
+    expect(computeOfflineTransitions([server], new Map(), new Date(), CONFIG)).toEqual([]);
   });
 
   it('ignores a pending (never approved) server even without any heartbeat', () => {
     const server = makeServer({ status: 'pending', api_key_hash: null, last_heartbeat_at: null });
-    expect(computeOfflineTransitions([server], new Date(), 60, 2)).toEqual([]);
+    expect(computeOfflineTransitions([server], new Map(), new Date(), CONFIG)).toEqual([]);
   });
 });
 
 describe('message formatters', () => {
   it('formats an offline message including hostname, institution and last heartbeat', () => {
     const server = makeServer({ last_heartbeat_at: '2026-09-01T00:00:00.000Z' });
-    const message = formatOfflineMessage(server);
+    const message = formatOfflineMessage(server, 'telegram');
     expect(message).toContain('HOUSE-LIMS-01');
     expect(message).toContain('01234567');
     expect(message).toContain('2026-09-01T00:00:00.000Z');
@@ -74,12 +85,12 @@ describe('message formatters', () => {
 
   it('formats a never-heartbeat offline message without throwing', () => {
     const server = makeServer({ last_heartbeat_at: null });
-    expect(formatOfflineMessage(server)).toContain('ніколи');
+    expect(formatOfflineMessage(server, 'telegram')).toContain('ніколи');
   });
 
   it('formats a recovery message including hostname', () => {
     const server = makeServer();
-    expect(formatRecoveryMessage(server)).toContain('HOUSE-LIMS-01');
+    expect(formatRecoveryMessage(server, 'telegram')).toContain('HOUSE-LIMS-01');
   });
 });
 
@@ -102,11 +113,11 @@ describe('runOfflineCheck', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
 
     const config = {
-      discordAlertsWebhookUrl: undefined,
+      alertTargets: {},
       heartbeatExpectedIntervalMinutes: 60,
       heartbeatMissedThreshold: 2,
     } as const;
@@ -125,19 +136,18 @@ describe('runOfflineCheck', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
 
     const config = {
-      discordAlertsWebhookUrl: 'https://discord.test/webhook',
+      alertTargets: { discord: { url: 'https://discord.test/webhook' } },
       heartbeatExpectedIntervalMinutes: 60,
       heartbeatMissedThreshold: 2,
     } as const;
 
     await runOfflineCheck(repository, config as never, new Date());
     expect(fetch).toHaveBeenCalledTimes(1);
-    const afterFirst = repository.getServer(SERVER_ID)!;
-    expect(afterFirst.offline_alerted_at).not.toBeNull();
+    expect(repository.listOfflineAlerts('discord').has(SERVER_ID)).toBe(true);
 
     await runOfflineCheck(repository, config as never, new Date());
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -153,19 +163,19 @@ describe('runOfflineCheck', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
-    repository.markOfflineAlerted(SERVER_ID, isoMinutesAgo(30));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
+    repository.markOfflineAlerted('discord', SERVER_ID, isoMinutesAgo(30));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1), undefined);
 
     const config = {
-      discordAlertsWebhookUrl: 'https://discord.test/webhook',
+      alertTargets: { discord: { url: 'https://discord.test/webhook' } },
       heartbeatExpectedIntervalMinutes: 60,
       heartbeatMissedThreshold: 2,
     } as const;
 
     await runOfflineCheck(repository, config as never, new Date());
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(repository.getServer(SERVER_ID)!.offline_alerted_at).toBeNull();
+    expect(repository.listOfflineAlerts('discord').has(SERVER_ID)).toBe(false);
   });
 
   it('does not write the dedup marker when the Discord send fails', async () => {
@@ -179,17 +189,17 @@ describe('runOfflineCheck', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
 
     const config = {
-      discordAlertsWebhookUrl: 'https://discord.test/webhook',
+      alertTargets: { discord: { url: 'https://discord.test/webhook' } },
       heartbeatExpectedIntervalMinutes: 60,
       heartbeatMissedThreshold: 2,
     } as const;
 
     await runOfflineCheck(repository, config as never, new Date());
-    expect(repository.getServer(SERVER_ID)!.offline_alerted_at).toBeNull();
+    expect(repository.listOfflineAlerts('discord').has(SERVER_ID)).toBe(false);
   });
 });
 
@@ -217,11 +227,11 @@ describe('runOfflineCheck grace period for freshly-approved servers (D5)', () =>
       now: isoMinutesAgo(5),
     });
     const approvedAt = new Date().toISOString();
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', approvedAt);
+    repository.approveServer(SERVER_ID, approvedAt);
     // No touchHeartbeat call — the agent has not checked in yet.
 
     const config = {
-      discordAlertsWebhookUrl: 'https://discord.test/webhook',
+      alertTargets: { discord: { url: 'https://discord.test/webhook' } },
       heartbeatExpectedIntervalMinutes: 60,
       heartbeatMissedThreshold: 2,
     } as const;
@@ -229,7 +239,7 @@ describe('runOfflineCheck grace period for freshly-approved servers (D5)', () =>
     // Run the check immediately (same instant as approval).
     await runOfflineCheck(repository, config as never, new Date(Date.parse(approvedAt)));
     expect(fetch).not.toHaveBeenCalled();
-    expect(repository.getServer(SERVER_ID)!.offline_alerted_at).toBeNull();
+    expect(repository.listOfflineAlerts('discord').has(SERVER_ID)).toBe(false);
   });
 
   it('alerts once the grace window elapses with still no heartbeat', async () => {
@@ -243,11 +253,11 @@ describe('runOfflineCheck grace period for freshly-approved servers (D5)', () =>
       now: isoMinutesAgo(200),
     });
     const approvedAt = isoMinutesAgo(200);
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', approvedAt);
+    repository.approveServer(SERVER_ID, approvedAt);
     // Still no touchHeartbeat call.
 
     const config = {
-      discordAlertsWebhookUrl: 'https://discord.test/webhook',
+      alertTargets: { discord: { url: 'https://discord.test/webhook' } },
       heartbeatExpectedIntervalMinutes: 60,
       heartbeatMissedThreshold: 2,
     } as const;
@@ -256,7 +266,7 @@ describe('runOfflineCheck grace period for freshly-approved servers (D5)', () =>
     // well past it.
     await runOfflineCheck(repository, config as never, new Date());
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(repository.getServer(SERVER_ID)!.offline_alerted_at).not.toBeNull();
+    expect(repository.listOfflineAlerts('discord').has(SERVER_ID)).toBe(true);
   });
 });
 
@@ -280,8 +290,10 @@ describe('scheduleOfflineMonitor single-flight guard (D6)', () => {
       claim: 'test-claim',
       now: isoMinutesAgo(1000),
     });
-    repository.approveServer(SERVER_ID, 'plain-key', 'hash', isoMinutesAgo(1000));
+    repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
+    // Монітор щойно працював: перший тик сповіщає одразу.
+    repository.saveMonitorCheck(isoMinutesAgo(0));
 
     let resolveFetch: (() => void) | undefined;
     const fetchMock = vi.fn(
@@ -293,11 +305,11 @@ describe('scheduleOfflineMonitor single-flight guard (D6)', () => {
     vi.stubGlobal('fetch', fetchMock);
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-    // Interval well under discordAlerts.ts's 10s request timeout, so the
+    // Interval well under alertChannels.ts's 10s request timeout, so the
     // abort timer can't fire mid-test and free up the in-flight flag on
     // its own before we assert the guard skipped the second tick.
     const config = {
-      discordAlertsWebhookUrl: 'https://discord.test/webhook',
+      alertTargets: { discord: { url: 'https://discord.test/webhook' } },
       heartbeatExpectedIntervalMinutes: 60,
       heartbeatMissedThreshold: 2,
       offlineCheckIntervalMinutes: 0.1, // 6s

@@ -1,5 +1,8 @@
 # Etap 5 — план пілотного ролауту і real-server acceptance
 
+Конкретні команди розгортання, підключення сервера й оновлення —
+[`deployment.md`](deployment.md); за розбіжності з цим планом правильний він.
+
 Статус: **PLANNED**, виконання не розпочато. Цей документ — план і
 чек-лист, не звіт про виконані дії.
 
@@ -67,7 +70,7 @@ rollback.
       `OFFLINE_CHECK_INTERVAL_MINUTES`.
 - [ ] `docker-compose up -d` (api + ui), перевірити `GET /health`.
 - [ ] Створити перший обліковий запис:
-      `npm run create-admin --workspace=api -- --username <ім'я> --password <пароль> --role admin`.
+      `npm run create-admin --workspace=api -- --username <ім'я> --role admin`.
 - [ ] Увійти в UI, підтвердити login/logout працюють з реальним
       TLS-сертифікатом (cookie `Secure` не блокує сесію).
 - [ ] Задокументувати механізм backup БД (відкрите рішення №5) —
@@ -94,16 +97,14 @@ rollback.
       сервер з'являється в dashboard зі статусом `pending`.
 - [ ] Адміністратор підтверджує (`Approve` в UI або
       `POST /admin/servers/{id}/approve`).
-- [ ] Підтвердити reveal-once API-ключ отримано агентом і збережено
-      (наступний polling `GET /enroll/{id}` більше не повертає ключ).
+- [ ] Підтвердити, що агент забрав і використав API-ключ (в огляді зникло
+      «Чекаємо, поки агент забере ключ»).
 - [ ] Перевірити статус сервера в dashboard → `approved`.
 
 ### 5. Heartbeat і events — реальний потік
 
-- [ ] Реєстрація `BRAVO_OPERATIONS_HEARTBEAT.ps1` як заплановане
-      завдання на пілотному сервері — **вручну** (Task Scheduler
-      реєстрація для heartbeat визнана окремою задачею поза Etap 2,
-      див. [[bravo-bsystem-operations-fleet-monitoring]]).
+- [ ] Перевірити, що завдання `BRAVO_OPERATIONS_HEARTBEAT` зареєстроване
+      (Toolkit 5.3, кожні 30 хв).
 - [ ] Підтвердити heartbeat приходить, `isOnline=true` в overview.
 - [ ] Дочекатись/спровокувати реальну подію Archive/Maintenance/Health
       (наступний штатний backup-цикл або ручний запуск) — підтвердити
@@ -119,10 +120,10 @@ rollback.
       (Task Scheduler disable), дочекатись `HEARTBEAT_EXPECTED_INTERVAL_MINUTES × HEARTBEAT_MISSED_THRESHOLD` +
       один цикл `OFFLINE_CHECK_INTERVAL_MINUTES`.
 - [ ] Підтвердити alert прийшов у Discord alerts-канал, `isOnline=false`
-      в dashboard, `offline_alerted_at` заповнено (перевірка через
+      в dashboard, рядок у `offline_alerts` є (перевірка через
       dashboard/логи API, не пряме читання БД на проді без потреби).
 - [ ] Увімкнути heartbeat-задачу назад, підтвердити recovery-alert і
-      скидання `offline_alerted_at`.
+      видалення рядка з `offline_alerts`.
 
 ### 7. Критерії успіху пілоту
 

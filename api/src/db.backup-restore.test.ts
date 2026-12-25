@@ -1,11 +1,15 @@
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { backupDatabase } from './cli/backup.js';
+import { hashSecret } from './crypto.js';
 import { openDb } from './db.js';
+import { MIGRATIONS, runMigrations } from './migrations.js';
 import { OperationsRepository } from './repository.js';
 
 const SERVER_ID = '77777777-7777-4777-8777-777777777777';
@@ -39,7 +43,8 @@ describe('backupDatabase (WAL-safe restore round trip)', () => {
       claim: 'test-claim',
       now: '2026-01-01T00:00:00.000Z',
     });
-    repository.approveServer(SERVER_ID, 'plaintext-key', 'hashed-key', '2026-01-01T00:05:00.000Z');
+    repository.approveServer(SERVER_ID, '2026-01-01T00:05:00.000Z');
+    const apiKey = repository.issueApiKey(SERVER_ID, hashSecret('test-claim'), '2026-01-01T00:06:00.000Z')!;
     repository.insertEvent({
       serverId: SERVER_ID,
       category: 'backup',
@@ -89,7 +94,7 @@ describe('backupDatabase (WAL-safe restore round trip)', () => {
     const restoredServer = restoredRepository.getServer(SERVER_ID);
     expect(restoredServer?.hostname).toBe('HOUSE-LIMS-01');
     expect(restoredServer?.status).toBe('approved');
-    expect(restoredServer?.api_key_hash).toBe('hashed-key');
+    expect(restoredServer?.api_key_hash).toBe(hashSecret(apiKey));
 
     const restoredEvents = restoredRepository.listRecentEvents(SERVER_ID, 10);
     expect(restoredEvents).toHaveLength(2);
@@ -104,5 +109,35 @@ describe('backupDatabase (WAL-safe restore round trip)', () => {
     expect(restoredSession?.user.username).toBe('operator');
 
     restoredDb.close();
+  });
+
+  it('refuses to back up a database that does not exist instead of creating an empty one', async () => {
+    await expect(backupDatabase(livePath, backupPath)).rejects.toThrow();
+    expect(existsSync(livePath)).toBe(false);
+    expect(existsSync(backupPath)).toBe(false);
+  });
+
+  it('does not migrate the live database', async () => {
+    const old = new Database(livePath);
+    runMigrations(old, MIGRATIONS.slice(0, 2));
+    old.close();
+
+    await backupDatabase(livePath, backupPath);
+
+    const live = new Database(livePath, { readonly: true });
+    expect(live.pragma('user_version', { simple: true })).toBe(2);
+    live.close();
+  });
+
+  it('writes the file when run as a command', () => {
+    openDb(livePath).close();
+    const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', path.join(apiRoot, 'src', 'cli', 'backup.ts'), '--out', backupPath],
+      { cwd: apiRoot, env: { ...process.env, DB_PATH: livePath }, encoding: 'utf-8' },
+    );
+    expect(result.status).toBe(0);
+    expect(existsSync(backupPath)).toBe(true);
   });
 });

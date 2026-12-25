@@ -21,10 +21,33 @@ export type Severity = z.infer<typeof Severity>;
 export const ServiceRunState = z.enum(['running', 'stopped', 'unknown']);
 export type ServiceRunState = z.infer<typeof ServiceRunState>;
 
-export const ServiceStatusEntry = z.object({
-  name: z.string().min(1),
-  status: ServiceRunState,
-});
+// Тип запуску служби: Disabled означає, що її вимкнено навмисно. Поле
+// довідкове, тому невідоме значення відкидається, а не відхиляє всю подію
+// (агент відклав би її без повтору). Auto — назва того самого в WMI.
+export const ServiceStartMode = z.preprocess(
+  (value) => (value === 'Auto' ? 'Automatic' : value),
+  z.enum(['Automatic', 'Manual', 'Disabled']).optional().catch(undefined),
+);
+
+// BRAVO-Toolkit 5.3 серіалізує знімок служб із ключами Name/Status
+// (властивості PowerShell-об'єкта), а контракт API — name/status. Без
+// нормалізації кожна Health-подія зі службами отримувала б 400, і агент
+// відкладав би її в dead-letter без повтору.
+export const ServiceStatusEntry = z.preprocess(
+  (value) => {
+    if (typeof value !== 'object' || value === null || 'name' in value || !('Name' in value)) {
+      return value;
+    }
+    const entry = value as { Name: unknown; Status?: unknown; StartMode?: unknown };
+    return { name: entry.Name, status: entry.Status, startMode: entry.StartMode };
+  },
+  z.object({
+    name: z.string().min(1),
+    // Новий стан від новішого Toolkit не має відхиляти всю подію.
+    status: ServiceRunState.catch('unknown'),
+    startMode: ServiceStartMode,
+  }),
+);
 export type ServiceStatusEntry = z.infer<typeof ServiceStatusEntry>;
 
 // Deliberately open-ended (`details`): backup/maintenance/health events
@@ -43,15 +66,21 @@ export const EventPayload = z.object({
 });
 export type EventPayload = z.infer<typeof EventPayload>;
 
+// Межі довжини рядків, що потрапляють у базу, огляд і сповіщення. 255 —
+// найдовше доменне ім'я Windows; агент шле COMPUTERNAME.
+const MAX_NAME_LENGTH = 255;
+const MAX_REASON_LENGTH = 1000;
+export const Username = z.string().min(1).max(MAX_NAME_LENGTH);
+
 // D2 (agent-enrollment hardening): the bootstrap secret travels ONLY as
 // the X-Bootstrap-Secret header now, for both POST /enroll and
 // GET /enroll/:serverId — one canonical transport for one credential,
 // instead of the body-vs-header split this schema used to encode.
 export const EnrollRequest = z.object({
   serverId: z.string().uuid(),
-  institutionCode: z.string().min(1),
+  institutionCode: z.string().min(1).max(MAX_NAME_LENGTH),
   productType: ProductType,
-  hostname: z.string().min(1),
+  hostname: z.string().min(1).max(MAX_NAME_LENGTH),
 });
 export type EnrollRequest = z.infer<typeof EnrollRequest>;
 
@@ -63,18 +92,44 @@ export type EnrollRequest = z.infer<typeof EnrollRequest>;
 // eventually distinguish "when it actually happened" from
 // "when the API received it" (createdAt) for an event delayed by a
 // durable local outbox during an outage.
+// Довідкове поле: невідоме значення відкидається, а не відхиляє запит.
+export const ServerProfile = z.enum(['always-on', 'working-hours']).optional().catch(undefined);
+export type ServerProfile = z.infer<typeof ServerProfile>;
+
 export const EventRequest = z.object({
+  serverProfile: ServerProfile,
   category: EventCategory,
   severity: Severity,
   payload: EventPayload,
   eventId: z.string().min(1).max(200).optional(),
   occurredAt: z.string().datetime().optional(),
   schemaVersion: z.number().int().positive().optional(),
+  // Необов'язкові поля конверта: версія Toolkit і код завершення прогону
+  // (exitCode може бути і в payload.details — так його передає Archive).
+  exitCode: z.number().int().optional(),
+  bravoVersion: z.string().min(1).max(100).optional(),
 });
 export type EventRequest = z.infer<typeof EventRequest>;
 
+// Подія з категорією, якої ця версія не знає (Toolkit новіший за
+// dashboard). Відповідь 400 агент відклав би назавжди (dead-letter), тому
+// подія приймається й зберігається як нерозпізнана: перевіряється лише
+// конверт, тіло лишається як є.
+export const UnrecognizedEventRequest = EventRequest.extend({
+  category: z.string().trim().min(1).max(64),
+  severity: Severity.catch('WARNING'),
+  payload: z
+    .record(z.string(), z.unknown())
+    .catch({})
+    .transform((payload) => ({
+      ...payload,
+      message: typeof payload.message === 'string' && payload.message ? payload.message : 'Подія невідомого типу',
+    })),
+});
+
 export const HeartbeatRequest = z.object({
   bravoVersion: z.string().optional(),
+  serverProfile: ServerProfile,
 });
 export type HeartbeatRequest = z.infer<typeof HeartbeatRequest>;
 
@@ -86,7 +141,7 @@ export const UserRole = z.enum(['admin', 'viewer']);
 export type UserRole = z.infer<typeof UserRole>;
 
 export const LoginRequest = z.object({
-  username: z.string().min(1),
+  username: Username,
   password: z.string().min(1),
 });
 export type LoginRequest = z.infer<typeof LoginRequest>;
@@ -124,12 +179,14 @@ export type AdminActionType = z.infer<typeof AdminActionType>;
 
 // Optional free-text reason attached to a revoke/reissue admin action.
 export const RevokeRequest = z.object({
-  reason: z.string().min(1).optional(),
+  reason: z.string().min(1).max(MAX_REASON_LENGTH).optional(),
 });
 export type RevokeRequest = z.infer<typeof RevokeRequest>;
 
+export const AlertChannelUpdate = z.object({ enabled: z.boolean() });
+
 export const ReissueRequest = z.object({
-  reason: z.string().min(1).optional(),
+  reason: z.string().min(1).max(MAX_REASON_LENGTH).optional(),
 });
 export type ReissueRequest = z.infer<typeof ReissueRequest>;
 

@@ -3,7 +3,7 @@ import { ConfigError, loadConfig } from './config.js';
 
 function baseEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
-    OPERATIONS_BOOTSTRAP_SECRET: 'a-real-secret',
+    OPERATIONS_BOOTSTRAP_SECRET: 'a-real-secret-of-at-least-32-chars',
     ...overrides,
   } as NodeJS.ProcessEnv;
 }
@@ -19,11 +19,16 @@ describe('loadConfig — valid input', () => {
       sessionTtlHours: 24,
       cookieSecure: true,
       heartbeatExpectedIntervalMinutes: 60,
+      backupOverdueHours: 30,
+      workingHoursOfflineHours: 80,
+      workingHoursBackupOverdueHours: 80,
+      enrollmentKeyWindowHours: 24,
+      trustProxyHops: 1,
       offlineCheckIntervalMinutes: 5,
       gitSha: 'unknown',
     });
-    expect(config.bootstrapSecret).toBe('a-real-secret');
-    expect(config.discordAlertsWebhookUrl).toBeUndefined();
+    expect(config.bootstrapSecret).toBe('a-real-secret-of-at-least-32-chars');
+    expect(config.alertTargets).toEqual({});
   });
 
   it('passes explicit valid values through unchanged', () => {
@@ -41,7 +46,7 @@ describe('loadConfig — valid input', () => {
     expect(config.eventRetentionDays).toBe(30);
     expect(config.heartbeatMissedThreshold).toBe(3);
     expect(config.cookieSecure).toBe(false);
-    expect(config.discordAlertsWebhookUrl).toBe('https://discord.com/api/webhooks/123/abc');
+    expect(config.alertTargets).toEqual({ discord: { url: 'https://discord.com/api/webhooks/123/abc' } });
     expect(config.gitSha).toBe('cafebabe');
   });
 
@@ -69,6 +74,46 @@ describe('loadConfig — invalid input fails loudly', () => {
 
   it('rejects a zero HEARTBEAT_MISSED_THRESHOLD', () => {
     expect(() => loadConfig(baseEnv({ HEARTBEAT_MISSED_THRESHOLD: '0' }))).toThrow(ConfigError);
+  });
+
+  it('читає всі месенджери', () => {
+    const botToken = `1:${'x'.repeat(30)}`;
+    const config = loadConfig(
+      baseEnv({
+        SLACK_ALERTS_WEBHOOK_URL: ' https://slack.test/hook ',
+        TEAMS_ALERTS_WEBHOOK_URL: 'https://teams.test/hook?sig=1',
+        TELEGRAM_BOT_TOKEN: botToken,
+        TELEGRAM_CHAT_ID: '-1001',
+        VIBER_AUTH_TOKEN: 'viber-test-token-0000',
+      }),
+    );
+    expect(config.alertTargets).toEqual({
+      slack: { url: 'https://slack.test/hook' },
+      teams: { url: 'https://teams.test/hook?sig=1' },
+      telegram: { botToken, chatId: '-1001' },
+      viber: { authToken: 'viber-test-token-0000' },
+    });
+  });
+
+  it('відхиляє половину налаштувань Telegram і хибні значення, не показуючи їх', () => {
+    expect(() => loadConfig(baseEnv({ TELEGRAM_CHAT_ID: '-1001' }))).toThrow(/set both or neither/);
+    for (const [name, value] of [
+      ['TELEGRAM_BOT_TOKEN', 'not-a-token'],
+      ['TELEGRAM_CHAT_ID', 'my chat'],
+      ['VIBER_AUTH_TOKEN', 'a b'],
+      ['DISCORD_ALERTS_WEBHOOK_URL', 'http://discord.test/hidden-part'],
+      ['SLACK_ALERTS_WEBHOOK_URL', 'http://slack.test/hidden-part'],
+      ['TEAMS_ALERTS_WEBHOOK_URL', 'hidden-part'],
+    ]) {
+      let message = '';
+      try {
+        loadConfig(baseEnv({ [name]: value }));
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toContain(name);
+      expect(message).not.toContain(value);
+    }
   });
 
   it('rejects a malformed DISCORD_ALERTS_WEBHOOK_URL', () => {

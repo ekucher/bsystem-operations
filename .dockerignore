@@ -8,3 +8,7 @@
 .env
 .env.local
 docs
+deploy
+*.key
+*.crt
+backups

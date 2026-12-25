@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import type { Response } from 'express';
+import { RequestRateLimiter } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import { hashSecret, hashesMatch, secretsMatch } from '../crypto.js';
 import type { OperationsRepository, ServerRow } from '../repository.js';
@@ -18,7 +19,7 @@ import { EnrollRequest } from '../schemas.js';
 //
 // There is NO agent self-service path back to 'approved' from
 // 'approved' (rotate) or from 'revoked'. An agent holding a stale,
-// invalidated, or never-issued API key cannot recover by calling
+// invalidated, or already-used API key cannot recover by calling
 // POST /enroll again — for an 'approved' or 'revoked' row, POST /enroll
 // always returns 409 already_finalized and never mutates the row (see
 // repository.upsertPendingServer's 'locked' outcome). The only ways
@@ -43,8 +44,15 @@ function claimMatches(server: ServerRow | undefined, claim: string | undefined):
   return hashesMatch(hashSecret(claim), server.enrollment_claim_hash);
 }
 
+// POST /enroll з однієї адреси: із запасом, бо агент повторює запит із
+// кожною подією, доки не отримає ключ. 429 він вважає тимчасовою
+// відмовою: подія лишається в його черзі.
+export const ENROLL_MAX_REQUESTS = 300;
+export const ENROLL_WINDOW_MS = 10 * 60_000;
+
 export function createEnrollRouter(repository: OperationsRepository, config: AppConfig): Router {
   const router = Router();
+  const limiter = new RequestRateLimiter(ENROLL_MAX_REQUESTS, ENROLL_WINDOW_MS);
 
   // A5: enrollment being entirely unconfigured (no bootstrap secret set)
   // is a distinct condition from "wrong secret" and must not be
@@ -72,6 +80,12 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
     if (!enrollmentConfigured(res)) {
       return;
     }
+    const waitMs = limiter.hit(req.ip ?? '');
+    if (waitMs > 0) {
+      res.setHeader('Retry-After', String(Math.ceil(waitMs / 1000)));
+      res.status(429).json({ error: 'too_many_requests' });
+      return;
+    }
     if (!secretsMatch(req.header('X-Bootstrap-Secret'), config.bootstrapSecret)) {
       res.status(401).json({ error: 'unauthorized' });
       return;
@@ -94,6 +108,12 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
       claim,
       now: new Date().toISOString(),
     });
+    if (result.outcome === 'pending_limit') {
+      // eslint-disable-next-line no-console
+      console.warn('enroll: досягнуто межі непідтверджених серверів, нову заявку відхилено');
+      res.status(429).json({ error: 'too_many_pending' });
+      return;
+    }
     // D6: a repeat POST /enroll for an already-approved/revoked server
     // id is rejected outright rather than silently rewriting identity —
     // see repository.upsertPendingServer's doc comment for why this is
@@ -118,15 +138,17 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
   });
 
   // The agent polls this until an administrator approves it in
-  // Operations UI. D3: the API key is retrievable (not reveal-once) for
-  // as long as PENDING_KEY_TTL_MS hasn't elapsed since approve/reissue —
-  // a same-claim retry recovers from one lost response. D1: both the
-  // fleet bootstrap secret AND this server's own enrollment claim
-  // (X-Enrollment-Claim, now agent-generated — see A1/A2 above) are
-  // required. D7: unknown id, a revoked server, and a present-but-
-  // wrong/missing claim all deterministically produce the exact same
-  // 404 — nothing here should let a caller distinguish "wrong claim"
-  // from "never existed" from "revoked".
+  // Operations UI. The API key is created here, at the moment the agent
+  // asks, and only its hash is stored — see repository.issueApiKey for
+  // the lost-response and concurrency rules. When issuance is closed (key
+  // already used, or ENROLLMENT_KEY_WINDOW_HOURS elapsed) the response is
+  // {status:'approved'} without apiKey, which the agent reports as "needs
+  // an admin reissue". D1: both the fleet bootstrap secret AND this
+  // server's own enrollment claim (X-Enrollment-Claim, agent-generated —
+  // see A1/A2 above) are required. D7: unknown id, a revoked server, and
+  // a present-but-wrong/missing claim all deterministically produce the
+  // exact same 404 — nothing here should let a caller distinguish "wrong
+  // claim" from "never existed" from "revoked".
   router.get('/enroll/:serverId', (req, res) => {
     if (!enrollmentConfigured(res)) {
       return;
@@ -137,7 +159,7 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
     }
     const server = repository.getServer(req.params.serverId);
     const claim = req.header('X-Enrollment-Claim');
-    if (!server || server.status === 'revoked' || !claimMatches(server, claim)) {
+    if (!server || !claim || server.status === 'revoked' || !claimMatches(server, claim)) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
@@ -145,7 +167,7 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
       res.status(200).json({ status: server.status });
       return;
     }
-    const apiKey = repository.readPendingApiKey(server.id, new Date().toISOString());
+    const apiKey = repository.issueApiKey(server.id, hashSecret(claim), new Date().toISOString());
     res.status(200).json({ status: server.status, apiKey });
   });
 

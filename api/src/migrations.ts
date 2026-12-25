@@ -1,4 +1,6 @@
 import type { Db } from './db.js';
+import { classifyEvent, eventTime, isSuccessfulBackup } from './eventStream.js';
+import type { EventCategory, EventPayload, Severity } from './schemas.js';
 
 // Versioned migrations keyed off SQLite's built-in `PRAGMA user_version`
 // (a single integer stored in the DB file header — no extra bookkeeping
@@ -212,6 +214,167 @@ export const MIGRATIONS: Migration[] = [
         UPDATE servers
         SET pending_api_key = NULL, pending_api_key_expires_at = NULL
         WHERE pending_api_key IS NOT NULL AND pending_api_key_expires_at IS NULL;
+      `);
+    },
+  },
+  {
+    version: 9,
+    description: 'Event stream + last successful backup per server',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE events ADD COLUMN stream TEXT;
+        ALTER TABLE servers ADD COLUMN last_backup_ok_at TEXT;
+      `);
+      const rows = db
+        .prepare('SELECT id, server_id, category, severity, payload, created_at, occurred_at FROM events')
+        .all() as Array<{
+        id: number;
+        server_id: string;
+        category: EventCategory | 'heartbeat';
+        severity: Severity;
+        payload: string;
+        created_at: string;
+        occurred_at: string | null;
+      }>;
+      const setStream = db.prepare('UPDATE events SET stream = ? WHERE id = ?');
+      const lastOk = new Map<string, string>();
+      for (const row of rows) {
+        let payload: EventPayload | null = null;
+        try {
+          payload = JSON.parse(row.payload) as EventPayload;
+        } catch {
+          // Нечитаний payload лишається у потоці своєї категорії.
+        }
+        const stream = classifyEvent(row.category, row.severity, payload);
+        setStream.run(stream, row.id);
+        if (isSuccessfulBackup(stream, row.severity, payload)) {
+          const at = eventTime(row.occurred_at, row.created_at);
+          if (at > (lastOk.get(row.server_id) ?? '')) {
+            lastOk.set(row.server_id, at);
+          }
+        }
+      }
+      const setLastOk = db.prepare('UPDATE servers SET last_backup_ok_at = ? WHERE id = ?');
+      for (const [serverId, at] of lastOk) {
+        setLastOk.run(at, serverId);
+      }
+      // Індекс за виразом: «остання подія потоку» — один перехід по
+      // індексу на сервер, а не сортування всієї історії на кожне
+      // опитування dashboard.
+      db.exec(`
+        CREATE INDEX idx_events_server_stream_time
+        ON events (server_id, stream, COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC);
+      `);
+    },
+  },
+  {
+    version: 10,
+    description: 'Ключ API не зберігається відкритим: вікно видачі замість pending_api_key',
+    up: (db) => {
+      // secure_delete: інакше стертий ключ лишився б у вільних сторінках
+      // файла бази та в кожному його backup.
+      db.pragma('secure_delete = ON');
+      // Хто мав ще не забраний чинний ключ, забере новий у тому самому
+      // вікні; решті потрібен reissue, як і до міграції.
+      db.exec(`
+        ALTER TABLE servers ADD COLUMN key_issue_until TEXT;
+        UPDATE servers SET key_issue_until = pending_api_key_expires_at
+          WHERE status = 'approved' AND pending_api_key IS NOT NULL;
+        UPDATE servers SET pending_api_key = NULL, pending_api_key_expires_at = NULL;
+        ALTER TABLE servers DROP COLUMN pending_api_key;
+        ALTER TABLE servers DROP COLUMN pending_api_key_expires_at;
+      `);
+    },
+  },
+  {
+    version: 11,
+    description: 'Профіль сервера (always-on / working-hours) і час останнього ввімкнення',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE servers ADD COLUMN server_profile TEXT;
+        ALTER TABLE servers ADD COLUMN online_since TEXT;
+      `);
+    },
+  },
+  {
+    version: 12,
+    description: 'Події з категорією, якої ця версія не знає: зняти CHECK з events.category',
+    up: (db) => {
+      // SQLite не вміє прибрати CHECK, тож таблицю створено заново; рядки,
+      // id та індекси ті самі.
+      const indexes = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'events' AND sql IS NOT NULL")
+        .all() as Array<{ sql: string }>;
+      db.exec(`
+        CREATE TABLE events_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          category TEXT NOT NULL,
+          severity TEXT NOT NULL CHECK (severity IN ('SUCCESS', 'WARNING', 'ERROR', 'CRITICAL')),
+          payload TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          event_id TEXT,
+          occurred_at TEXT,
+          stream TEXT
+        );
+        INSERT INTO events_new (id, server_id, category, severity, payload, created_at, event_id, occurred_at, stream)
+          SELECT id, server_id, category, severity, payload, created_at, event_id, occurred_at, stream FROM events;
+        DROP TABLE events;
+        ALTER TABLE events_new RENAME TO events;
+      `);
+      for (const { sql } of indexes) {
+        db.exec(sql);
+      }
+    },
+  },
+  {
+    version: 13,
+    description: 'Вимкнення локального облікового запису (users.disabled_at)',
+    up: (db) => {
+      db.exec('ALTER TABLE users ADD COLUMN disabled_at TEXT;');
+    },
+  },
+  {
+    version: 14,
+    description: 'Час, на який чинні версія та профіль сервера (servers.agent_info_at)',
+    up: (db) => {
+      db.exec('ALTER TABLE servers ADD COLUMN agent_info_at TEXT;');
+    },
+  },
+  {
+    version: 15,
+    description: 'Час версії та час профілю — окремо: агент може передати лише одне з них',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE servers ADD COLUMN bravo_version_at TEXT;
+        ALTER TABLE servers ADD COLUMN server_profile_at TEXT;
+        UPDATE servers SET bravo_version_at = agent_info_at WHERE bravo_version IS NOT NULL;
+        UPDATE servers SET server_profile_at = agent_info_at WHERE server_profile IS NOT NULL;
+        ALTER TABLE servers DROP COLUMN agent_info_at;
+      `);
+    },
+  },
+  {
+    version: 16,
+    description: 'Кілька месенджерів: вибір каналів і окрема мітка доставки для кожного',
+    up: (db) => {
+      // Досі єдиним каналом був Discord, тож наявні мітки — його.
+      db.exec(`
+        CREATE TABLE alert_channels (
+          channel TEXT PRIMARY KEY,
+          enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+          updated_at TEXT NOT NULL,
+          updated_by TEXT NOT NULL REFERENCES users(id)
+        );
+        CREATE TABLE offline_alerts (
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          channel TEXT NOT NULL,
+          alerted_at TEXT NOT NULL,
+          PRIMARY KEY (server_id, channel)
+        );
+        INSERT INTO offline_alerts (server_id, channel, alerted_at)
+          SELECT id, 'discord', offline_alerted_at FROM servers WHERE offline_alerted_at IS NOT NULL;
+        ALTER TABLE servers DROP COLUMN offline_alerted_at;
       `);
     },
   },

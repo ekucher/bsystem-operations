@@ -1,13 +1,14 @@
 {
   "name": "@bsystem-operations/api",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0-rc.5",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "create-admin": "tsx src/cli/create-admin.ts",
+    "manage-user": "tsx src/cli/manage-user.ts",
     "backup": "tsx src/cli/backup.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

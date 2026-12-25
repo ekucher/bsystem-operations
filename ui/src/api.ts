@@ -1,4 +1,4 @@
-import type { AuthUser, ServerDetail, ServerSummary } from './types';
+import type { AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, ServerDetail, ServerSummary } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -74,10 +74,19 @@ export interface ServersOverviewResponse {
   servers: ServerSummary[];
   heartbeatExpectedIntervalMinutes: number;
   heartbeatMissedThreshold: number;
+  backupOverdueHours: number;
 }
 
+export const SERVERS_TIMEOUT_MS = 20_000;
+
+// Без обмеження запит, що завис, лишав би на екрані старі дані без жодної
+// ознаки.
 export function listServers(): Promise<ServersOverviewResponse> {
-  return request('/api/v1/admin/servers');
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), SERVERS_TIMEOUT_MS);
+  return request<ServersOverviewResponse>('/api/v1/admin/servers', { signal: controller.signal }).finally(() =>
+    window.clearTimeout(timer),
+  );
 }
 
 export function getServer(id: string): Promise<ServerDetail> {
@@ -86,4 +95,24 @@ export function getServer(id: string): Promise<ServerDetail> {
 
 export function approveServer(id: string): Promise<{ status: string }> {
   return request(`/api/v1/admin/servers/${id}/approve`, { method: 'POST' });
+}
+
+export function reissueServerKey(id: string): Promise<{ status: string }> {
+  return request(`/api/v1/admin/servers/${id}/reissue`, { method: 'POST' });
+}
+
+export function revokeServer(id: string): Promise<{ status: string }> {
+  return request(`/api/v1/admin/servers/${id}/revoke`, { method: 'POST' });
+}
+
+export function listAlertChannels(): Promise<{ channels: AlertChannelState[] }> {
+  return request('/api/v1/admin/alert-channels');
+}
+
+export function setAlertChannel(channel: AlertChannelName, enabled: boolean): Promise<{ channels: AlertChannelState[] }> {
+  return request(`/api/v1/admin/alert-channels/${channel}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
+}
+
+export function testAlertChannel(channel: AlertChannelName): Promise<AlertTestResult> {
+  return request(`/api/v1/admin/alert-channels/${channel}/test`, { method: 'POST' });
 }

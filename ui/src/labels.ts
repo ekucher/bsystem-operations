@@ -1,23 +1,34 @@
 import type { IconTier } from './icons';
-import type { EventCategory, ServerStatus, Severity } from './types';
+import type { ServerStatus, ServiceStatusEntry, Severity, StateKey } from './types';
 
 // Дашборд призначений для операторів — увесь текст, що потрапляє на
 // екран (не лише статичні написи, а й значення enum-полів з бекенду),
 // має бути українською.
 
-export const CATEGORY_LABELS: Record<EventCategory, string> = {
+export const CATEGORY_LABELS: Record<StateKey, string> = {
   backup: 'Резервне копіювання',
   maintenance: 'Обслуговування',
-  health: 'Стан',
+  health: 'Перевірка стану',
+  bazaSync: 'Синхронізація BAZA',
 };
 
 const ALL_CATEGORY_LABELS: Record<string, string> = {
   ...CATEGORY_LABELS,
   heartbeat: 'сигнал життя',
+  // Потоки подій API (events.stream), що відрізняються від категорії.
+  baza_sync: CATEGORY_LABELS.bazaSync,
+  backup_notice: 'Сповіщення архівації',
+  other: 'Нерозпізнана подія',
 };
 
 export function categoryLabel(category: string): string {
   return ALL_CATEGORY_LABELS[category] ?? category;
+}
+
+// Нерозпізнана — від новішого Toolkit; її категорію показано як є.
+export function eventLabel(event: { stream?: string; category: string }): string {
+  const label = categoryLabel(event.stream ?? event.category);
+  return event.stream === 'other' ? `${label} (${event.category})` : label;
 }
 
 const SERVER_STATUS_LABELS: Record<ServerStatus, string> = {
@@ -58,10 +69,46 @@ export function stageStatusLabel(status: string): string {
 }
 
 export function onlineLabel(isOnline: boolean): string {
-  return isOnline ? 'онлайн' : 'офлайн';
+  return isOnline ? "на зв'язку" : "немає зв'язку";
+}
+
+export const OFF_HOURS_LABEL = 'вимкнено, сервер робочого часу';
+
+export function serverProfileLabel(profile: string | null | undefined): string {
+  return profile === 'working-hours' ? 'робочого часу' : 'цілодобовий';
 }
 
 export const NEVER_HEARTBEAT_LABEL = 'ще не було сигналу';
+
+export function serviceStateLabel({ status, startMode }: ServiceStatusEntry): string {
+  switch (status) {
+    case 'running':
+      return 'працює';
+    case 'stopped':
+      if (startMode === 'Disabled') {
+        return 'вимкнено навмисно';
+      }
+      return startMode ? 'зупинена' : 'зупинена, тип запуску невідомий';
+    default:
+      return 'невідомо';
+  }
+}
+
+// Disabled — так адміністратор позначає службу, яка працювати не має.
+// Без типу запуску тривоги немає, лише попередження: причина невідома.
+export function serviceStateTier({ status, startMode }: ServiceStatusEntry): IconTier {
+  if (status === 'running') {
+    return 'success';
+  }
+  // Невідомий стан не є справним.
+  if (status !== 'stopped') {
+    return 'warning';
+  }
+  if (startMode === 'Disabled') {
+    return 'pending';
+  }
+  return startMode ? 'critical' : 'warning';
+}
 
 // Component-теги, які реальні агенти (BRAVO.Archive/Maintenance/Health)
 // зараз надсилають у payload.component — довільний рядок з боку агента,
@@ -168,7 +215,65 @@ const KNOWN_DETAIL_LABELS: Record<string, string> = {
   snapshotSetId: 'ID знімку',
   failedPath: 'Шлях помилки',
   isPrivilegeFailure: 'Помилка прав доступу',
+  exitCode: 'Код завершення',
+  status: 'Стан копії',
+  runOutcome: 'Результат прогону',
+  enabledComponentCount: 'Увімкнено компонентів',
+  logWarningCount: 'Попереджень у журналі',
+  minimumFreeSpaceGB: 'Потрібно вільного місця, ГБ',
+  toolIntegrityShouldBlock: 'Порушено цілісність інструментів',
 };
+
+// Поля, які не показуються окремо: їхній зміст уже є в тексті проблем або
+// в іншому полі.
+export const SUMMARIZED_DETAILS = ['componentReasons', 'problems', 'components', 'syncBaza', 'earlyTermination', 'exitCodeName'];
+
+// Коди — контракт BRAVO.ExitCodes у BRAVO-Toolkit.
+const EXIT_CODE_LABELS: Record<number, string> = {
+  0: 'успішно',
+  10: 'успішно, але є попередження',
+  20: 'пропущено: уже працює інший екземпляр',
+  30: 'некоректна конфігурація',
+  31: 'недоступні облікові дані',
+  32: 'порушено цілісність інструментів',
+  33: 'порушено цілісність комплекту BRAVO',
+  34: 'послаблено налаштування безпеки',
+  35: 'заблоковано відкат на старішу версію',
+  36: 'бракує прав адміністратора',
+  37: 'недоступне середовище виконання',
+  40: 'не вдалося створити локальний архів',
+  41: 'архів не пройшов перевірку цілісності',
+  42: 'не збіглася контрольна сума архіву',
+  43: 'не вдалося відновити дані',
+  50: 'не вдалося передати копії на SFTP',
+  51: 'не вдалося передати копії на мережеву папку',
+  60: 'обслуговування завершилося з помилкою',
+  70: 'перевірка стану виявила критичні проблеми',
+  90: 'внутрішня помилка BRAVO',
+};
+
+export function exitCodeText(code: unknown): string | null {
+  if (typeof code !== 'number') {
+    return null;
+  }
+  const label = EXIT_CODE_LABELS[code];
+  return label ? `${label} (код ${code})` : `код завершення ${code}`;
+}
+
+const GENERATION_STATUS_LABELS: Record<string, string> = {
+  COMPLETE: 'повна',
+  INCOMPLETE: 'неповна',
+  FAILED: 'не створена',
+};
+
+// Toolkit вставляє в текст події службові слова англійською.
+export function humanMessage(message: string): string {
+  return message
+    .replace(/^Generation (\S+): (COMPLETE|INCOMPLETE|FAILED)/, (_match, id: string, status: string) =>
+      `Копія ${id}: ${GENERATION_STATUS_LABELS[status]}`)
+    .replace(/\b(SUCCESS|WARNING|ERROR|CRITICAL)\b/g, (word) => severityLabel(word));
+}
+
 
 export function detailLabel(key: string): string | null {
   return KNOWN_DETAIL_LABELS[key] ?? null;
@@ -177,6 +282,15 @@ export function detailLabel(key: string): string | null {
 export function formatDetailValue(key: string, value: unknown): string {
   if (key === 'durationMs' && typeof value === 'number') {
     return `${(value / 1000).toFixed(1)} с`;
+  }
+  if (key === 'exitCode') {
+    return exitCodeText(value) ?? String(value);
+  }
+  if (key === 'status' && typeof value === 'string') {
+    return GENERATION_STATUS_LABELS[value] ?? value;
+  }
+  if (value === null) {
+    return '—';
   }
   if (typeof value === 'boolean') {
     return value ? 'так' : 'ні';

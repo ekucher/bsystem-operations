@@ -11,19 +11,20 @@ export type StaleLevel = 'ok' | 'warn' | 'critical' | 'never';
 // вже прострочені сервери; CRITICAL підвищує це до помітно довшого
 // мовчання (4x того ж вікна), щоб відрізнити щойно пропущений цикл від
 // справжнього тривалого збою. NEVER — окремий стан для підтвердженого
-// сервера, який ще жодного разу не надіслав heartbeat: він не є "ok"
+// сервера, від якого ще не було жодного запиту (навіть якщо пільговий
+// час після підтвердження ще не минув і isOnline=true): він не є "ok"
 // (оператору варто це помітити), але це й не те саме прострочення, що
-// вимірюється відносно last_heartbeat_at, якого просто немає.
+// вимірюється відносно last_seen_at, якого просто немає.
 export function computeStaleLevel(
-  lastHeartbeatAt: string | null,
+  lastSeenAt: string | null,
   isOnline: boolean,
   config: HeartbeatConfig | null,
 ): StaleLevel {
+  if (!lastSeenAt) {
+    return 'never';
+  }
   if (isOnline) {
     return 'ok';
-  }
-  if (!lastHeartbeatAt) {
-    return 'never';
   }
   if (!config) {
     return 'ok';
@@ -32,6 +33,6 @@ export function computeStaleLevel(
   if (missedWindowMinutes <= 0) {
     return 'ok';
   }
-  const minutesSince = (Date.now() - new Date(lastHeartbeatAt).getTime()) / 60_000;
+  const minutesSince = (Date.now() - new Date(lastSeenAt).getTime()) / 60_000;
   return minutesSince > missedWindowMinutes * 4 ? 'critical' : 'warn';
 }

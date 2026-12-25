@@ -126,10 +126,14 @@ export function requireApiKey(repository: OperationsRepository) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
-    const server = repository.findApprovedServerByApiKeyHash(hashSecret(apiKey));
+    const apiKeyHash = hashSecret(apiKey);
+    const server = repository.findApprovedServerByApiKeyHash(apiKeyHash);
     if (!server) {
       res.status(401).json({ error: 'unauthorized' });
       return;
+    }
+    if (server.key_issue_until !== null) {
+      repository.closeKeyIssuance(server.id, apiKeyHash);
     }
     req.operationsServer = server;
     next();
@@ -180,6 +184,25 @@ export class LoginAttemptLimiter {
     }
     const remaining = record.blockedUntil - this.clock();
     return remaining > 0 ? remaining : 0;
+  }
+
+  // Спроба рахується невдалою ще до перевірки пароля: інакше паралельні
+  // запити всі проходять msUntilAllowed, поки триває scrypt. Повернена
+  // функція знімає саме цю спробу, якщо вхід виявився успішним.
+  reserve(username: string, ip: string): () => void {
+    const key = this.keyOf(username, ip);
+    const before = this.attempts.get(key)?.blockedUntil ?? 0;
+    this.recordFailure(username, ip);
+    const record = this.attempts.get(key)!;
+    const after = record.blockedUntil;
+    return () => {
+      record.failures -= 1;
+      if (record.failures <= this.maxAttempts) {
+        record.blockedUntil = 0;
+      } else if (record.blockedUntil === after) {
+        record.blockedUntil = before;
+      }
+    };
   }
 
   // Exponential backoff past the threshold: the (threshold+1)th failure
@@ -286,4 +309,29 @@ export function requireSameOrigin() {
     }
     next();
   };
+}
+
+// Не більше max запитів за вікно з однієї адреси.
+export class RequestRateLimiter {
+  private windowStart = 0;
+  private readonly counts = new Map<string, number>();
+
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number,
+    private readonly clock: () => number = Date.now,
+  ) {}
+
+  // Повертає 0, якщо запит дозволено, інакше — скільки мс чекати. Вікно
+  // спільне для всіх адрес, тож пам'ять звільняється з кожним новим вікном.
+  hit(key: string): number {
+    const now = this.clock();
+    if (now - this.windowStart >= this.windowMs) {
+      this.windowStart = now;
+      this.counts.clear();
+    }
+    const count = (this.counts.get(key) ?? 0) + 1;
+    this.counts.set(key, count);
+    return count <= this.max ? 0 : this.windowStart + this.windowMs - now;
+  }
 }

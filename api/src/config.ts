@@ -7,6 +7,7 @@
 // loudly at startup (see loadConfig()/index.ts), not silently become NaN
 // or a nonsensical negative duration three layers deep in some route.
 import { z } from 'zod';
+import type { AlertTargets } from './alertChannels.js';
 
 export interface AppConfig {
   port: number;
@@ -22,14 +23,27 @@ export interface AppConfig {
   // BRAVO.config's operationsReportingSettings.HeartbeatIntervalMinutes
   // default — the API has no per-server interval (agents don't report
   // it), so this is a fleet-wide assumption used only to flag a server
-  // "offline" in the overview/detail UI. Etap 4's Discord alerting reuses
+  // "offline" in the overview/detail UI. Offline alerting reuses
   // the same threshold.
+  // The reference signal is any authenticated request (event or
+  // heartbeat). Toolkit 5.3 sends a heartbeat every 30 minutes.
   heartbeatExpectedIntervalMinutes: number;
-  // Etap 4 (grilling: offline-детекція -> наявний Discord alerts-канал,
-  // не нова інфраструктура сповіщень). Undefined = alerting disabled
-  // (fail-safe no-op, not a crash) — same "explicit opt-in" posture as
-  // bootstrapSecret.
-  discordAlertsWebhookUrl: string | undefined;
+  // Скільки годин може минути від останнього успішного бекапу, перш ніж
+  // сервер позначається як прострочений.
+  backupOverdueHours: number;
+  // serverProfile=working-hours: how long such a server may stay silent
+  // before it counts as offline, and how old its last backup may be while
+  // it is switched off.
+  workingHoursOfflineHours: number;
+  workingHoursBackupOverdueHours: number;
+  // How long after approve or reissue the agent may collect its key via
+  // GET /enroll/:id.
+  enrollmentKeyWindowHours: number;
+  // Number of trusted reverse proxies in front of the API (Express
+  // `trust proxy`).
+  trustProxyHops: number;
+  // Месенджери для сповіщень; незаданий канал просто вимкнено.
+  alertTargets: AlertTargets;
   offlineCheckIntervalMinutes: number;
   // Build/deploy metadata (git revision), surfaced by GET /health for
   // "which build is actually running" debugging. Baked into the image at
@@ -65,17 +79,32 @@ function positiveInt(defaultValue: number) {
   }, z.number().finite('must be a finite number').int('must be a whole number').positive('must be greater than 0'));
 }
 
-function optionalNonEmptyString() {
+// Секрет спільний для всіх серверів і відкриває реєстрацію, тож заглушка
+// з прикладу чи короткий рядок — помилка запуску, а не робоче значення.
+function optionalBootstrapSecret() {
+  const hint = 'generate one with `openssl rand -hex 32`';
   return z.preprocess(
     (value) => (value === '' ? undefined : value),
-    z.string().min(1, 'must not be empty').optional(),
+    z
+      .string()
+      .refine((value) => value !== 'change-me', { message: `must not be the placeholder "change-me" — ${hint}`, abort: true })
+      .min(32, `must be at least 32 characters long — ${hint}`)
+      .optional(),
   );
 }
 
-function optionalUrl() {
+// Адреса вебхука — секрет, тож повідомлення про помилку її не повторює.
+function optionalHttpsUrl() {
   return z.preprocess(
-    (value) => (value === '' || value === undefined ? undefined : value),
-    z.string().url('must be a valid URL').optional(),
+    (value) => (typeof value === 'string' ? value.trim() || undefined : value),
+    z.url({ protocol: /^https$/, message: 'must be a valid https:// URL' }).optional(),
+  );
+}
+
+function optionalPattern(pattern: RegExp, message: string) {
+  return z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim() || undefined : value),
+    z.string().regex(pattern, message).optional(),
   );
 }
 
@@ -101,15 +130,29 @@ const envSchema = z.object({
   // No default on purpose: enrollment routes (see routes/enroll.ts +
   // crypto.ts's secretsMatch) fail closed when this is undefined, rather
   // than accepting an empty string as a valid secret.
-  OPERATIONS_BOOTSTRAP_SECRET: optionalNonEmptyString(),
+  OPERATIONS_BOOTSTRAP_SECRET: optionalBootstrapSecret(),
   EVENT_RETENTION_DAYS: positiveInt(90),
   // Matches the BRAVO-Toolkit agent side decision (Q20): 2 consecutive
   // missed heartbeats mark a server offline.
   HEARTBEAT_MISSED_THRESHOLD: positiveInt(2),
   SESSION_TTL_HOURS: positiveInt(24),
   COOKIE_SECURE: booleanFlag(true),
+  // Heartbeat агента — кожні 30 хв; 60 × 2 = чотири пропущені поспіль.
   HEARTBEAT_EXPECTED_INTERVAL_MINUTES: positiveInt(60),
-  DISCORD_ALERTS_WEBHOOK_URL: optionalUrl(),
+  // Бекап щоденний; 30 год = доба + запас на різну тривалість прогону,
+  // тож пропущена ніч видна вже зранку.
+  BACKUP_OVERDUE_HOURS: positiveInt(30),
+  // 80 = вечір п'ятниці — ранок понеділка із запасом.
+  WORKING_HOURS_OFFLINE_HOURS: positiveInt(80),
+  WORKING_HOURS_BACKUP_OVERDUE_HOURS: positiveInt(80),
+  ENROLLMENT_KEY_WINDOW_HOURS: positiveInt(24),
+  TRUST_PROXY_HOPS: positiveInt(1),
+  DISCORD_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
+  SLACK_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
+  TEAMS_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
+  TELEGRAM_BOT_TOKEN: optionalPattern(/^\d+:[A-Za-z0-9_-]{30,}$/, 'must look like 123456789:AA... (issued by @BotFather)'),
+  VIBER_AUTH_TOKEN: optionalPattern(/^[A-Za-z0-9-]{20,}$/, 'must be the token from the channel\'s Developer Tools'),
+  TELEGRAM_CHAT_ID: optionalPattern(/^(-?\d+|@[A-Za-z][A-Za-z0-9_]{3,})$/, 'must be a numeric chat id or @channelname'),
   OFFLINE_CHECK_INTERVAL_MINUTES: positiveInt(5),
   GIT_SHA: z.preprocess((value) => (value === undefined || value === '' ? 'unknown' : value), z.string().min(1)),
 });
@@ -134,7 +177,33 @@ function parseEnv(env: NodeJS.ProcessEnv): RawEnv {
       .join('\n');
     throw new ConfigError(`Invalid environment configuration:\n${details}`);
   }
+  // Половина налаштувань Telegram — це мовчки вимкнений канал, а не вибір.
+  if ((result.data.TELEGRAM_BOT_TOKEN === undefined) !== (result.data.TELEGRAM_CHAT_ID === undefined)) {
+    throw new ConfigError(
+      'Invalid environment configuration:\n  - TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID: set both or neither',
+    );
+  }
   return result.data;
+}
+
+function alertTargetsFrom(parsed: RawEnv): AlertTargets {
+  const targets: AlertTargets = {};
+  if (parsed.DISCORD_ALERTS_WEBHOOK_URL) {
+    targets.discord = { url: parsed.DISCORD_ALERTS_WEBHOOK_URL };
+  }
+  if (parsed.TELEGRAM_BOT_TOKEN && parsed.TELEGRAM_CHAT_ID) {
+    targets.telegram = { botToken: parsed.TELEGRAM_BOT_TOKEN, chatId: parsed.TELEGRAM_CHAT_ID };
+  }
+  if (parsed.SLACK_ALERTS_WEBHOOK_URL) {
+    targets.slack = { url: parsed.SLACK_ALERTS_WEBHOOK_URL };
+  }
+  if (parsed.TEAMS_ALERTS_WEBHOOK_URL) {
+    targets.teams = { url: parsed.TEAMS_ALERTS_WEBHOOK_URL };
+  }
+  if (parsed.VIBER_AUTH_TOKEN) {
+    targets.viber = { authToken: parsed.VIBER_AUTH_TOKEN };
+  }
+  return targets;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -148,7 +217,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionTtlHours: parsed.SESSION_TTL_HOURS,
     cookieSecure: parsed.COOKIE_SECURE === 'true',
     heartbeatExpectedIntervalMinutes: parsed.HEARTBEAT_EXPECTED_INTERVAL_MINUTES,
-    discordAlertsWebhookUrl: parsed.DISCORD_ALERTS_WEBHOOK_URL,
+    backupOverdueHours: parsed.BACKUP_OVERDUE_HOURS,
+    workingHoursOfflineHours: parsed.WORKING_HOURS_OFFLINE_HOURS,
+    workingHoursBackupOverdueHours: parsed.WORKING_HOURS_BACKUP_OVERDUE_HOURS,
+    enrollmentKeyWindowHours: parsed.ENROLLMENT_KEY_WINDOW_HOURS,
+    trustProxyHops: parsed.TRUST_PROXY_HOPS,
+    alertTargets: alertTargetsFrom(parsed),
     offlineCheckIntervalMinutes: parsed.OFFLINE_CHECK_INTERVAL_MINUTES,
     gitSha: parsed.GIT_SHA,
   };

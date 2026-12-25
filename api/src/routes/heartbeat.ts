@@ -21,7 +21,7 @@ export function createHeartbeatRouter(repository: OperationsRepository): Router 
     }
     const now = new Date().toISOString();
     const server = req.operationsServer!;
-    repository.touchHeartbeat(server.id, now, parsed.data.bravoVersion);
+    repository.touchHeartbeat(server.id, now, parsed.data);
     res.status(202).json({ status: 'accepted' });
   });
 

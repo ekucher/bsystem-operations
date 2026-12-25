@@ -1,7 +1,7 @@
 {
   "name": "bsystem-operations",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0-rc.5",
   "workspaces": [
     "api",
     "ui"

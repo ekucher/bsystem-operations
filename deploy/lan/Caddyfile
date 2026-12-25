@@ -1,0 +1,48 @@
+# TLS-проксі для локальної мережі (docker-compose.lan.yml). Кореневий
+# сертифікат створює create-ca.sh; проміжний і серверний Caddy випускає й
+# поновлює сам.
+{
+	admin off
+	auto_https disable_redirects
+	# Не чіпати сховище довірених сертифікатів машини, де працює Caddy.
+	skip_install_trust
+	# Клієнт, що звертається за IP, не надсилає SNI: без цього Caddy не
+	# знайшов би сертифікат.
+	default_sni {$OPERATIONS_LAN_IP}
+	# Коли ui недоступний, Caddy пише в журнал увесь запит. Caddy сам
+	# приховує лише Cookie та Authorization, тож ключі агента прибираються тут.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Api-Key delete
+				request>headers>X-Bootstrap-Secret delete
+				request>headers>X-Enrollment-Claim delete
+			}
+		}
+	}
+	servers {
+		protocols h1 h2
+	}
+	pki {
+		ca local {
+			name "BSYSTEM Operations LAN"
+			root {
+				cert /ca/root.crt
+				key /ca/root.key
+			}
+			intermediate_lifetime 90d
+		}
+	}
+}
+
+{$OPERATIONS_LAN_SITES} {
+	tls {
+		issuer internal {
+			# Типові 12 год означали б заміну двічі на день, і сервер із
+			# годинником, що відстає, щоразу бачив би «ще не дійсний».
+			lifetime 30d
+		}
+	}
+	reverse_proxy ui:8080
+}

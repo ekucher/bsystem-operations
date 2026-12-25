@@ -8,7 +8,8 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: 'http://localhost:8080',
-        changeOrigin: true,
+        // Host лишається адресою браузера: API порівнює його з Origin
+        // (requireSameOrigin), і з підміною вихід і підтвердження дають 403.
       },
     },
   },

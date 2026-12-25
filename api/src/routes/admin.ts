@@ -1,9 +1,14 @@
 import { Router } from 'express';
 import type { AppConfig } from '../config.js';
 import { requireRole, requireSameOrigin, requireSession } from '../auth.js';
-import { generateApiKey, hashSecret } from '../crypto.js';
-import { groupLatestEventsByServer, isServerOnline, parseEventPayload } from '../serverStatus.js';
-import { toPublicServer, type OperationsRepository } from '../repository.js';
+import {
+  groupLatestEventsByServer,
+  isBackupOverdue,
+  connectionState,
+  parseEventPayload,
+  type LatestCategoryStatus,
+} from '../serverStatus.js';
+import { toPublicServer, type OperationsRepository, type ServerRow } from '../repository.js';
 import { ReissueRequest, RevokeRequest } from '../schemas.js';
 
 // Etap 3: local accounts + RBAC (see auth.ts) replace the interim v1
@@ -19,19 +24,46 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
   const authed = requireSession(repository);
   const adminOnly = requireRole(repository, 'admin');
 
+  // Один і той самий набір полів для огляду й деталей: прострочення
+  // бекапу, зв'язок і служби рахуються тут, а не окремо в кожному з них.
+  const servicesOf = (server: ServerRow, health: LatestCategoryStatus | undefined) => {
+    if (!health) {
+      return null;
+    }
+    const inLatest = (health.payload as { services?: unknown }).services;
+    if (Array.isArray(inLatest)) {
+      return { items: inLatest as unknown[], reportedAt: health.occurredAt };
+    }
+    const row = repository.getLatestServicesEvent(server.id);
+    return row
+      ? {
+          items: (parseEventPayload(row.payload) as { services: unknown[] }).services,
+          reportedAt: row.occurred_at ?? row.created_at,
+        }
+      : null;
+  };
+  const enrich = (server: ServerRow, latest: Record<string, LatestCategoryStatus>, now: Date) => {
+    const connection = connectionState(server, now, config);
+    return {
+      ...toPublicServer(server),
+      connection,
+      isOnline: connection === 'online',
+      backupOverdue: isBackupOverdue(server, now, config),
+      services: servicesOf(server, latest.health),
+      latestByCategory: latest,
+    };
+  };
+
   router.get('/admin/servers', authed, (_req, res) => {
     const servers = repository.listServers();
     const latestByServer = groupLatestEventsByServer(repository.listLatestEventPerCategoryForAllServers());
     const now = new Date();
-    const enriched = servers.map((server) => ({
-      ...toPublicServer(server),
-      isOnline: isServerOnline(server, now, config.heartbeatExpectedIntervalMinutes, config.heartbeatMissedThreshold),
-      latestByCategory: latestByServer.get(server.id) ?? {},
-    }));
+    const enriched = servers.map((server) => enrich(server, latestByServer.get(server.id) ?? {}, now));
     res.status(200).json({
       servers: enriched,
       heartbeatExpectedIntervalMinutes: config.heartbeatExpectedIntervalMinutes,
       heartbeatMissedThreshold: config.heartbeatMissedThreshold,
+      backupOverdueHours: config.backupOverdueHours,
     });
   });
 
@@ -42,15 +74,7 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       return;
     }
     const events = repository.listRecentEvents(server.id, 1000);
-    const latestByCategoryRows = repository.listLatestEventPerCategory(server.id);
-    const latestByCategory: Record<string, unknown> = {};
-    for (const row of latestByCategoryRows) {
-      latestByCategory[row.category] = {
-        severity: row.severity,
-        createdAt: row.created_at,
-        payload: parseEventPayload(row.payload),
-      };
-    }
+    const latestByCategory = groupLatestEventsByServer(repository.listLatestEventPerCategory(server.id)).get(server.id) ?? {};
     // D4: expose the audit trail minimally alongside the existing detail
     // payload rather than a dedicated endpoint — this is the only place
     // in admin.ts that already assembles a single server's full picture.
@@ -61,10 +85,8 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       createdAt: row.created_at,
     }));
     res.status(200).json({
-      server: {
-        ...toPublicServer(server),
-        isOnline: isServerOnline(server, new Date(), config.heartbeatExpectedIntervalMinutes, config.heartbeatMissedThreshold),
-      },
+      server: enrich(server, latestByCategory, new Date()),
+      backupOverdueHours: config.backupOverdueHours,
       latestByCategory,
       events,
       recentActions,
@@ -81,14 +103,11 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       res.status(409).json({ error: 'not_pending', status: server.status });
       return;
     }
-    const apiKey = generateApiKey();
     const now = new Date().toISOString();
     // Wave-2 C3: state transition + audit row committed atomically (one
     // db.transaction()) — see approveServerWithAudit in repository.ts.
     const approved = repository.approveServerWithAudit({
       id: server.id,
-      apiKey,
-      apiKeyHash: hashSecret(apiKey),
       adminUserId: req.authUser!.id,
       now,
     });
@@ -133,10 +152,10 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
 
   // D4: rotate the key for an 'approved' server (compromised/lost key)
   // or perform a controlled, admin-initiated un-revoke of a 'revoked'
-  // one. Not valid from 'pending' — that's what approve is for. The new
-  // key is returned directly in this response (not via the claim/poll
-  // mechanism D1/D3 built for agent self-service) since this is an
-  // already-authenticated admin action, not the enrolling agent.
+  // one. Not valid from 'pending' — that's what approve is for. The
+  // response carries no key: the agent collects it itself through
+  // GET /enroll/:id (see repository.issueApiKey), and nothing in the UI or
+  // the docs needs a human to handle it.
   router.post('/admin/servers/:serverId/reissue', adminOnly, requireSameOrigin(), (req, res) => {
     const server = repository.getServer(req.params.serverId);
     if (!server) {
@@ -152,23 +171,20 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       res.status(400).json({ error: 'invalid_request', details: parsed.error.flatten() });
       return;
     }
-    const apiKey = generateApiKey();
     const now = new Date().toISOString();
     // Wave-2 C3: state transition + audit row committed atomically (one
     // db.transaction()) — see reissueApiKeyWithAudit in repository.ts.
     const result = repository.reissueApiKeyWithAudit({
       id: server.id,
-      apiKey,
-      apiKeyHash: hashSecret(apiKey),
       adminUserId: req.authUser!.id,
       reason: parsed.data.reason,
       now,
     });
     if (!result.changed || !result.server) {
-      res.status(409).json({ error: 'not_revocable', status: server.status });
+      res.status(409).json({ error: 'enrollment_claim_missing', status: server.status });
       return;
     }
-    res.status(200).json({ status: result.server.status, apiKey });
+    res.status(200).json({ status: result.server.status });
   });
 
   return router;

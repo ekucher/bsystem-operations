@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireApiKey } from '../auth.js';
 import type { OperationsRepository } from '../repository.js';
-import { EventRequest } from '../schemas.js';
+import { EventCategory, EventRequest, UnrecognizedEventRequest, type EventPayload } from '../schemas.js';
 
 // Grilling Q18: Operations receives every event (SUCCESS included),
 // independent of the agent's Discord NotificationMode — that filtering
@@ -13,23 +13,33 @@ export function createEventsRouter(repository: OperationsRepository): Router {
   // path-less middleware on a router sharing '/api/v1' with sibling
   // routers is unsafe.
   router.post('/events', requireApiKey(repository), (req, res) => {
-    const parsed = EventRequest.safeParse(req.body);
+    // Категорія зводиться до звичайного вигляду ще до вибору схеми: інакше
+    // «' health '» обійшла б перевірку тіла й потрапила в потік health.
+    const raw = req.body as { category?: unknown } | undefined;
+    const body = typeof raw?.category === 'string' ? { ...raw, category: raw.category.trim() } : raw;
+    const known = EventCategory.safeParse(body?.category).success;
+    const parsed = known ? EventRequest.safeParse(body) : UnrecognizedEventRequest.safeParse(body);
     if (!parsed.success) {
       res.status(400).json({ error: 'invalid_request', details: parsed.error.flatten() });
       return;
     }
     const now = new Date().toISOString();
+    const { exitCode } = parsed.data;
+    const payload: EventPayload = parsed.data.payload;
+    if (known && exitCode !== undefined && payload.details?.exitCode === undefined) {
+      payload.details = { ...payload.details, exitCode };
+    }
     const server = req.operationsServer!;
     repository.insertEvent({
       serverId: server.id,
       category: parsed.data.category,
       severity: parsed.data.severity,
-      payload: parsed.data.payload,
+      payload,
       now,
       eventId: parsed.data.eventId,
       occurredAt: parsed.data.occurredAt,
     });
-    repository.touchLastSeen(server.id, now);
+    repository.touchLastSeen(server.id, now, parsed.data, parsed.data.occurredAt);
     res.status(202).json({ status: 'accepted' });
   });
 

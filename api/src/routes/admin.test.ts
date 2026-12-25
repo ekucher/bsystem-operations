@@ -40,14 +40,23 @@ async function enrollAndGetClaim(app: Express, serverId: string): Promise<string
   return claim;
 }
 
-async function enrollApproveAndGetKey(app: Express, admin: request.SuperAgentTest, serverId: string): Promise<string> {
-  const claimToken = await enrollAndGetClaim(app, serverId);
-  await admin.post(`/api/v1/admin/servers/${serverId}/approve`);
+async function pollForKey(app: Express, serverId: string, claim: string): Promise<string> {
   const poll = await request(app)
     .get(`/api/v1/enroll/${serverId}`)
     .set('X-Bootstrap-Secret', 'test-bootstrap-secret')
-    .set('X-Enrollment-Claim', claimToken);
+    .set('X-Enrollment-Claim', claim);
   return poll.body.apiKey as string;
+}
+
+async function enrollApproveAndGetKey(
+  app: Express,
+  admin: request.SuperAgentTest,
+  serverId: string,
+  claim?: string,
+): Promise<string> {
+  const usedClaim = claim ?? (await enrollAndGetClaim(app, serverId));
+  await admin.post(`/api/v1/admin/servers/${serverId}/approve`);
+  return pollForKey(app, serverId, usedClaim);
 }
 
 describe('admin overview enrichment', () => {
@@ -146,13 +155,13 @@ describe('admin overview enrichment', () => {
   });
 });
 
-// A1: a ServerRow carries api_key_hash/pending_api_key — internal-only
+// A1: a ServerRow carries api_key_hash/enrollment_claim_hash — internal-only
 // columns that must never reach a JSON response. These assert the
 // allow-list mapper (toPublicServer, see repository.ts) is actually
 // wired into both server-reading admin endpoints, for both roles that
 // can call them.
 describe('server responses never leak credential columns', () => {
-  const SENSITIVE_FIELD_PATTERN = /api_key_hash|pending_api_key|password_hash|session_token_hash/;
+  const SENSITIVE_FIELD_PATTERN = /api_key_hash|claim_hash|password_hash|session_token_hash/;
 
   it.each(['admin', 'viewer'] as const)('excludes hash columns from GET /admin/servers for role=%s', async (role) => {
     const { app, repository } = buildTestApp();
@@ -377,12 +386,14 @@ describe('revoke / reissue lifecycle (D4)', () => {
     const { app, repository } = buildTestApp();
     const admin = await loginAsAdmin(app, repository);
     const serverId = '24242424-2424-4242-8242-242424242424';
-    const oldKey = await enrollApproveAndGetKey(app, admin, serverId);
+    const claim = await enrollAndGetClaim(app, serverId);
+    const oldKey = await enrollApproveAndGetKey(app, admin, serverId, claim);
 
     const reissueRes = await admin.post(`/api/v1/admin/servers/${serverId}/reissue`);
     expect(reissueRes.status).toBe(200);
     expect(reissueRes.body.status).toBe('approved');
-    const newKey = reissueRes.body.apiKey as string;
+    expect(reissueRes.body.apiKey).toBeUndefined();
+    const newKey = await pollForKey(app, serverId, claim);
     expect(typeof newKey).toBe('string');
     expect(newKey).not.toBe(oldKey);
 
@@ -405,7 +416,8 @@ describe('revoke / reissue lifecycle (D4)', () => {
     const { app, repository } = buildTestApp();
     const admin = await loginAsAdmin(app, repository);
     const serverId = '25252525-2525-4252-8252-252525252525';
-    await enrollApproveAndGetKey(app, admin, serverId);
+    const claim = await enrollAndGetClaim(app, serverId);
+    await enrollApproveAndGetKey(app, admin, serverId, claim);
     await admin.post(`/api/v1/admin/servers/${serverId}/revoke`);
     expect(repository.getServer(serverId)?.status).toBe('revoked');
 
@@ -414,7 +426,8 @@ describe('revoke / reissue lifecycle (D4)', () => {
     expect(reissueRes.body.status).toBe('approved');
     expect(repository.getServer(serverId)?.status).toBe('approved');
 
-    const newKey = reissueRes.body.apiKey as string;
+    expect(reissueRes.body.apiKey).toBeUndefined();
+    const newKey = await pollForKey(app, serverId, claim);
     const eventRes = await request(app)
       .post('/api/v1/events')
       .set('X-Api-Key', newKey)

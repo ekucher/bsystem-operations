@@ -113,11 +113,11 @@ describe('enrollment flow', () => {
     expect(typeof firstPoll.body.apiKey).toBe('string');
     expect(firstPoll.body.apiKey.length).toBeGreaterThan(0);
 
-    // D3: unlike the old reveal-once behavior, a second poll with the
-    // SAME claim within the TTL window still returns the key — this is
-    // the "lost first response" recovery path.
+    // Втрачена відповідь: той самий claim отримує новий ключ (правила —
+    // у toolkitContract.test.ts, «видача ключа агенту»).
     const secondPoll = await poll(app, SERVER_ID, claim);
-    expect(secondPoll.body.apiKey).toBe(firstPoll.body.apiKey);
+    expect(secondPoll.body.apiKey).toBeTruthy();
+    expect(secondPoll.body.apiKey).not.toBe(firstPoll.body.apiKey);
   });
 
   // A7: recovering from a lost POST /enroll response is now just
@@ -382,32 +382,5 @@ describe('A5: enrollment disabled (no bootstrap secret configured)', () => {
     const { app } = buildTestApp({ bootstrapSecret: undefined });
     const res = await enroll(app, generateClaim(), 'some-secret-nobody-can-be-right-about');
     expect(res.status).toBe(503);
-  });
-});
-
-describe('D5: pending API key TTL', () => {
-  it('an expired pending key can no longer be retrieved, even with the correct claim', async () => {
-    const { app, repository, db } = buildTestApp();
-    const admin = await loginAsAdmin(app, repository);
-    const claim = generateClaim();
-    await enroll(app, claim);
-    await admin.post(`/api/v1/admin/servers/${SERVER_ID}/approve`);
-
-    // Simulate TTL expiry directly rather than sleeping 5 real minutes:
-    // backdate expires_at, then let the sweep (also exercised directly)
-    // and the check-on-read gate both confirm the key is gone.
-    const beforeExpiry = repository.getServer(SERVER_ID);
-    expect(beforeExpiry?.pending_api_key).toBeTruthy();
-    const past = new Date(Date.now() - 1000).toISOString();
-    db.prepare('UPDATE servers SET pending_api_key_expires_at = ? WHERE id = ?').run(past, SERVER_ID);
-
-    const expiredPoll = await poll(app, SERVER_ID, claim);
-    expect(expiredPoll.body).toEqual({ status: 'approved' });
-
-    const swept = repository.expirePendingApiKeys(new Date().toISOString());
-    expect(swept).toBe(1);
-    const server = repository.getServer(SERVER_ID);
-    expect(server?.pending_api_key).toBeNull();
-    expect(server?.pending_api_key_expires_at).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BSYSTEM Operations API
-  version: 0.1.0
+  version: 1.0.0-rc.5
   description: >
     Fleet-моніторинг серверів BRAVO-Toolkit (backup, LIMS/VetOffice
     maintenance, health/статус служб). Standalone v1 — без інтеграції з
@@ -29,10 +29,8 @@ components:
       in: header
       name: X-Api-Key
       description: >
-        Виданий після approve/reissue. Спочатку доступний через
-        GET /enroll/{serverId} протягом обмеженого вікна (5 хв, TTL —
-        не reveal-once), або одразу в тілі відповіді POST
-        /admin/servers/{serverId}/reissue.
+        Створюється в момент GET /enroll/{serverId} після approve/reissue;
+        API зберігає лише хеш. Адміністратору не показується.
     enrollmentClaim:
       type: apiKey
       in: header
@@ -51,7 +49,70 @@ components:
         enrollment без жодного сервер-side rotation, яким міг би
         скористатись хтось інший.
 
+  parameters:
+    AlertChannel:
+      name: channel
+      in: path
+      required: true
+      schema:
+        type: string
+        enum: [discord, telegram, slack, teams, viber]
   schemas:
+    AlertChannels:
+      type: object
+      required: [channels]
+      properties:
+        channels:
+          type: array
+          items:
+            type: object
+            required: [channel, configured, enabled, updatedAt, updatedBy, lastSuccessAt, lastFailure]
+            properties:
+              channel:
+                type: string
+                enum: [discord, telegram, slack, teams, viber]
+              configured:
+                type: boolean
+              enabled:
+                type: boolean
+              updatedAt:
+                type: string
+                nullable: true
+                format: date-time
+              updatedBy:
+                type: string
+                nullable: true
+                description: Ім'я користувача, який востаннє змінив вибір
+              lastSuccessAt:
+                type: string
+                nullable: true
+                format: date-time
+                description: >
+                  Остання успішна відправка, зокрема перевірна. Ведеться від
+                  запуску API: null після перезапуску — ще не надсилалося.
+              lastFailure:
+                type: object
+                nullable: true
+                description: >
+                  Остання невдала відправка від запуску API. Канал зараз не
+                  працює, якщо вона новіша за lastSuccessAt.
+                required: [at, reason, status]
+                properties:
+                  at:
+                    type: string
+                    format: date-time
+                  reason:
+                    $ref: '#/components/schemas/AlertDeliveryFailure'
+                  status:
+                    type: integer
+                    nullable: true
+                    description: HTTP-код відповіді месенджера, а для Viber — його код помилки
+    AlertDeliveryFailure:
+      type: string
+      description: >
+        no_superadmin і bad_response — лише Viber: у каналі немає
+        суперадміністратора; відповідь не є відповіддю Viber.
+      enum: [timeout, network, rate_limited, rejected, no_superadmin, bad_response]
     ProductType:
       type: string
       enum: [LIMS, VETOFFICE]
@@ -61,14 +122,14 @@ components:
     Severity:
       type: string
       enum: [SUCCESS, WARNING, ERROR, CRITICAL]
-    EventCategory:
-      type: string
-      enum: [backup, maintenance, health]
     UserRole:
       type: string
       enum: [admin, viewer]
     ServiceStatusEntry:
       type: object
+      description: >
+        BRAVO-Toolkit 5.3 фактично надсилає ключі Name/Status; API приймає
+        обидва варіанти і зберігає name/status.
       required: [name, status]
       properties:
         name:
@@ -77,6 +138,20 @@ components:
         status:
           type: string
           enum: [running, stopped, unknown]
+        startMode:
+          type: string
+          enum: [Automatic, Manual, Disabled]
+          description: >
+            Необов'язковий тип запуску (приймається й StartMode; Auto =
+            Automatic, інше значення ігнорується). Disabled — службу
+            вимкнено навмисно.
+    ServerProfile:
+      type: string
+      enum: [always-on, working-hours]
+      description: >
+        Необов'язковий профіль сервера; невідоме значення ігнорується.
+        working-hours — сервер вимикають поза робочим часом. Без поля
+        лишається останній відомий профіль, типово always-on.
     EventPayload:
       type: object
       required: [message]
@@ -112,6 +187,7 @@ paths:
               properties:
                 username:
                   type: string
+                  maxLength: 255
                 password:
                   type: string
       responses:
@@ -182,10 +258,12 @@ paths:
                   format: uuid
                 institutionCode:
                   type: string
+                  maxLength: 255
                 productType:
                   $ref: '#/components/schemas/ProductType'
                 hostname:
                   type: string
+                  maxLength: 255
       responses:
         '202':
           description: >
@@ -193,7 +271,7 @@ paths:
             ідемпотентно: повторний виклик з ТИМ САМИМ X-Enrollment-Claim
             (той, що агент вже згенерував і зберіг локально — це і є
             recovery-шлях після втраченої відповіді, A7) оновлює
-            hostname/institutionCode без жодної мутації claim (нічого
+            hostname/institutionCode/productType без жодної мутації claim (нічого
             перевидавати — сервер його ніколи не генерував). Claim більше
             НЕ повертається в тілі відповіді — агент вже ним володіє.
             Після approve/revoke ідентичність більше не мутується через
@@ -218,16 +296,21 @@ paths:
             оригінального агента).
         '503':
           description: Enrollment не сконфігуровано (OPERATIONS_BOOTSTRAP_SECRET відсутній)
+        '429':
+          description: >
+            too_many_requests (понад 300 запитів за 10 хв з однієї адреси,
+            див. Retry-After) або too_many_pending (100 серверів уже
+            чекають підтвердження). Тимчасова відмова: запит слід повторити.
 
   /enroll/{serverId}:
     get:
       summary: >
-        Поллінг статусу enrollment. apiKey повертається, поки не минув
-        TTL (5 хв від approve/reissue) — це НЕ reveal-once: той самий
-        claim може повторно прочитати ключ у межах вікна, щоб пережити
-        втрачену відповідь. Вимагає ОБИДВА: X-Bootstrap-Secret (весь
-        флот) і X-Enrollment-Claim (саме цей enrollment, з відповіді
-        POST /enroll).
+        Поллінг статусу enrollment. Після approve/reissue кожен запит
+        створює новий apiKey і скасовує попередній, доки жоден виданий
+        ключ не використано; перше використання або кінець вікна
+        ENROLLMENT_KEY_WINDOW_HOURS (типово 24 год) закриває видачу до
+        reissue. Вимагає ОБИДВА: X-Bootstrap-Secret (весь флот) і
+        X-Enrollment-Claim (саме цей enrollment, генерує агент).
       security:
         - bootstrapSecret: []
           enrollmentClaim: []
@@ -245,7 +328,7 @@ paths:
             type: string
       responses:
         '200':
-          description: Статус (+ apiKey, лише поки approved і в межах TTL-вікна)
+          description: Статус (+ apiKey, лише поки approved і видачу відкрито)
         '401':
           description: Невірний bootstrap-секрет
         '404':
@@ -263,14 +346,16 @@ paths:
     get:
       summary: >
         Список усіх серверів для overview (Etap 3): кожен запис
-        збагачено isOnline (з last_heartbeat_at) і latestByCategory
-        (останній backup/maintenance/health-запис). Доступно admin і
-        viewer.
+        збагачено isOnline (від останньої події або heartbeat),
+        last_backup_ok_at і backupOverdue (поріг BACKUP_OVERDUE_HOURS),
+        services (останній знімок служб і його час) і latestByCategory
+        (останній стан backup, bazaSync, maintenance, health). Доступно
+        admin і viewer.
       security:
         - sessionCookie: []
       responses:
         '200':
-          description: Масив серверів + heartbeatExpectedIntervalMinutes/heartbeatMissedThreshold
+          description: Масив серверів + heartbeatExpectedIntervalMinutes/heartbeatMissedThreshold/backupOverdueHours
         '401':
           description: Немає активної сесії
 
@@ -300,7 +385,7 @@ paths:
 
   /admin/servers/{serverId}/approve:
     post:
-      summary: Підтвердити pending-сервер, видати API-ключ. Лише роль admin.
+      summary: Підтвердити pending-сервер і відкрити агенту видачу API-ключа. Лише роль admin.
       security:
         - sessionCookie: []
       parameters:
@@ -326,9 +411,8 @@ paths:
     post:
       summary: >
         Відкликати сервер (D4). Дійсно з pending (відхилити enrollment)
-        або approved (вимкнути активного агента). Очищає api_key_hash,
-        pending_api_key і enrollment_claim_hash — жодним чином не може
-        далі автентифікуватись чи бути опитаним. Лише роль admin. Пише
+        або approved (вимкнути активного агента). Ключ одразу перестає
+        діяти, видачу закрито; повернути сервер може лише reissue. Лише роль admin. Пише
         рядок в admin_actions.
       security:
         - sessionCookie: []
@@ -348,6 +432,7 @@ paths:
               properties:
                 reason:
                   type: string
+                  maxLength: 1000
       responses:
         '200':
           description: Revoked
@@ -367,9 +452,10 @@ paths:
       summary: >
         Видати новий API-ключ (D4): ротація для approved (скомпрометований
         /втрачений ключ) або контрольоване un-revoke для revoked сервера
-        (лише за явною дією admin, ніколи автоматично). Новий ключ
-        повертається одразу у відповіді (це вже автентифікована
-        admin-дія, не self-service агента). Лише роль admin. Пише рядок
+        (лише за явною дією admin, ніколи автоматично). Старий ключ
+        одразу перестає діяти; новий агент забирає сам через
+        GET /enroll/{serverId}, у відповіді його немає. Лише роль admin.
+        Пише рядок
         в admin_actions.
       security:
         - sessionCookie: []
@@ -389,9 +475,10 @@ paths:
               properties:
                 reason:
                   type: string
+                  maxLength: 1000
       responses:
         '200':
-          description: '{ status: "approved", apiKey }'
+          description: '{ status: "approved" }'
         '400':
           description: Невалідний запит
         '401':
@@ -401,7 +488,97 @@ paths:
         '404':
           description: Не знайдено
         '409':
-          description: Сервер ще pending — спершу approve
+          description: Сервер ще pending або не має claim, тож забрати ключ нікому (enrollment_claim_missing)
+
+  /admin/alert-channels:
+    get:
+      summary: >
+        Месенджери для сповіщень: чи задано канал у .env, чи його ввімкнено
+        і чим закінчилися останні відправки.
+        Адрес і токенів у відповіді немає. Лише роль admin.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Стан каналів
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannels'
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+
+  /admin/alert-channels/{channel}:
+    put:
+      summary: Увімкнути або вимкнути канал. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AlertChannel'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Новий стан каналів
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannels'
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+        '404':
+          description: Невідомий канал
+        '409':
+          description: Канал не задано в .env
+
+  /admin/alert-channels/{channel}/test:
+    post:
+      summary: >
+        Надіслати перевірне повідомлення, зокрема й у вимкнений канал.
+        Відмова месенджера — теж 200, із причиною. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AlertChannel'
+      responses:
+        '200':
+          description: Результат відправки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delivered]
+                properties:
+                  delivered:
+                    type: boolean
+                  reason:
+                    $ref: '#/components/schemas/AlertDeliveryFailure'
+                  status:
+                    type: integer
+                    nullable: true
+                    description: HTTP-код відповіді месенджера, а для Viber — його код помилки
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+        '404':
+          description: Невідомий канал
+        '409':
+          description: Канал не задано в .env
 
   /events:
     post:
@@ -419,7 +596,12 @@ paths:
               required: [category, severity, payload]
               properties:
                 category:
-                  $ref: '#/components/schemas/EventCategory'
+                  type: string
+                  maxLength: 64
+                  description: >
+                    backup, maintenance або health. Інша категорія (Toolkit
+                    новіший за dashboard) теж приймається й зберігається як
+                    нерозпізнана подія.
                 severity:
                   $ref: '#/components/schemas/Severity'
                 payload:
@@ -447,13 +629,27 @@ paths:
                   type: integer
                   minimum: 1
                   description: Опціональна версія конверта події зі сторони агента.
+                bravoVersion:
+                  type: string
+                  maxLength: 100
+                  description: >
+                    Опціональна версія BRAVO-Toolkit.
+                serverProfile:
+                  $ref: '#/components/schemas/ServerProfile'
+                exitCode:
+                  type: integer
+                  description: >
+                    Опціональний код завершення прогону; зберігається як
+                    payload.details.exitCode, якщо там його немає.
       responses:
         '202':
           description: Прийнято (ідемпотентно за eventId, якщо передано)
         '400':
-          description: Невалідний payload
+          description: Невалідний payload або зіпсований JSON
         '401':
           description: Невірний/відкликаний API-ключ
+        '413':
+          description: Тіло понад 1 МБ
 
   /heartbeat:
     post:
@@ -468,6 +664,18 @@ paths:
               properties:
                 bravoVersion:
                   type: string
+                serverProfile:
+                  $ref: '#/components/schemas/ServerProfile'
+                eventId:
+                  type: string
+                  description: Агент надсилає; API ігнорує (heartbeat ідемпотентний за змістом).
+                occurredAt:
+                  type: string
+                  format: date-time
+                  description: Агент надсилає; API ігнорує — важить час отримання.
+                schemaVersion:
+                  type: integer
+                  description: Агент надсилає; API ігнорує.
       responses:
         '202':
           description: Прийнято

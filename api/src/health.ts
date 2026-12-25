@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import type { Db } from './db.js';
+import { assertWritable, type Db } from './db.js';
 import type { AppConfig } from './config.js';
+import type { MonitorState } from './monitorState.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,14 +38,52 @@ export function isDbReady(db: Db): boolean {
   }
 }
 
+// Повний диск читанню не заважає, тож запис перевіряється окремо. /ready
+// відкритий без входу й викликається щопівхвилини, тому не частіше ніж раз
+// на хвилину; між перевірками діє попередня відповідь.
+const WRITE_CHECK_INTERVAL_MS = 60_000;
+
+function createWriteCheck(db: Db): () => boolean {
+  let checkedAtMs = Number.NEGATIVE_INFINITY;
+  let writable = false;
+  return () => {
+    if (performance.now() - checkedAtMs >= WRITE_CHECK_INTERVAL_MS) {
+      try {
+        assertWritable(db);
+        writable = true;
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error('readiness: database does not accept writes', err);
+        writable = false;
+      }
+      checkedAtMs = performance.now();
+    }
+    return writable;
+  };
+}
+
 // Liveness (/health) vs readiness (/ready) split: liveness must answer
 // even if the database is temporarily locked/unavailable, or a naive
 // "the healthcheck failed, restart the container" reaction to a passing
 // DB blip kills a process that would otherwise recover on its own.
 // Readiness is what should gate "can this container actually serve
 // traffic" decisions (Docker HEALTHCHECK, a future orchestrator).
-export function createHealthRouter(db: Db, config: Pick<AppConfig, 'gitSha'>): Router {
+export function createHealthRouter(
+  db: Db,
+  config: Pick<AppConfig, 'gitSha' | 'offlineCheckIntervalMinutes'>,
+  monitor: MonitorState,
+): Router {
   const router = Router();
+  const isWritable = createWriteCheck(db);
+  const notReadyReason = (): string | null => {
+    if (!isDbReady(db)) {
+      return 'database unavailable';
+    }
+    if (!isWritable()) {
+      return 'database not writable';
+    }
+    return monitor.isStalled(config.offlineCheckIntervalMinutes * 60_000) ? 'offline monitor stalled' : null;
+  };
 
   // Contract required of every BSYSTEM module by the platform's Module
   // Registry (ТЗ §27): GET /health -> {status, service, version, timestamp}.
@@ -62,12 +101,13 @@ export function createHealthRouter(db: Db, config: Pick<AppConfig, 'gitSha'>): R
   });
 
   router.get('/ready', (_req, res) => {
-    if (isDbReady(db)) {
+    const reason = notReadyReason();
+    if (reason === null) {
       res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
     } else {
       res.status(503).json({
         status: 'error',
-        reason: 'database unavailable',
+        reason,
         timestamp: new Date().toISOString(),
       });
     }
