@@ -9,6 +9,7 @@ import {
   formatDetailValue,
   formatDuration,
   humanMessage,
+  humanTerms,
   NEVER_HEARTBEAT_LABEL,
   OFF_HOURS_LABEL,
   onlineLabel,
@@ -225,7 +226,7 @@ export default function ServerDetailPage({ user, serverId, onBack, heartbeatConf
               )}
               {category === 'backup' && (
                 <p className="ts">
-                  Останній успішний: {server.last_backup_ok_at ? formatTimestamp(server.last_backup_ok_at) : 'ще не було'}
+                  Остання успішна копія: {server.last_backup_ok_at ? formatTimestamp(server.last_backup_ok_at) : 'ще не було'}
                 </p>
               )}
             </div>
@@ -314,11 +315,11 @@ export default function ServerDetailPage({ user, serverId, onBack, heartbeatConf
                                   <TierIcon tier={stageTierValue} />
                                   {stageStatusLabel(stage.status)}
                                 </span>
-                                <span className="stage-name">{stage.name}</span>
+                                <span className="stage-name">{humanTerms(stage.name)}</span>
                                 {typeof stage.durationMs === 'number' && (
                                   <span className="stage-duration">{formatDuration(stage.durationMs)}</span>
                                 )}
-                                {stage.details ? <span className="stage-note">{stage.details}</span> : null}
+                                {stage.details ? <span className="stage-note">{humanTerms(stage.details)}</span> : null}
                               </div>
                             );
                           })}

@@ -189,7 +189,9 @@ describe('App', () => {
 
     const [, first, second] = screen.getAllByRole('row');
     expect(first).toHaveTextContent('SRV-02');
-    expect(first).toHaveTextContent('Бекап прострочено');
+    expect(first).toHaveTextContent(/Копію прострочено: остання успішна \d/);
+    expect(screen.getByText('прострочена копія')).toBeInTheDocument();
+    expect(screen.getByText(/копія вважається простроченою через 30 год/)).toBeInTheDocument();
     expect(first).toHaveTextContent('BRAVO: зупинена');
     expect(first).toHaveTextContent('невідома');
     expect(screen.getByRole('contentinfo')).toHaveTextContent(/BSYSTEM Operations \d+\.\d+\.\d+/);

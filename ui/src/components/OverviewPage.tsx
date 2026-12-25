@@ -145,7 +145,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
         <div>
           <h1>Огляд</h1>
           <p className="meta">{servers ? `Серверів: ${servers.length}` : 'Завантаження...'} · оновлюється кожні 30 секунд
-            {backupOverdueHours !== null && ` · бекап вважається простроченим через ${backupOverdueHours} год`}</p>
+            {backupOverdueHours !== null && ` · копія вважається простроченою через ${backupOverdueHours} год`}</p>
         </div>
       </div>
 
@@ -174,7 +174,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
           </span>
           <div>
             <div className="stat-value">{counters.overdue}</div>
-            <div className="stat-label">прострочений бекап</div>
+            <div className="stat-label">прострочена копія</div>
           </div>
         </div>
         <div className="stat-card">

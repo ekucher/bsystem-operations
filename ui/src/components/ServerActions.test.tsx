@@ -66,7 +66,7 @@ describe('дії адміністратора на сторінці сервер
   it('відкликання: після нього лишається тільки перевидача', async () => {
     await openServer();
     await userEvent.click(screen.getByRole('button', { name: 'Відкликати' }));
-    expect(screen.getByText(/Самі бекапи на сервері триватимуть/)).toBeInTheDocument();
+    expect(screen.getByText(/Резервні копії на сервері створюватимуться й надалі/)).toBeInTheDocument();
     status = 'revoked';
     await userEvent.click(screen.getByRole('button', { name: 'Так, відкликати' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Відкликати' })).not.toBeInTheDocument());

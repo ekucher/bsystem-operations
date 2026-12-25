@@ -210,7 +210,7 @@ const KNOWN_DETAIL_LABELS: Record<string, string> = {
   skippedCount: 'Пропущено',
   failCount: 'Провалено',
   durationMs: 'Тривалість',
-  generationId: 'ID генерації',
+  generationId: 'ID копії',
   publishedComponentCount: 'Опубліковано компонентів',
   snapshotSetId: 'ID знімку',
   failedPath: 'Шлях помилки',
@@ -266,9 +266,28 @@ const GENERATION_STATUS_LABELS: Record<string, string> = {
   FAILED: 'не створена',
 };
 
+// Слова Toolkit, яких на екрані не має бути. Лише для показу: сирі дані
+// події не змінюються.
+const TOOLKIT_TERMS: [RegExp, string][] = [
+  [/Health-перевірки без issue/g, 'перевірки стану без проблем'],
+  [/Health-перевірк(ою|ці|а|и|у)/g, 'перевірк$1 стану'],
+  [/результат Health(?![-\w])/g, 'результат перевірки стану'],
+  [/Post-backup [Hh]ealth/g, 'перевірка стану після копіювання'],
+  [/без зведення generation/g, 'без підсумку копії'],
+  [/старих backup generation/g, 'старих копій'],
+];
+
+export function humanTerms(text: string): string {
+  const replaced = TOOLKIT_TERMS.reduce((result, [pattern, term]) => result.replace(pattern, term), text);
+  // Заміна на початку рядка не повинна лишати малу літеру.
+  return replaced !== text && !replaced.startsWith(text.charAt(0))
+    ? replaced.charAt(0).toUpperCase() + replaced.slice(1)
+    : replaced;
+}
+
 // Toolkit вставляє в текст події службові слова англійською.
 export function humanMessage(message: string): string {
-  return message
+  return humanTerms(message)
     .replace(/^Generation (\S+): (COMPLETE|INCOMPLETE|FAILED)/, (_match, id: string, status: string) =>
       `Копія ${id}: ${GENERATION_STATUS_LABELS[status]}`)
     .replace(/\b(SUCCESS|WARNING|ERROR|CRITICAL)\b/g, (word) => severityLabel(word));
