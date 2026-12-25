@@ -1,4 +1,4 @@
-# BSYSTEM Operations
+# BRAVO Монітор (BSYSTEM Operations)
 
 Operations — модуль моніторингу флоту серверів BRAVO-Toolkit (резервне
 копіювання, обслуговування LIMS/VetOffice, статус ключових служб) у складі

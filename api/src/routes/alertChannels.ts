@@ -6,7 +6,7 @@ import type { MonitorState } from '../monitorState.js';
 import type { OperationsRepository } from '../repository.js';
 import { AlertChannelUpdate } from '../schemas.js';
 
-export const TEST_MESSAGE = '🔔 Перевірне повідомлення BSYSTEM Operations.';
+export const TEST_MESSAGE = '🔔 Перевірне повідомлення BRAVO Монітор.';
 
 export function createAlertChannelsRouter(
   repository: OperationsRepository,
