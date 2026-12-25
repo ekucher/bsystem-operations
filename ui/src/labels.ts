@@ -210,7 +210,7 @@ const KNOWN_DETAIL_LABELS: Record<string, string> = {
   skippedCount: 'Пропущено',
   failCount: 'Провалено',
   durationMs: 'Тривалість',
-  generationId: 'ID генерації',
+  generationId: 'ID копії',
   publishedComponentCount: 'Опубліковано компонентів',
   snapshotSetId: 'ID знімку',
   failedPath: 'Шлях помилки',
@@ -266,9 +266,28 @@ const GENERATION_STATUS_LABELS: Record<string, string> = {
   FAILED: 'не створена',
 };
 
+// Слова Toolkit, яких на екрані не має бути. Лише для показу: сирі дані
+// події не змінюються.
+const TOOLKIT_TERMS: [RegExp, string][] = [
+  [/Health-перевірки без issue/g, 'перевірки стану без проблем'],
+  [/Health-перевірк(ою|ці|а|и|у)/g, 'перевірк$1 стану'],
+  [/результат Health(?![-\w])/g, 'результат перевірки стану'],
+  [/Post-backup [Hh]ealth/g, 'перевірка стану після копіювання'],
+  [/без зведення generation/g, 'без підсумку копії'],
+  [/старих backup generation/g, 'старих копій'],
+];
+
+export function humanTerms(text: string): string {
+  const replaced = TOOLKIT_TERMS.reduce((result, [pattern, term]) => result.replace(pattern, term), text);
+  // Заміна на початку рядка не повинна лишати малу літеру.
+  return replaced !== text && !replaced.startsWith(text.charAt(0))
+    ? replaced.charAt(0).toUpperCase() + replaced.slice(1)
+    : replaced;
+}
+
 // Toolkit вставляє в текст події службові слова англійською.
 export function humanMessage(message: string): string {
-  return message
+  return humanTerms(message)
     .replace(/^Generation (\S+): (COMPLETE|INCOMPLETE|FAILED)/, (_match, id: string, status: string) =>
       `Копія ${id}: ${GENERATION_STATUS_LABELS[status]}`)
     .replace(/\b(SUCCESS|WARNING|ERROR|CRITICAL)\b/g, (word) => severityLabel(word));
@@ -279,9 +298,27 @@ export function detailLabel(key: string): string | null {
   return KNOWN_DETAIL_LABELS[key] ?? null;
 }
 
+// Одна форма тривалості для етапів і полів деталей: «1 год 4 хв», «2 хв 5 с»,
+// «41 с»; менше 10 с — з десятими («1,5 с»).
+export function formatDuration(ms: unknown): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) {
+    return '—';
+  }
+  const tenths = Math.round(ms / 100) / 10;
+  if (tenths < 10) {
+    return `${String(tenths).replace('.', ',')} с`;
+  }
+  const total = Math.round(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const parts = hours > 0 ? [[hours, 'год'], [minutes, 'хв']] : [[minutes, 'хв'], [seconds, 'с']];
+  return parts.filter(([value]) => value !== 0).map(([value, unit]) => `${value} ${unit}`).join(' ');
+}
+
 export function formatDetailValue(key: string, value: unknown): string {
-  if (key === 'durationMs' && typeof value === 'number') {
-    return `${(value / 1000).toFixed(1)} с`;
+  if (key === 'durationMs' && value !== null) {
+    return formatDuration(value);
   }
   if (key === 'exitCode') {
     return exitCodeText(value) ?? String(value);

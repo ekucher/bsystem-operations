@@ -65,8 +65,24 @@ describe('describeProblems: форми details, які надсилає BRAVO-To
   });
 });
 
+describe('словник на екрані', () => {
+  it('причини називають копію, а не бекап', () => {
+    const texts = (overrides: Partial<ServerSummary>) => attentionReasons(server(overrides)).map((reason) => reason.text);
+    expect(texts({ backupOverdue: true })[0]).toMatch(/^Копію прострочено: остання успішна \d/);
+    expect(texts({ backupOverdue: true, last_backup_ok_at: null }))
+      .toEqual(['Копію прострочено: жодної успішної ще не було']);
+    expect(texts({ latestByCategory: { backup: entry('ERROR', { message: 'm' }) } })).toEqual(['Резервна копія: m']);
+  });
+
+  it('тексти деталей події показуються без службових слів, сирі дані не змінюються', () => {
+    const payload = { message: 'x', details: { stages: [{ name: 'Post-backup Health', status: 'ERROR', details: null }] } };
+    expect(describeProblems(payload)).toEqual(['Перевірка стану після копіювання: помилка']);
+    expect(payload.details.stages[0].name).toBe('Post-backup Health');
+  });
+});
+
 describe('порядок серверів', () => {
-  it('помилка, немає зв’язку і прострочений бекап потребують уваги, попередження — ні', () => {
+  it('помилка, немає зв’язку і прострочена копія потребують уваги, попередження — ні', () => {
     expect(needsAttention(server({ latestByCategory: { maintenance: entry('ERROR', { message: 'm' }) } }))).toBe(true);
     expect(needsAttention(server({ isOnline: false }))).toBe(true);
     expect(needsAttention(server({ backupOverdue: true }))).toBe(true);
@@ -124,7 +140,7 @@ describe('порядок серверів', () => {
       latestByCategory: { backup: entry('WARNING', { message: 'w' }) },
     }));
     expect(reasons.map((r) => r.level)).toEqual(['critical', 'warning']);
-    expect(reasons[0].text).toContain('жодного успішного');
+    expect(reasons[0].text).toContain('жодної успішної');
   });
 });
 

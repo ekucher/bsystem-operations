@@ -1002,6 +1002,35 @@ details[open] > .event-summary .chev {
   }
 }
 
+/* Телефон: дії шапки переходять у наступний рядок і не стискаються. */
+@media (max-width: 600px) {
+  .app-header {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 56px;
+    padding-block: 0.5rem;
+    row-gap: 0.25rem;
+  }
+  .header-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
+    max-width: 100%;
+    column-gap: 0.25rem;
+  }
+  .user-avatar {
+    display: none;
+  }
+  .header-right .icon-btn {
+    flex-shrink: 0;
+  }
+  .user-chip {
+    min-width: 0;
+    padding-left: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* ============ Detail: admin actions ============ */
 .btn-danger {
   border-color: var(--critical-text);

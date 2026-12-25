@@ -1,4 +1,4 @@
-import { exitCodeText, humanMessage, serviceStateLabel, serviceStateTier, stageStatusLabel, stageTier } from './labels';
+import { exitCodeText, humanMessage, humanTerms, serviceStateLabel, serviceStateTier, stageStatusLabel, stageTier } from './labels';
 import { formatShortTime } from './time';
 import { isEventStage } from './types';
 import type { EventPayload, LatestCategoryStatus, ServerSummary, StateKey } from './types';
@@ -55,7 +55,7 @@ export function describeProblems(payload: EventPayload): string[] {
     }
   }
 
-  const unique = [...new Set(found.filter(Boolean))];
+  const unique = [...new Set(found.filter(Boolean).map(humanTerms))];
   if (unique.length > 0) {
     return unique;
   }
@@ -69,7 +69,7 @@ export interface AttentionReason {
 }
 
 const STATE_NAMES: Record<StateKey, string> = {
-  backup: 'Бекап',
+  backup: 'Резервна копія',
   bazaSync: 'Синхронізація BAZA',
   maintenance: 'Обслуговування',
   health: 'Перевірка стану',
@@ -153,8 +153,8 @@ export function attentionReasons(server: ServerSummary): AttentionReason[] {
     reasons.push({
       level: 'critical',
       text: server.last_backup_ok_at
-        ? `Бекап прострочено: останній успішний ${formatShortTime(server.last_backup_ok_at)}`
-        : 'Бекап прострочено: жодного успішного ще не було',
+        ? `Копію прострочено: остання успішна ${formatShortTime(server.last_backup_ok_at)}`
+        : 'Копію прострочено: жодної успішної ще не було',
     });
   }
   for (const service of server.services?.items ?? []) {
