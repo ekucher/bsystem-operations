@@ -5,7 +5,7 @@ import type { AlertTargets } from '../alertChannels.js';
 import { NotificationStore } from '../notificationStore.js';
 import { NotificationWorker } from '../notificationWorker.js';
 import { addApprovedServer, buildTestApp, createTestUser } from '../testUtils.js';
-import { NOTIFICATIONS_PER_10_MIN } from './notifications.js';
+import { NOTIFICATIONS_PER_10_MIN, NOTIFICATIONS_PER_DAY } from './notifications.js';
 
 const PATH = '/api/v1/notifications';
 const TARGETS: AlertTargets = {
@@ -123,6 +123,20 @@ describe('прийом', () => {
     const events = await request(app).post('/api/v1/heartbeat').set('X-Api-Key', server.apiKey).send({});
     expect(events.status).toBe(202);
   });
+});
+
+it('відхилене 10-хвилинною межею не витрачає добової квоти', async () => {
+  const { send } = setup();
+  const start = Date.now();
+  vi.useFakeTimers({ now: start, toFake: ['Date'] });
+  const payload = body();
+  try {
+    for (let i = 0; i < NOTIFICATIONS_PER_DAY + 5; i += 1) await send(payload);
+    vi.setSystemTime(start + 11 * 60_000);
+    expect((await send(payload)).status).toBe(202);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('події й heartbeat не створюють повідомлень', async () => {

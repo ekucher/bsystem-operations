@@ -7,7 +7,7 @@ import type { Express } from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_FAILURES_PER_10_MIN, clientAddress } from './auth.js';
-import { EVENT_BYTES_PER_DAY, EVENTS_PER_10_MIN } from './ingestApp.js';
+import { createIngestApp, EVENT_BYTES_PER_DAY, EVENT_BYTES_PER_DAY_BRIEF, EVENTS_PER_10_MIN } from './ingestApp.js';
 import { addApprovedServer, buildTestApp, createTestUser } from './testUtils.js';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'toolkit-5.3');
@@ -136,6 +136,16 @@ describe('обмеження', () => {
     expect((await post('bad', '192.0.2.2')).status).toBe(401);
   });
 
+  it('невдалі ключі не блокують реєстрацію за тією ж адресою, і навпаки', async () => {
+    const { ingest } = setup();
+    const post = (route: string, body: object) =>
+      request(ingest).post(`/api/v1/${route}`).set('X-Api-Key', 'bad').set('X-Enrollment-Claim', 'claim-claim-claim-claim').send(body);
+    const register = () => post('register', { code: 'x', serverId: randomUUID(), hostname: 'h' });
+    for (let i = 0; i <= AUTH_FAILURES_PER_10_MIN; i += 1) await post('heartbeat', {});
+    expect((await post('heartbeat', {})).status).toBe(429);
+    expect((await register()).status).toBe(401);
+  });
+
   it('частота подій обмежена для ключа', async () => {
     const { ingest, server, repository } = setup();
     const other = addApprovedServer(repository, 'SRV-02');
@@ -145,18 +155,34 @@ describe('обмеження', () => {
     expect((await post(other.apiKey)).status).toBe(202);
   });
 
-  it('добовий обсяг подій обмежено для ключа', async () => {
-    const { ingest, server } = setup();
-    const post = (bytes: number) =>
-      request(ingest)
+  it('добовий обсяг рахується за базою: далі події коротшають, потім чекають; перезапуск не обнуляє', async () => {
+    const ctx = setup();
+    const { db, server, repository } = ctx;
+    const event = (app = ctx.ingest) =>
+      request(app)
         .post('/api/v1/events')
         .set('X-Api-Key', server.apiKey)
-        .send({ category: 'health', severity: 'SUCCESS', payload: { message: 'x'.repeat(bytes) }, eventId: 'same' });
-    const size = 1_000_000;
-    for (let sent = 0; sent + size + 200 < EVENT_BYTES_PER_DAY; sent += size + 200) {
-      expect((await post(size)).status).toBe(202);
-    }
-    expect((await post(size)).status).toBe(429);
+        .send({
+          category: 'backup', severity: 'ERROR', eventId: randomUUID(),
+          payload: { message: 'Резервна копія не вдалася', component: 'Archive', details: { exitCode: 40, note: 'я'.repeat(10_000) } },
+        });
+    const fill = (bytes: number) =>
+      db.prepare("UPDATE events SET payload = ? WHERE id = (SELECT MIN(id) FROM events)").run('x'.repeat(bytes));
+    const last = () => JSON.parse(repository.listRecentEvents(server.id, 1)[0].payload);
+    await event();
+    expect(last().details.note).toHaveLength(10_000);
+    fill(EVENT_BYTES_PER_DAY);
+    const restarted = createIngestApp(repository, ctx.config, db, ctx.monitor);
+    expect((await event(restarted)).status).toBe(202);
+    expect(last()).toMatchObject({ message: 'Резервна копія не вдалася', component: 'Archive', details: { exitCode: 40, truncated: true } });
+    expect(JSON.stringify(last()).length).toBeLessThan(4096);
+    fill(EVENT_BYTES_PER_DAY_BRIEF);
+    const full = await event(restarted);
+    expect([full.status, Number(full.headers['retry-after'])]).toEqual([429, 3600]);
+    const beat = await request(restarted).post('/api/v1/heartbeat').set('X-Api-Key', server.apiKey).send({});
+    expect(beat.status).toBe(202);
+    db.prepare('UPDATE events SET created_at = ?').run(new Date(Date.now() - 25 * 3_600_000).toISOString());
+    expect((await event(restarted)).status).toBe(202);
   });
 
   it('IPv6 рахується за /64', () => {
@@ -169,6 +195,7 @@ describe('обмеження', () => {
 });
 
 it('журнал: метод, маршрут, код і номери — без тіла, ключів, заголовків, адрес і чужих URL', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
   const { ingest, server } = setup();
   const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const body = notification();
@@ -185,12 +212,19 @@ it('журнал: метод, маршрут, код і номери — без 
   await post('notifications', body, 'bop_wrong-key');
   await post('register', { code: '1'.repeat(32), serverId: randomUUID(), hostname: 'таємний' });
   await request(ingest).get('/wp-login.php');
+  for (let i = 0; i < 60; i += 1) await post('heartbeat', {}, 'bop_wrong-key');
+  // Без чинного ключа — жодного рядка одразу, лише підсумок за хвилину.
+  expect(log.mock.calls).toHaveLength(2);
+  vi.advanceTimersByTime(60_000);
+  vi.useRealTimers();
   const lines = log.mock.calls.map(([line]: unknown[]) => line);
   expect(lines).toEqual([
     `ingest: POST /notifications 202 server=${server.id} notification=${body.notificationId}`,
     `ingest: POST /notifications 400 server=${server.id}`,
-    'ingest: POST /notifications 401 server=-',
-    'ingest: POST /register 401 server=-',
+    'ingest: POST /notifications 401 server=- count=1',
+    'ingest: POST /register 401 server=- count=1',
+    'ingest: POST /heartbeat 401 server=- count=29',
+    'ingest: POST /heartbeat 429 server=- count=31',
   ]);
   const all = JSON.stringify([lines, vi.mocked(console.warn).mock.calls, error.mock.calls]);
   expect(all).not.toMatch(/таємний|bop_|claim-|1{32}|192\.0\.2|secret-in-url|wp-login/);

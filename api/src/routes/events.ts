@@ -42,6 +42,7 @@ export function createEventsRouter(
       now,
       eventId: parsed.data.eventId,
       occurredAt: parsed.data.occurredAt,
+      maxPayloadBytes: res.locals.maxPayloadBytes as number | undefined,
     });
     repository.touchLastSeen(server.id, now, parsed.data, parsed.data.occurredAt);
     res.status(202).json({ status: 'accepted' });

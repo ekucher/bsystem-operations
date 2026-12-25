@@ -1,5 +1,6 @@
 import type { AlertChannel, Destination } from './alertChannels.js';
 import { assertWritable, type Db } from './db.js';
+import { compactPayload, MAX_PAYLOAD_BYTES } from './eventPayload.js';
 import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
 import { generateApiKey, hashSecret, hashesMatch } from './crypto.js';
 import type {
@@ -333,16 +334,27 @@ export class OperationsRepository {
   // a key if an admin deliberately restores it (reissueApiKey) — keys are
   // never shown to a human who could carry one over by hand.
   revokeServer(id: string, now: string): { changed: boolean; server: ServerRow | undefined } {
-    const result = this.db
-      .prepare(
-        `UPDATE servers
-         SET status = 'revoked', api_key_hash = NULL, key_issue_until = NULL
-         WHERE id = ? AND status IN ('pending', 'approved')`,
-      )
-      .run(id);
-    // Інакше сервер повернувся б сам — за ще не використаним кодом.
-    this.voidEnrollmentCodes(id, now);
-    return { changed: result.changes > 0, server: this.getServer(id) };
+    return this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE servers
+           SET status = 'revoked', api_key_hash = NULL, key_issue_until = NULL
+           WHERE id = ? AND status IN ('pending', 'approved')`,
+        )
+        .run(id);
+      // Інакше сервер повернувся б сам — за ще не використаним кодом.
+      this.voidEnrollmentCodes(id, now);
+      // Недоставлене від імені цього сервера вже не надсилається, лише
+      // лишається в dashboard.
+      this.db
+        .prepare(
+          `UPDATE notification_deliveries
+           SET status = 'skipped', reason = 'revoked', next_attempt_at = NULL, completed_at = ?
+           WHERE server_id = ? AND status = 'pending'`,
+        )
+        .run(now, id);
+      return { changed: result.changes > 0, server: this.getServer(id) };
+    })();
   }
 
   // Коди, видані цьому серверу або вже закріплені за ним.
@@ -498,7 +510,9 @@ export class OperationsRepository {
     now: string;
     eventId?: string;
     occurredAt?: string;
+    maxPayloadBytes?: number;
   }): void {
+    // Потік і успіх копії визначає повна подія, зберігається — вкорочена.
     const payload = input.payload as EventPayload;
     const stream = classifyEvent(input.category, input.severity, payload);
     const occurredAt = input.occurredAt ? eventTime(input.occurredAt, input.now) : null;
@@ -513,7 +527,7 @@ export class OperationsRepository {
           input.serverId,
           input.category,
           input.severity,
-          JSON.stringify(input.payload),
+          compactPayload(payload, input.maxPayloadBytes ?? MAX_PAYLOAD_BYTES),
           input.now,
           input.eventId ?? null,
           occurredAt,
@@ -531,6 +545,17 @@ export class OperationsRepository {
           .run(okAt, input.serverId, okAt);
       }
     })();
+  }
+
+  // Скільки місця зайняли події сервера від `since`; 500 — рядок без тіла
+  // разом з індексами. Рахується за базою, тож перезапуск не обнуляє.
+  storedEventBytes(serverId: string, since: string): number {
+    const { bytes } = this.db
+      .prepare(
+        'SELECT COALESCE(SUM(octet_length(payload) + 500), 0) AS bytes FROM events WHERE server_id = ? AND created_at > ?',
+      )
+      .get(serverId, since) as { bytes: number };
+    return bytes;
   }
 
   listRecentEvents(serverId: string, limit: number): EventRow[] {

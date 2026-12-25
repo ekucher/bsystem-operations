@@ -62,7 +62,12 @@ export type ServiceStatusEntry = z.infer<typeof ServiceStatusEntry>;
 export const EventPayload = z.object({
   message: z.string().min(1),
   component: z.string().optional(),
-  services: z.array(ServiceStatusEntry).optional(),
+  // Зайве відкидається окремо, подія лишається. Справжній знімок — до десятка
+  // служб, а назва служби Windows не довша за 256 знаків.
+  services: z
+    .array(ServiceStatusEntry)
+    .transform((services) => services.filter(({ name }) => name.length <= 256).slice(0, 100))
+    .optional(),
   details: z.record(z.string(), z.unknown()).optional(),
 });
 export type EventPayload = z.infer<typeof EventPayload>;
@@ -97,6 +102,13 @@ export type EnrollRequest = z.infer<typeof EnrollRequest>;
 export const ServerProfile = z.enum(['always-on', 'working-hours']).optional().catch(undefined);
 export type ServerProfile = z.infer<typeof ServerProfile>;
 
+const AgentVersion = z
+  .string()
+  .max(100)
+  .transform((value) => cleanLine(value) || undefined)
+  .optional()
+  .catch(undefined);
+
 export const EventRequest = z.object({
   serverProfile: ServerProfile,
   category: EventCategory,
@@ -108,7 +120,7 @@ export const EventRequest = z.object({
   // Необов'язкові поля конверта: версія Toolkit і код завершення прогону
   // (exitCode може бути і в payload.details — так його передає Archive).
   exitCode: z.number().int().optional(),
-  bravoVersion: z.string().min(1).max(100).optional(),
+  bravoVersion: AgentVersion,
 });
 export type EventRequest = z.infer<typeof EventRequest>;
 
@@ -137,8 +149,6 @@ export type NotificationStatus = z.infer<typeof NotificationStatus>;
 
 const NOT_BLANK = 'must contain visible characters';
 const line = (max: number) => z.string().min(1).max(max).transform(cleanLine).refine((value) => value !== '', NOT_BLANK);
-// Довідкове: хибне значення не відхиляє запит.
-const agentVersion = z.string().max(100).transform(cleanLine).optional().catch(undefined);
 
 export const NotificationId = z.uuid().toLowerCase();
 
@@ -150,7 +160,7 @@ export const NotificationRequest = z.object({
   severity: Severity,
   title: line(200),
   text: z.string().min(1).max(1800).transform(cleanText).refine((value) => value !== '', NOT_BLANK),
-  bravoVersion: agentVersion,
+  bravoVersion: AgentVersion,
   test: z.boolean().optional().catch(undefined),
 });
 export type NotificationRequest = z.infer<typeof NotificationRequest>;
@@ -160,7 +170,7 @@ export const RegisterRequest = z.object({
   code: z.string().min(1),
   serverId: z.uuid(),
   hostname: line(MAX_NAME_LENGTH),
-  bravoVersion: agentVersion,
+  bravoVersion: AgentVersion,
 });
 export type RegisterRequest = z.infer<typeof RegisterRequest>;
 
@@ -191,7 +201,7 @@ export const NotificationListQuery = z.object({
 export type NotificationListQuery = z.infer<typeof NotificationListQuery>;
 
 export const HeartbeatRequest = z.object({
-  bravoVersion: z.string().optional(),
+  bravoVersion: AgentVersion,
   serverProfile: ServerProfile,
 });
 export type HeartbeatRequest = z.infer<typeof HeartbeatRequest>;

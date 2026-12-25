@@ -137,7 +137,7 @@ export class EnrollmentCodeStore {
   }
 
   private registerLocked(input: Parameters<EnrollmentCodeStore['register']>[0]): RegisterResult {
-    const { serverId, now } = input;
+    const { now } = input;
     const row = CODE_FORMAT.test(input.code)
       ? (this.db.prepare(`${SELECT} WHERE c.code_hash = ?`).get(hashSecret(input.code)) as CodeRow | undefined)
       : undefined;
@@ -152,6 +152,11 @@ export class EnrollmentCodeStore {
       return reject('expired');
     }
     const claimHash = hashSecret(input.claim);
+    // Той самий GUID іншим регістром — той самий сервер.
+    const known = this.db.prepare('SELECT id FROM servers WHERE lower(id) = lower(?)').get(input.serverId) as
+      | { id: string }
+      | undefined;
+    const serverId = known?.id ?? input.serverId.toLowerCase();
     const server = this.repository.getServer(serverId);
     if (row.used_at !== null) {
       if (row.used_server_id !== serverId || !hashesMatch(row.used_claim_hash, claimHash)) {

@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { scheduleSessionCleanup } from './auth.js';
 import { ConfigError, loadConfig, type AppConfig } from './config.js';
 import { openDb } from './db.js';
+import { scheduleDiskSpaceCheck } from './diskSpace.js';
 import { MonitorState } from './monitorState.js';
 import { createIngestApp } from './ingestApp.js';
 import { NotificationStore } from './notificationStore.js';
@@ -45,6 +46,7 @@ const notificationTimer = scheduleNotificationCleanup(notifications, config);
 const notificationWorker = new NotificationWorker(notifications, repository, config, monitor);
 notificationWorker.start();
 const offlineTimer = scheduleOfflineMonitor(repository, config, monitor);
+const diskTimer = scheduleDiskSpaceCheck(repository, config, monitor);
 const sessionTimer = scheduleSessionCleanup(repository);
 
 const server = app.listen(config.port, () => {
@@ -84,6 +86,7 @@ function shutdown(signal: NodeJS.Signals): void {
   clearInterval(retentionTimer);
   clearInterval(notificationTimer);
   clearInterval(offlineTimer);
+  clearInterval(diskTimer);
   clearInterval(sessionTimer);
 
   const deliveriesDone = notificationWorker.stop();

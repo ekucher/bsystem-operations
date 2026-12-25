@@ -49,7 +49,7 @@ export function createNotificationsRouter(
       repository.touchLastSeen(
         server.id,
         now.toISOString(),
-        { bravoVersion: parsed.data.bravoVersion || undefined },
+        { bravoVersion: parsed.data.bravoVersion },
         parsed.data.occurredAt,
       );
       res.status(202).json({ status: 'accepted' });

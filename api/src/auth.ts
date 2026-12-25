@@ -322,13 +322,17 @@ export function requireSameOrigin() {
   };
 }
 
-// Обмеження на ключ сервера; ставиться після автентифікації.
+// Обмеження на ключ сервера, від коротшого вікна до довшого; ставиться після
+// автентифікації.
 export function limitPerServer(...limiters: RequestRateLimiter[]) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const waitMs = Math.max(...limiters.map((limiter) => limiter.hit(req.operationsServer!.id)));
-    if (waitMs > 0) {
-      tooManyRequests(res, waitMs);
-      return;
+    for (const limiter of limiters) {
+      const waitMs = limiter.hit(req.operationsServer!.id);
+      if (waitMs > 0) {
+        // Відхилене не зараховується до решти меж.
+        tooManyRequests(res, waitMs);
+        return;
+      }
     }
     next();
   };
@@ -373,13 +377,13 @@ export class RequestRateLimiter {
 
   // Повертає 0, якщо запит дозволено, інакше — скільки мс чекати. Вікно
   // спільне для всіх адрес, тож пам'ять звільняється з кожним новим вікном.
-  hit(key: string, weight = 1): number {
+  hit(key: string): number {
     const now = this.clock();
     if (now - this.windowStart >= this.windowMs || (this.counts.size >= MAX_LIMITER_KEYS && !this.counts.has(key))) {
       this.windowStart = now;
       this.counts.clear();
     }
-    const count = (this.counts.get(key) ?? 0) + weight;
+    const count = (this.counts.get(key) ?? 0) + 1;
     this.counts.set(key, count);
     return count <= this.max ? 0 : this.windowStart + this.windowMs - now;
   }

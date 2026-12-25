@@ -140,7 +140,9 @@ describe('реєстрація', () => {
     ];
     expect(new Set(answers.map((res) => `${res.status} ${res.text}`))).toEqual(new Set(['401 {"error":"code_rejected"}']));
     const logged = warn.mock.calls.flat().join('\n');
-    for (const reason of ['unknown', 'expired', 'revoked', 'already used', 'already registered', 'another server']) {
+    // Невідомий код рядка не пише: перебір витіснив би решту журналу.
+    expect(logged).not.toContain('unknown');
+    for (const reason of ['expired', 'revoked', 'already used', 'already registered', 'another server']) {
       expect(logged).toContain(reason);
     }
     for (const { code } of [expired, revoked, used, fresh, targeted]) {
@@ -199,6 +201,26 @@ describe('реєстрація', () => {
     expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
     vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ['Date'] });
     expect((await register(code, randomUUID())).status).toBe(200);
+  });
+});
+
+describe('serverId', () => {
+  it('іншим регістром — той самий сервер, другого рядка немає', async () => {
+    const { db, issue, register, repository } = await setup();
+    const { id } = addApprovedServer(repository);
+    expect((await register((await issue()).code, id.toUpperCase())).status).toBe(401);
+    expect((await register((await issue({ serverId: id })).code, id.toUpperCase())).status).toBe(200);
+    // Рядок, який /enroll колись записав великими літерами.
+    db.pragma('foreign_keys = OFF');
+    for (const [table, column] of [['servers', 'id'], ['enrollment_codes', 'server_id'], ['enrollment_codes', 'used_server_id']]) {
+      db.exec(`UPDATE ${table} SET ${column} = upper(${column})`);
+    }
+    const { code } = await issue({ serverId: id.toUpperCase() });
+    expect((await register(code, id)).status).toBe(200);
+    expect(repository.listServers()).toHaveLength(1);
+    const fresh = randomUUID().toUpperCase();
+    await register((await issue()).code, fresh);
+    expect(repository.getServer(fresh.toLowerCase())).toBeDefined();
   });
 });
 

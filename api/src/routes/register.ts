@@ -31,12 +31,16 @@ export function createRegisterRouter(codes: EnrollmentCodeStore, failures: Reque
       const result = codes.register({ ...parsed.data, claim: claim.data, now: new Date().toISOString() });
       if (!result.ok) {
         failures.hit(clientAddress(req));
-        // eslint-disable-next-line no-console
-        console.warn(`register: rejected for server ${parsed.data.serverId}, code ${result.codeId ?? '-'}: ${result.reason}`);
+        // Перебір навмання в журнал рядками не пише (див. ingestApp.ts).
+        if (result.codeId !== null) {
+          // eslint-disable-next-line no-console
+          console.warn(`register: rejected for server ${parsed.data.serverId}, code ${result.codeId}: ${result.reason}`);
+        }
         res.status(401).json({ error: 'code_rejected' });
         return;
       }
       const { server, apiKey } = result;
+      req.operationsServer = server;
       res.setHeader('Cache-Control', 'no-store');
       res.status(200).json({
         status: server.status,
