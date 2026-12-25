@@ -111,7 +111,7 @@ describe('тексти сповіщень', () => {
     expect(await delivered(channel, formatRecoveryMessage(winter, channel, mark))).toBe(
       [
         bold("✅ SRV-01 (01234567): сервер знову на зв'язку"),
-        "Сигнал відновлено: 23.12.2026 17:20. Не було зв'язку понад 2 год. 30 хв.",
+        'Сигнал відновлено: 23.12.2026 17:20 (сповіщення про втрату: 23.12.2026 14:50)',
       ].join('\n'),
     );
   });
@@ -140,7 +140,7 @@ describe('тексти сповіщень', () => {
     expect(offline).toContain('Останній сигнал: 01.08.2026 00:30 (1 дн. 1 год. тому)');
     expect(offline).toContain('Остання справна копія: 29.03.2026 04:00');
     expect(formatRecoveryMessage(server, 'telegram', '2026-08-01T22:00:00.000Z')).toContain(
-      "02.08.2026 03:00. Не було зв'язку понад 2 год.",
+      'Сигнал відновлено: 02.08.2026 03:00 (сповіщення про втрату: 02.08.2026 01:00)',
     );
   });
 
@@ -162,13 +162,12 @@ describe('тексти сповіщень', () => {
     expect(formatOfflineMessage(server, 'telegram', now)).toContain('Останній сигнал: 23.12.2026 16:14\n');
   });
 
-  it('відновлення: без online_since — last_seen_at; тривалість ≤0 і старий online_since не називаються', () => {
+  it('відновлення: без online_since — last_seen_at; старий online_since не називається', () => {
     const at = (overrides: Partial<ServerRow>) =>
       formatRecoveryMessage(makeServer(overrides), 'telegram', mark).split('\n')[1];
     expect(at({ last_seen_at: '2026-12-23T13:35:00.000Z' })).toBe(
-      "Сигнал відновлено: 23.12.2026 15:35. Не було зв'язку понад 45 хв.",
+      'Сигнал відновлено: 23.12.2026 15:35 (сповіщення про втрату: 23.12.2026 14:50)',
     );
-    expect(at({ online_since: '2026-12-23T12:50:30.000Z' })).toBe('Сигнал відновлено: 23.12.2026 14:50.');
     expect(at({ online_since: mark })).toBeUndefined();
     expect(at({ online_since: '2026-12-01T00:00:00.000Z', last_seen_at: '2026-12-23T13:35:00.000Z' })).toBeUndefined();
   });

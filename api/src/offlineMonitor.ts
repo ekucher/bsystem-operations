@@ -110,12 +110,12 @@ export function formatOfflineMessage(server: ServerRow, channel: AlertChannel, n
 export function formatRecoveryMessage(server: ServerRow, channel: AlertChannel, alertedAt: string): string {
   const lines = [headline('✅', server, channel, "сервер знову на зв'язку")];
   const restored = server.online_since ?? server.last_seen_at;
-  const lost = duration(Date.parse(restored ?? '') - Date.parse(alertedAt));
   const at = kyivTime(restored);
   // online_since, давніший за сповіщення, — не час цього відновлення: тоді
-  // ні часу, ні тривалості не називаємо. «Понад», бо зв'язок зник ще раніше.
+  // його не називаємо. Тривалості теж немає: доки канал не приймав
+  // повідомлень, сервер міг озватися й зникнути знову.
   if (at !== null && Date.parse(restored ?? '') > Date.parse(alertedAt)) {
-    lines.push(`Сигнал відновлено: ${at}.${lost === null ? '' : ` Не було зв'язку понад ${lost}`}`);
+    lines.push(`Сигнал відновлено: ${at} (сповіщення про втрату: ${kyivTime(alertedAt)})`);
   }
   return lines.join('\n');
 }
