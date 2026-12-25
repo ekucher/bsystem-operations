@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DESTINATIONS, MAX_LENGTH, messengerOf } from './alertChannels.js';
 import { formatDigest, formatNotification, type Message } from './notificationMessage.js';
 import { cleanLine, cleanText } from './notificationText.js';
+import type { Severity } from './schemas.js';
 
 const AT = '2026-12-25T10:00:00.000Z';
 const NOW = new Date(AT);
@@ -20,10 +21,10 @@ const message = (overrides: Partial<Message> = {}): Message => ({
 describe('formatNotification', () => {
   it('заголовок — із реєстру: значок, заклад, сервер, операція', () => {
     expect(formatNotification(message(), 'slack-general', NOW)).toBe(
-      '🚨 Заклад · SRV-01: збій копії\nПотрібна дія: перевірити диск\nЖурнал: C:\\BRAVO\\LOGS\\a_b.log',
+      '🚨 Заклад · SRV-01: збій копії\n│ Потрібна дія: перевірити диск\n│ Журнал: C:\\BRAVO\\LOGS\\a_b.log',
     );
     expect(formatNotification(message(), 'discord', NOW)).toBe(
-      '**🚨 Заклад · SRV-01\\: збій копії**\nПотрібна дія\\: перевірити диск\nЖурнал\\: C\\:\\\\BRAVO\\\\LOGS\\\\a\\_b.log',
+      '**🚨 Заклад · SRV-01: збій копії**\n│ Потрібна дія\\: перевірити диск\n│ Журнал\\: C\\:\\\\BRAVO\\\\LOGS\\\\a\\_b.log',
     );
   });
 
@@ -43,7 +44,8 @@ describe('formatNotification', () => {
     for (const channel of ['discord', 'discord-general', 'teams'] as const) {
       const body = formatNotification(message({ title: cleanLine(HOSTILE), text: HOSTILE }), channel, NOW).split('\n').slice(1).join('\n');
       expect(body).toBe(
-        '@\u200Beveryone \\<@\u200B1\\> \\[x\\]\\(https\\://evil.test\\) \\*\\*b\\*\\* \\|\\|s\\|\\| \\`c\\` www.evil.test\n\\# h\n\\> q\n\\- l',
+        '│ @\u200Beveryone \\<@\u200B1\\> \\[x\\]\\(https\\:\u200B//evil.\u200Btest\\) \\*\\*b\\*\\* \\|\\|s\\|\\| ' +
+          '\\`c\\` www.\u200Bevil.\u200Btest\n│ \\# h\n│ \\> q\n│ \\- l',
       );
     }
   });
@@ -55,6 +57,33 @@ describe('formatNotification', () => {
       expect(body).not.toMatch(/:\/\/|evil\.test|@b/);
       expect(body).toContain('5.4.0 C:\\BRAVO LOGS\\my.log');
     }
+  });
+
+  const FILES =
+    'BRAVO_SETUP.ps1 (BRAVO.local.config), a.b.json; x.zip x.exe README.md health.log. deploy/x.ps1 "C:\\A B\\c.txt" \\\\srv.corp\\копії\\a.bin C:\\x.dat';
+  const LINKS = [
+    'www.evil.md', 'evil.test', 'evil.ps1.test', 'evil.test/x.ps1', 'evil.md/x', 'https://evil.md/a.log', 'evil.test?a.md',
+    '\\evil.test/a', '\\evil.test', 'C:\\x;evil.test/login', 'C:\\evil.test/a', '\\\\evil.test/a', '(evil.test)', 'я:evil.test',
+  ];
+  it.each(['slack', 'telegram', 'viber'] as const)('%s: назви файлів, команди й шляхи дослівні, домени розірвано', (channel) => {
+    const body = (text: string) => formatNotification(message({ text }), channel, NOW).split('\n')[1];
+    expect(body(FILES)).toBe(`│ ${FILES}`);
+    for (const link of LINKS) {
+      expect(body(link)).not.toMatch(/evil\.(test|md)|:\/\//);
+      expect(body(link).replaceAll('\u200B', '')).toBe(`│ ${link}`);
+    }
+  });
+
+  it.each(['discord', 'teams'] as const)('%s: голі домени й запрошення теж розірвано', (channel) => {
+    const body = (text: string) => formatNotification(message({ text }), channel, NOW).split('\n')[1];
+    expect(body('discord.gg/abc evil.test BRAVO.local.config')).toBe('│ discord.\u200Bgg/abc evil.\u200Btest BRAVO.local.config');
+  });
+
+  it('рядок тіла, схожий на заголовок іншого закладу, від заголовка відрізняється', () => {
+    const text = 'ok\n\n🚨 Інший заклад · SRV-02: збій';
+    expect(formatNotification(message({ text }), 'telegram', NOW).split('\n').slice(1)).toEqual([
+      '│ ok', '│', '│ 🚨 Інший заклад · SRV-02: збій',
+    ]);
   });
 
   const LONG = ['Потрібна дія: ' + '_'.repeat(400), ...Array.from({ length: 40 }, (_, i) => `рядок ${i} ${'*'.repeat(20)}`)];
@@ -74,7 +103,7 @@ describe('formatNotification', () => {
       expect(text).toMatch(/надіслано із затримкою\.$/);
       expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
       if (long.text.includes('Журнал:')) {
-        expect(text).toContain('\nЖурнал');
+        expect(text).toContain('\n│ Журнал');
       }
     }
   });
@@ -82,21 +111,33 @@ describe('formatNotification', () => {
   it('вкорочене зберігає дію, журнал і показує, що щось пропущено', () => {
     const text = formatNotification(message({ text: [...LONG, 'Журнал: C:\\a.log'].join('\n') }), 'discord', NOW);
     const lines = text.split('\n');
-    expect(lines[1]).toMatch(/^Потрібна дія\\: (\\_){400}$/);
+    expect(lines[1]).toMatch(/^│ Потрібна дія\\: (\\_){400}$/);
     expect(lines.at(-2)).toMatch(/…$/);
-    expect(lines.at(-1)).toBe('Журнал\\: C\\:\\\\a.log');
+    expect(lines.at(-1)).toBe('│ Журнал\\: C\\:\\\\a.log');
     expect(text.length).toBeGreaterThan(1900);
   });
 });
 
+const items = (...severities: Severity[]) => severities.map((severity) => ({ severity, title: 'назва' }));
+
+it('зведення з довгими заголовками критичних вміщується в межу', () => {
+  const long = Array(40).fill({ severity: 'CRITICAL', title: '_'.repeat(200) });
+  const sender = message({ institution_name: '_'.repeat(100), hostname: '_'.repeat(255) });
+  for (const channel of DESTINATIONS) {
+    const text = formatDigest(sender, long, channel);
+    expect(text.length).toBeLessThanOrEqual(MAX_LENGTH[messengerOf(channel)]);
+    expect(text.match(/🚨/gu)).toHaveLength(6);
+  }
+});
+
 it('зведення називає сервер, кількість і найгірше', () => {
-  expect(formatDigest(message(), ['SUCCESS', 'ERROR', 'SUCCESS'], 'slack').split('\n')).toEqual([
+  expect(formatDigest(message(), items('SUCCESS', 'ERROR', 'SUCCESS'), 'slack').split('\n')).toEqual([
     '❌ Заклад · SRV-01: ще 3 повідомлення у дашборді',
     'Сервер надсилає забагато повідомлень, тож решту зібрано тут.',
     'Серед них — помилок: 1 · успішних: 2',
   ]);
-  expect(formatDigest(message(), Array(5).fill('WARNING'), 'slack')).toContain('ще 5 повідомлень');
-  expect(formatDigest(message(), Array(21).fill('WARNING'), 'slack')).toContain('ще 21 повідомлення');
+  expect(formatDigest(message(), items(...Array(5).fill('WARNING')), 'slack')).toContain('ще 5 повідомлень');
+  expect(formatDigest(message(), items(...Array(21).fill('WARNING')), 'slack')).toContain('ще 21 повідомлення');
 });
 
 describe('очищення тексту', () => {

@@ -88,7 +88,7 @@ export class NotificationWorker {
       const text =
         job.content.kind === 'message'
           ? formatNotification(job.content.message, channel, startedAt)
-          : formatDigest(job.content.sender, job.content.severities, channel);
+          : formatDigest(job.content.sender, job.content.items, channel);
       try {
         await this.monitor.attempt(channel, this.config.alertTargets, text, false);
       } catch (err) {

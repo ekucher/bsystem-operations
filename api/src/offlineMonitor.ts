@@ -1,7 +1,8 @@
-import { ALERT_CHANNELS, AlertDeliveryError, configuredChannels, plainName, type AlertChannel } from './alertChannels.js';
+import { ALERT_CHANNELS, AlertDeliveryError, configuredChannels, type AlertChannel } from './alertChannels.js';
 import { kyivTime } from './kyivTime.js';
 import { MonitorState } from './monitorState.js';
 import { connectionState, type StatusConfig } from './serverStatus.js';
+import { senderPlace } from './notificationMessage.js';
 import type { OperationsRepository, ServerRow } from './repository.js';
 import type { AppConfig } from './config.js';
 
@@ -101,7 +102,7 @@ export function formatRecoveryMessage(server: ServerRow, channel: AlertChannel, 
 // Перший рядок — те, що видно в push: де і що сталося. Назва закладу відома
 // лише для серверів, підключених за кодом; для решти — код закладу.
 function headline(icon: string, server: ServerRow, channel: AlertChannel, event: string): string {
-  const line = `${icon} ${plainName(server.institution_name ?? server.institution_code, channel)} · ${plainName(server.hostname, channel)}: ${event}`;
+  const line = `${icon} ${senderPlace(server, channel)}: ${event}`;
   return channel === 'discord' ? `**${line}**` : line;
 }
 

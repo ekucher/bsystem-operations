@@ -18,28 +18,40 @@ export interface Message extends Sender {
   occurred_at: string;
 }
 
+export type DigestItem = Pick<Message, 'severity' | 'title'>;
+
 const LATE_AFTER_MS = 15 * 60_000;
 const ICONS: Record<Severity, string> = { SUCCESS: '✅', WARNING: '⚠️', ERROR: '❌', CRITICAL: '🚨' };
 const MAX_INSTITUTION = 60;
 const MAX_HOSTNAME = 63;
 
-function headline(icon: string, sender: Sender, event: string, messenger: AlertChannel): string {
+// «Заклад · сервер», знешкоджене для месенджера.
+export function senderPlace(sender: Sender, messenger: AlertChannel): string {
   const institution = truncate(cleanLine(sender.institution_name ?? sender.institution_code), MAX_INSTITUTION);
-  const hostname = truncate(cleanLine(sender.hostname), MAX_HOSTNAME);
-  const line = plainLine(`${institution} · ${hostname}: ${event}`, messenger);
-  return messenger === 'discord' ? `**${icon} ${line}**` : `${icon} ${line}`;
+  return plainLine(`${institution} · ${truncate(cleanLine(sender.hostname), MAX_HOSTNAME)}`, messenger);
 }
 
-// Межа (щонайменше 1) стосується вже знешкодженого рядка: екранування його
+function headline(icon: string, sender: Sender, event: string, messenger: AlertChannel): string {
+  const line = `${icon} ${senderPlace(sender, messenger)}: ${plainLine(event, messenger)}`;
+  return messenger === 'discord' ? `**${line}**` : line;
+}
+
+// Рядок тіла. Риска відрізняє текст закладу від заголовка, який пише сам
+// dashboard: підробити в тілі «заголовок» іншого закладу не вийде.
+function bodyLine(raw: string, messenger: AlertChannel): string {
+  return `│ ${plainLine(raw, messenger)}`.trimEnd();
+}
+
+// Межа (щонайменше 4) стосується вже знешкодженого рядка: екранування його
 // подовжує.
 function clip(raw: string, max: number, messenger: AlertChannel): string {
   let kept = raw;
-  let line = plainLine(raw, messenger);
+  let line = bodyLine(raw, messenger);
   while (line.length > max) {
     const excess = Math.max(1, Math.ceil((line.length - max) / 2));
     // Не розрізати сурогатну пару навпіл.
     kept = kept.slice(0, Math.max(0, kept.length - excess)).replace(/[\uD800-\uDBFF]$/, '');
-    line = `${plainLine(kept, messenger)}…`;
+    line = `${bodyLine(kept, messenger)}…`;
   }
   return line;
 }
@@ -48,7 +60,7 @@ function clip(raw: string, max: number, messenger: AlertChannel): string {
 // вміститься.
 function fitBody(text: string, max: number, messenger: AlertChannel): string {
   const lines = text.split('\n');
-  const full = lines.map((line) => plainLine(line, messenger)).join('\n');
+  const full = lines.map((line) => bodyLine(line, messenger)).join('\n');
   if (full.length <= max) {
     return full;
   }
@@ -57,10 +69,10 @@ function fitBody(text: string, max: number, messenger: AlertChannel): string {
   let body = clip(lines[0], max - tail.length, messenger);
   for (const line of lines.slice(1, journalAt > 0 ? journalAt : undefined)) {
     const room = max - tail.length - body.length - 1;
-    const next = plainLine(line, messenger);
-    // 2 — місце для «…» окремим рядком, якщо не вміститься наступний.
-    if (next.length > room - 2) {
-      return `${body}${room < 1 ? '' : `\n${next.length > room ? clip(line, room, messenger) : '…'}`}${tail}`;
+    const next = bodyLine(line, messenger);
+    // 4 — місце для «│ …» окремим рядком, якщо не вміститься наступний.
+    if (next.length > room - 4) {
+      return `${body}${room < 4 ? '' : `\n${next.length > room ? clip(line, room, messenger) : '│ …'}`}${tail}`;
     }
     body += `\n${next}`;
   }
@@ -89,16 +101,25 @@ function notificationsWord(count: number): string {
   return form === 'one' || form === 'few' ? 'повідомлення' : 'повідомлень';
 }
 
-export function formatDigest(sender: Sender, severities: Severity[], channel: Destination): string {
+// Стільки CRITICAL зведення називає поіменно.
+const DIGEST_CRITICAL_TITLES = 5;
+const DIGEST_TITLE_LENGTH = 100;
+
+export function formatDigest(sender: Sender, items: DigestItem[], channel: Destination): string {
   const messenger = messengerOf(channel);
-  const count = severities.length;
-  const worst = SEVERITY_LABELS.find(([severity]) => severities.includes(severity))?.[0] ?? 'WARNING';
-  const parts = SEVERITY_LABELS.map(([severity, label]) => [severities.filter((s) => s === severity).length, label] as const)
-    .filter(([n]) => n > 0)
-    .map(([n, label]) => `${label}: ${n}`);
+  const count = items.length;
+  const parts = SEVERITY_LABELS.map(
+    ([severity, label]) => [severity, label, items.filter((item) => item.severity === severity).length] as const,
+  ).filter(([, , n]) => n > 0);
+  const critical = items.filter(({ severity }) => severity === 'CRITICAL');
+  const unnamed = critical.length - DIGEST_CRITICAL_TITLES;
   return [
-    headline(ICONS[worst], sender, `ще ${count} ${notificationsWord(count)} у дашборді`, messenger),
+    headline(ICONS[parts[0][0]], sender, `ще ${count} ${notificationsWord(count)} у дашборді`, messenger),
     'Сервер надсилає забагато повідомлень, тож решту зібрано тут.',
-    `Серед них — ${parts.join(' · ')}`,
+    ...critical
+      .slice(0, DIGEST_CRITICAL_TITLES)
+      .map(({ title }) => bodyLine(`${ICONS.CRITICAL} ${truncate(title, DIGEST_TITLE_LENGTH)}`, messenger)),
+    ...(unnamed > 0 ? [`Не названо критичних: ${unnamed}`] : []),
+    `Серед них — ${parts.map(([, label, n]) => `${label}: ${n}`).join(' · ')}`,
   ].join('\n');
 }

@@ -408,9 +408,9 @@ describe('назва сервера не стає розміткою', () => {
   const HOST = '[Увійти](https://evil.test) *x*\n# y';
 
   it.each([
-    ['discord', DISCORD, '**⚠️ 0\\_1 · \\[Увійти\\]\\(https\\://evil.test\\) \\*x\\* \\# y'],
-    ['teams', { teams: { url: 'https://teams.test/hook' } }, '⚠️ 0\\_1 · \\[Увійти\\]\\(https\\://evil.test\\) \\*x\\* \\# y'],
-    ['telegram', { telegram: { botToken: 't', chatId: '1' } }, '⚠️ 0_1 · [Увійти](https://evil.test) *x* # y'],
+    ['discord', DISCORD, '**⚠️ 0\\_1 · \\[Увійти\\]\\(https\\:\u200B//evil.\u200Btest\\) \\*x\\* \\# y'],
+    ['teams', { teams: { url: 'https://teams.test/hook' } }, '⚠️ 0\\_1 · \\[Увійти\\]\\(https\\:\u200B//evil.\u200Btest\\) \\*x\\* \\# y'],
+    ['telegram', { telegram: { botToken: 't', chatId: '1' } }, '⚠️ 0_1 · [Увійти](https:\u200B//evil.\u200Btest) *x* # y'],
   ] as const)('%s', async (_channel, targets, expected) => {
     const { db, repository, check } = setup(targets);
     addServer(repository, HOST, 3 * HOUR);

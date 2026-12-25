@@ -1,7 +1,7 @@
 import type { DeliveryFailure, Destination } from './alertChannels.js';
 import type { Db } from './db.js';
 import { eventTime } from './eventStream.js';
-import type { Message, Sender } from './notificationMessage.js';
+import type { DigestItem, Message, Sender } from './notificationMessage.js';
 import type { NotificationListQuery, NotificationRequest, NotificationStatus, Severity } from './schemas.js';
 
 const MINUTE_MS = 60_000;
@@ -13,13 +13,16 @@ export const GIVE_UP_MS = 72 * HOUR_MS;
 export const STALE_SUCCESS_MS = 24 * HOUR_MS;
 // Стільки повідомлень одного сервера йде в канал за годину; решта — зведенням.
 export const HOURLY_LIMIT = 30;
+// Коли межу вичерпано, CRITICAL іде й далі, окремими повідомленнями, поки їх
+// за годину не стало стільки. Лише понад це вони потрапляють у зведення.
+export const CRITICAL_HOURLY_LIMIT = 30;
 export const DIGEST_INTERVAL_MS = 15 * MINUTE_MS;
 export const PACE_MS = 2_000;
 // Оренда каналу на час відправки: довша за найдовшу (Viber — два запити по
 // 10 с). Якщо процес упав посеред неї, повідомлення піде ще раз.
 export const LEASE_MS = MINUTE_MS;
 
-export type SkipReason = 'over_limit' | 'channel_off' | 'stale';
+export type SkipReason = 'over_limit' | 'channel_off' | 'stale' | 'revoked';
 
 export interface Job {
   channel: Destination;
@@ -27,7 +30,7 @@ export interface Job {
   // Кілька — зведення понад ліміт.
   deliveryIds: number[];
   attempts: number;
-  content: { kind: 'message'; message: Message } | { kind: 'digest'; sender: Sender; severities: Severity[] };
+  content: { kind: 'message'; message: Message } | { kind: 'digest'; sender: Sender; items: DigestItem[] };
 }
 
 export interface Failure {
@@ -57,13 +60,18 @@ export interface NotificationView {
   deliveries: Array<{
     channel: string;
     status: 'pending' | 'delivered' | 'failed' | 'skipped';
-    reason: DeliveryFailure | SkipReason | null;
+    // expired — строк минув раніше, ніж дійшло до першої спроби.
+    reason: DeliveryFailure | SkipReason | 'expired' | null;
     httpStatus: number | null;
     attempts: number;
     nextAttemptAt: string | null;
     completedAt: string | null;
   }>;
 }
+
+// Рядок, який час надсилати. last_attempt_at із майбутнього лишив хибний
+// годинник: така пауза не діє. Параметри — двічі поточний час.
+const DUE_SQL = `d.status = 'pending' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= ? OR d.last_attempt_at > ?)`;
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -198,6 +206,7 @@ export class NotificationStore {
     return this.db
       .transaction((): Job | null => {
         const nowIso = now.toISOString();
+        this.expire(channel, now);
         // set_at з майбутнього лишив хибний годинник: така пауза не діє.
         const busy = this.db
           .prepare('SELECT 1 FROM channel_slots WHERE channel = ? AND set_at <= ? AND next_at > ?')
@@ -205,21 +214,12 @@ export class NotificationStore {
         if (busy) {
           return null;
         }
-        this.db
-          .prepare(
-            `UPDATE notification_deliveries
-             SET status = 'skipped', reason = 'stale', next_attempt_at = NULL, completed_at = ?
-             WHERE channel = ? AND status = 'pending' AND EXISTS (
-               SELECT 1 FROM notifications n
-               WHERE n.id = notification_deliveries.notification_id AND n.severity = 'SUCCESS' AND n.occurred_at < ?)`,
-          )
-          .run(nowIso, channel, iso(now.getTime() - STALE_SUCCESS_MS));
         const heads = this.db
           .prepare(
-            `SELECT server_id AS serverId, MIN(id) AS id FROM notification_deliveries
-             WHERE channel = ? AND status = 'pending'
-               AND (next_attempt_at IS NULL OR next_attempt_at <= ? OR last_attempt_at > ?)
-             GROUP BY server_id`,
+            `SELECT d.server_id AS serverId, MIN(d.id) AS id FROM notification_deliveries d
+             JOIN servers s ON s.id = d.server_id AND s.status = 'approved'
+             WHERE d.channel = ? AND ${DUE_SQL}
+             GROUP BY d.server_id`,
           )
           .all(channel, nowIso, nowIso) as Array<{ serverId: string; id: number }>;
         heads.sort((a, b) => servedAt(a.serverId) - servedAt(b.serverId) || a.id - b.id);
@@ -235,31 +235,55 @@ export class NotificationStore {
       .immediate();
   }
 
-  private jobFor(channel: Destination, head: { serverId: string; id: number }, now: Date): Job | null {
-    const since = (ms: number): string => iso(now.getTime() - ms);
-    const { sent } = this.db
+  // Строки діють на всю чергу каналу, а не лише на рядок, який саме
+  // надсилають, і навіть поки канал на паузі: інакше після його відновлення
+  // пішли б повідомлення багатоденної давності.
+  private expire(channel: Destination, now: Date): void {
+    const at = now.toISOString();
+    const older = (condition: string): string =>
+      `channel = ? AND status = 'pending' AND EXISTS (
+         SELECT 1 FROM notifications n WHERE n.id = notification_deliveries.notification_id AND ${condition})`;
+    this.db
       .prepare(
-        `SELECT COUNT(*) AS sent FROM notification_deliveries
-         WHERE channel = ? AND server_id = ? AND completed_at > ? AND status = 'delivered'`,
+        `UPDATE notification_deliveries
+         SET status = 'failed', reason = COALESCE(reason, 'expired'), next_attempt_at = NULL, completed_at = ?
+         WHERE ${older('n.created_at <= ?')}`,
       )
-      .get(channel, head.serverId, since(HOUR_MS)) as { sent: number };
-    if (sent < HOURLY_LIMIT) {
-      const message = this.db
+      .run(at, channel, iso(now.getTime() - GIVE_UP_MS));
+    this.db
+      .prepare(
+        `UPDATE notification_deliveries
+         SET status = 'skipped', reason = 'stale', next_attempt_at = NULL, completed_at = ?
+         WHERE ${older("n.severity = 'SUCCESS' AND n.occurred_at < ?")}`,
+      )
+      .run(at, channel, iso(now.getTime() - STALE_SUCCESS_MS));
+  }
+
+  private jobFor(channel: Destination, head: { serverId: string; id: number }, now: Date): Job | null {
+    const nowIso = now.toISOString();
+    const since = (ms: number): string => iso(now.getTime() - ms);
+    const sent = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(n.severity = 'CRITICAL'), 0) AS critical
+         FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id
+         WHERE d.channel = ? AND d.server_id = ? AND d.completed_at > ? AND d.status = 'delivered'`,
+      )
+      .get(channel, head.serverId, since(HOUR_MS)) as { total: number; critical: number };
+    if (sent.total < HOURLY_LIMIT) {
+      return this.messageJob(channel, head.serverId, head.id);
+    }
+    const criticalAllowed = sent.critical < CRITICAL_HOURLY_LIMIT;
+    if (criticalAllowed) {
+      const critical = this.db
         .prepare(
-          `SELECT s.institution_name, s.institution_code, s.hostname, n.severity, n.title, n.text, n.test, n.occurred_at,
-                  d.attempts
-           FROM notification_deliveries d
-           JOIN notifications n ON n.id = d.notification_id JOIN servers s ON s.id = d.server_id
-           WHERE d.id = ?`,
+          `SELECT d.id FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id
+           WHERE d.channel = ? AND d.server_id = ? AND ${DUE_SQL} AND n.severity = 'CRITICAL'
+           ORDER BY d.id LIMIT 1`,
         )
-        .get(head.id) as Message & { attempts: number };
-      return {
-        channel,
-        serverId: head.serverId,
-        deliveryIds: [head.id],
-        attempts: message.attempts,
-        content: { kind: 'message', message },
-      };
+        .get(channel, head.serverId, nowIso, nowIso) as { id: number } | undefined;
+      if (critical) {
+        return this.messageJob(channel, head.serverId, critical.id);
+      }
     }
     const recentDigest = this.db
       .prepare(
@@ -270,12 +294,18 @@ export class NotificationStore {
     if (recentDigest) {
       return null;
     }
+    // CRITICAL, який лише чекає повтору, лишається окремим повідомленням.
     const rows = this.db
       .prepare(
-        `SELECT d.id, d.attempts, n.severity FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id
-         WHERE d.channel = ? AND d.server_id = ? AND d.status = 'pending' ORDER BY d.id`,
+        `SELECT d.id, d.attempts, n.severity, n.title
+         FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id
+         WHERE d.channel = ? AND d.server_id = ? AND d.status = 'pending' AND (n.severity <> 'CRITICAL' OR ? = 0)
+         ORDER BY d.id`,
       )
-      .all(channel, head.serverId) as Array<{ id: number; attempts: number; severity: Severity }>;
+      .all(channel, head.serverId, criticalAllowed ? 1 : 0) as Array<{ id: number; attempts: number } & DigestItem>;
+    if (rows.length === 0) {
+      return null;
+    }
     const sender = this.db
       .prepare('SELECT institution_name, institution_code, hostname FROM servers WHERE id = ?')
       .get(head.serverId) as Sender;
@@ -284,17 +314,32 @@ export class NotificationStore {
       serverId: head.serverId,
       deliveryIds: rows.map((row) => row.id),
       attempts: Math.max(...rows.map((row) => row.attempts)),
-      content: { kind: 'digest', sender, severities: rows.map((row) => row.severity) },
+      content: { kind: 'digest', sender, items: rows.map(({ severity, title }) => ({ severity, title })) },
     };
   }
 
+  private messageJob(channel: Destination, serverId: string, deliveryId: number): Job {
+    const message = this.db
+      .prepare(
+        `SELECT s.institution_name, s.institution_code, s.hostname, n.severity, n.title, n.text, n.test, n.occurred_at,
+                d.attempts
+         FROM notification_deliveries d
+         JOIN notifications n ON n.id = d.notification_id JOIN servers s ON s.id = d.server_id
+         WHERE d.id = ?`,
+      )
+      .get(deliveryId) as Message & { attempts: number };
+    return { channel, serverId, deliveryIds: [deliveryId], attempts: message.attempts, content: { kind: 'message', message } };
+  }
+
+  // Рядок могли закрити, поки повідомлення йшло (відкликання): доставлене
+  // лишається доставленим.
   succeed(job: Job, startedAt: number, now: Date): void {
     const digest = job.content.kind === 'digest';
     const update = this.db.prepare(
       `UPDATE notification_deliveries
        SET status = ?, reason = ?, http_status = NULL, attempts = attempts + 1,
            last_attempt_at = ?, next_attempt_at = NULL, completed_at = ?
-       WHERE id = ? AND status = 'pending'`,
+       WHERE id = ? AND status <> 'delivered'`,
     );
     const at = now.toISOString();
     this.db

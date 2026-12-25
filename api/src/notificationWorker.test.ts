@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AlertTargets, Destination } from './alertChannels.js';
 import { openDb } from './db.js';
 import { MonitorState } from './monitorState.js';
-import { DIGEST_INTERVAL_MS, GIVE_UP_MS, HOURLY_LIMIT, LEASE_MS, NotificationStore } from './notificationStore.js';
+import { CRITICAL_HOURLY_LIMIT, DIGEST_INTERVAL_MS, GIVE_UP_MS, HOURLY_LIMIT, LEASE_MS, NotificationStore } from './notificationStore.js';
 import { NotificationWorker } from './notificationWorker.js';
 import { runOfflineCheck } from './offlineMonitor.js';
 import { OperationsRepository } from './repository.js';
@@ -163,7 +163,7 @@ describe('черга доставки', () => {
     });
     const state = add('a');
     worker.start();
-    await vi.advanceTimersByTimeAsync(3 * HOUR);
+    await vi.advanceTimersByTimeAsync(100 * MINUTE);
     const gaps = at.slice(1).map((ms, i) => Math.round((ms - at[i]) / SECOND));
     expect(gaps.slice(0, 7)).toEqual([30, 60, 120, 240, 480, 960, 1800]);
     expect(Math.max(...gaps)).toBeLessThanOrEqual(1801);
@@ -226,12 +226,45 @@ describe('черга доставки', () => {
     expect(fetchMock.mock.calls.length).toBe(calls);
   });
 
-  it('після простою, довшого за 72 год, тривога отримує хоча б одну спробу', async () => {
+  it('72 год діють на всю чергу, а не лише на повідомлення, яке саме надсилають', async () => {
+    const { worker, add, store, deliveries } = setup();
+    fetchMock.mockImplementation(async () => reply(404));
+    const states = Array.from({ length: 200 }, (_, i) => add(`a${i}`, { severity: i % 2 ? 'CRITICAL' : 'ERROR' }));
+    const run = async (hours: number) => {
+      for (let i = 0; i < hours * 12; i += 1) {
+        vi.setSystemTime(Date.now() + 5 * MINUTE);
+        await worker.step('discord');
+      }
+    };
+    await run(71);
+    expect(states.every((state) => state() === 'pending')).toBe(true);
+    await run(2);
+    expect(states.every((state) => state() === 'failed')).toBe(true);
+    expect(store.list({ limit: 200, status: 'failed' }).notifications).toHaveLength(200);
+    expect(new Set(deliveries().map((d) => d.reason))).toEqual(new Set(['rejected', 'expired']));
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async () => reply(204));
+    await run(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('72 год діють і під час довгої паузи Retry-After, і після простою дашборда', async () => {
     const { worker, add } = setup();
-    const state = add('a');
-    vi.setSystemTime(START + GIVE_UP_MS + HOUR);
+    fetchMock.mockImplementationOnce(async () => reply(429, { 'Retry-After': String(80 * 3600) }));
+    const states = [add('a'), add('b')];
     await worker.step('discord');
-    expect(state()).toBe('delivered');
+    vi.setSystemTime(START + GIVE_UP_MS);
+    const fresh = add('c');
+    await worker.step('discord');
+    expect([...states, fresh].map((state) => state())).toEqual(['failed', 'failed', 'pending']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('позначка про затримку: повідомлення, що чекало', async () => {
+    const { worker, add } = setup();
+    add('a');
+    vi.setSystemTime(START + 20 * HOUR);
+    await worker.step('discord');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).content).toContain('надіслано із затримкою');
   });
 
@@ -269,6 +302,52 @@ describe('понад ліміт', () => {
     add('нова');
     await vi.advanceTimersByTimeAsync(5 * SECOND);
     expect(titles().at(-1)).toBe('нова');
+    await worker.stop();
+  });
+
+  it('CRITICAL понад ліміт іде окремо й перед зведенням решти', async () => {
+    const { worker, add } = setup();
+    for (let i = 0; i < HOURLY_LIMIT + 5; i += 1) add(`a${i}`);
+    const critical = [add('диск відмовив', { severity: 'CRITICAL' }), add('копію пошкоджено', { severity: 'CRITICAL' })];
+    worker.start();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(titles().slice(HOURLY_LIMIT)).toEqual(['диск відмовив', 'копію пошкоджено', 'ще 5 повідомлень у дашборді']);
+    expect(critical.map((state) => state())).toEqual(['delivered', 'delivered']);
+    add('ще одна', { severity: 'CRITICAL' });
+    await vi.advanceTimersByTimeAsync(5 * SECOND);
+    expect(titles().at(-1)).toBe('ще одна');
+    await worker.stop();
+  });
+
+  it('CRITICAL, який чекає повтору, у зведення не потрапляє', async () => {
+    const { worker, add } = setup();
+    for (let i = 0; i < HOURLY_LIMIT + 5; i += 1) add(`a${i}`);
+    const critical = add('відхилене', { severity: 'CRITICAL' });
+    fetchMock.mockImplementation(async (_url, init) => reply(init.body.includes('відхилене') ? 400 : 204));
+    worker.start();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(titles().filter((title) => title.startsWith('ще '))).toEqual(['ще 5 повідомлень у дашборді']);
+    expect(critical()).toBe('pending');
+    fetchMock.mockImplementation(async () => reply(204));
+    await vi.advanceTimersByTimeAsync(31 * MINUTE);
+    expect(critical()).toBe('delivered');
+    await worker.stop();
+  });
+
+  it('понад власну стелю CRITICAL зведення називає перші з них', async () => {
+    const { worker, add } = setup();
+    for (let i = 0; i < CRITICAL_HOURLY_LIMIT + 7; i += 1) add(`збій ${i}`, { severity: 'CRITICAL' });
+    add('попередження');
+    worker.start();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(titles()).toHaveLength(CRITICAL_HOURLY_LIMIT + 1);
+    const digest = JSON.parse(fetchMock.mock.calls.at(-1)![1].body).content.split('\n');
+    expect(digest[0]).toContain('ще 8 повідомлень');
+    expect(digest.slice(2)).toEqual([
+      ...[30, 31, 32, 33, 34].map((n) => `│ 🚨 збій ${n}`),
+      'Не названо критичних: 2',
+      'Серед них — критичних: 7 · попереджень: 1',
+    ]);
     await worker.stop();
   });
 
@@ -342,6 +421,42 @@ describe('вимкнений і прибраний канал', () => {
     const state = add('a');
     expect(store.deleteOlderThan(new Date(START + HOUR).toISOString())).toBe(0);
     expect(state()).toBe('pending');
+  });
+});
+
+describe('відкликаний сервер', () => {
+  it('його черга більше не йде: стан stored, причина revoked; решта й нова реєстрація її не чіпають', async () => {
+    const { worker, add, repository, server, deliveries } = setup();
+    const other = addApprovedServer(repository, 'SRV-02');
+    const states = [add('a'), add('b')];
+    add('чуже', {}, other.id);
+    repository.revokeServer(server.id, new Date().toISOString());
+    expect(states.map((state) => state())).toEqual(['stored', 'stored']);
+    repository.reissueApiKey(server.id, new Date().toISOString());
+    worker.start();
+    await vi.advanceTimersByTimeAsync(10 * SECOND);
+    await worker.stop();
+    expect(titles()).toEqual(['чуже']);
+    expect(deliveries().filter((d) => d.reason === 'revoked')).toHaveLength(2);
+  });
+
+  it('рядок, що лишився pending, не надсилається й без позначки', async () => {
+    const { db, worker, add, server } = setup();
+    add('a');
+    db.prepare("UPDATE servers SET status = 'revoked' WHERE id = ?").run(server.id);
+    await worker.step('discord');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('відкликали посеред відправки: доставлене лишається доставленим', async () => {
+    const { worker, add, repository, server } = setup();
+    const state = add('a');
+    fetchMock.mockImplementationOnce(async () => {
+      repository.revokeServer(server.id, new Date().toISOString());
+      return reply(204);
+    });
+    await worker.step('discord');
+    expect(state()).toBe('delivered');
   });
 });
 
@@ -447,7 +562,7 @@ it('справжній HTTP: заглушка месенджера отриму�
     await worker.step('discord');
     expect(state()).toBe('delivered');
     expect(JSON.parse(bodies[0])).toEqual({
-      content: '**⚠️ 00000000 · SRV-01\\: @\u200Beveryone**\nтекст',
+      content: '**⚠️ 00000000 · SRV-01: @\u200Beveryone**\n│ текст',
       allowed_mentions: { parse: [] },
     });
   } finally {

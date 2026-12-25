@@ -66,30 +66,41 @@ export function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
 
-// Назва сервера приходить від агента, тож у жодному месенджері вона не
-// мусить когось згадати, стати розміткою чи окремим рядком. Slack екранує
-// buildRequest, Telegram і Viber показують текст як є. Невидимий пробіл
-// після @ не дає зробити згадку (Telegram робить її й без розмітки).
-export function plainName(name: string, channel: AlertChannel): string {
-  const oneLine = name.replace(/[\s\u0085]+/g, ' ').replace(/@/g, '@\u200B');
-  return hasMarkup(channel) ? oneLine.replace(MARKUP, '\\$&') : oneLine;
+// Розмітка Discord і Teams. Slack екранує buildRequest, Telegram і Viber
+// показують текст як є.
+const MARKUP = /[\\*_~`|>#[\]()<:]/g;
+
+// Слова рядка: шлях X:\… чи \\сервер\… (зокрема з пробілами в каталогах) або
+// будь-що між роздільниками.
+const SEPARATORS = String.raw`\s;,|<>"'\x60()«»[\]`;
+const WORDS = new RegExp(
+  String.raw`((?:[A-Za-z]:\\|\\\\)[^${SEPARATORS}]*(?: [^${SEPARATORS}\\/]+\\[^${SEPARATORS}]*)*)|[^${SEPARATORS}]+`,
+  'g',
+);
+const FILE_TYPES = 'ps1|log|config|json|zip|exe|md';
+const FILE_NAME = new RegExp(String.raw`^(?!www\.)[\p{L}\p{N}_.\\-]+\.(?:${FILE_TYPES})[.:!?]*$`, 'iu');
+const DOMAIN_DOT = new RegExp(String.raw`\.(?!(?:${FILE_TYPES})[.:!?]*$)(?=\p{L}{2})`, 'giu');
+const URL_DOT = /\.(?=\p{L}{2})/gu;
+
+// Невидимий пробіл не дає месенджеру зробити посилання навіть із голого
+// домену. Справжні шляхи й назви файлів лишаються дослівними: їх копіюють.
+function breakLinks(line: string): string {
+  return line.replace(WORDS, (word: string, filePath: string | undefined) => {
+    if ((filePath !== undefined && !word.includes('/')) || FILE_NAME.test(word)) {
+      return word;
+    }
+    const dot = word.includes('//') || /^www\./i.test(word) ? URL_DOT : DOMAIN_DOT;
+    return word.replace(/:(?=\/\/)/g, ':\u200B').replace(dot, '.\u200B');
+  });
 }
 
-const MARKUP = /[\\*_~`|>#[\]()<:]/g;
-const hasMarkup = (messenger: AlertChannel): boolean => messenger === 'discord' || messenger === 'teams';
-
-// Те саме для рядка чужого тексту: зберігає відступи й не дає посиланню стати
-// клікабельним. У Discord і Teams адресу розриває екранована двокрапка, решта
-// перетворює на посилання й голий домен. Шлях до файлу лишається дослівним,
-// щоб його можна було скопіювати.
+// Рядок чужого тексту (зокрема назва сервера), знешкоджений для месенджера: не
+// згадує, не стає розміткою чи посиланням.
 export function plainLine(line: string, messenger: AlertChannel): string {
-  const safe = line.replace(/@/g, '@\u200B');
-  if (hasMarkup(messenger)) {
-    return safe.replace(MARKUP, '\\$&').replace(/^(\s*)-/, '$1\\-');
-  }
-  return safe.replace(/\S+/g, (word) =>
-    word.replace(word.includes('\\') ? /:(?=\/\/)/g : /:(?=\/\/)|\.(?=\p{L}{2})/gu, '$&\u200B'),
-  );
+  const safe = breakLinks(line).replace(/@/g, '@\u200B');
+  return messenger === 'discord' || messenger === 'teams'
+    ? safe.replace(MARKUP, '\\$&').replace(/^(\s*)-/, '$1\\-')
+    : safe;
 }
 
 type HttpChannel = Exclude<AlertChannel, 'viber'>;
