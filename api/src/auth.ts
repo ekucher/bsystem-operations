@@ -311,6 +311,23 @@ export function requireSameOrigin() {
   };
 }
 
+// Обмеження на ключ сервера; ставиться після автентифікації.
+export function limitPerServer(...limiters: RequestRateLimiter[]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const waitMs = Math.max(...limiters.map((limiter) => limiter.hit(req.operationsServer!.id)));
+    if (waitMs > 0) {
+      tooManyRequests(res, waitMs);
+      return;
+    }
+    next();
+  };
+}
+
+export function tooManyRequests(res: Response, waitMs: number): void {
+  res.setHeader('Retry-After', String(Math.ceil(waitMs / 1000)));
+  res.status(429).json({ error: 'too_many_requests' });
+}
+
 // Не більше max запитів за вікно з однієї адреси.
 export class RequestRateLimiter {
   private windowStart = 0;

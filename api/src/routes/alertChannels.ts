@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { ALERT_CHANNELS, AlertDeliveryError, isAlertChannel } from '../alertChannels.js';
+import { ALERT_CHANNELS, AlertDeliveryError, GENERAL_CHANNELS, isDestination, type Destination } from '../alertChannels.js';
 import { requireRole, requireSameOrigin } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import type { MonitorState } from '../monitorState.js';
@@ -19,7 +19,7 @@ export function createAlertChannelsRouter(
   // Лише «задано / не задано»: самих адрес і токенів у відповіді немає.
   const list = () => {
     const settings = repository.listAlertChannelSettings();
-    return ALERT_CHANNELS.map((channel) => {
+    const state = (channel: Destination) => {
       const setting = settings.get(channel);
       return {
         channel,
@@ -29,16 +29,17 @@ export function createAlertChannelsRouter(
         updatedBy: setting?.updatedBy ?? null,
         ...monitor.delivery(channel),
       };
-    });
+    };
+    return { channels: ALERT_CHANNELS.map(state), generalChannels: GENERAL_CHANNELS.map(state) };
   };
 
   router.get('/admin/alert-channels', adminOnly, (_req, res) => {
-    res.status(200).json({ channels: list() });
+    res.status(200).json(list());
   });
 
   router.put('/admin/alert-channels/:channel', adminOnly, requireSameOrigin(), (req, res) => {
     const { channel } = req.params;
-    if (!isAlertChannel(channel)) {
+    if (!isDestination(channel)) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
@@ -52,12 +53,12 @@ export function createAlertChannelsRouter(
       return;
     }
     repository.setAlertChannelEnabled(channel, parsed.data.enabled, req.authUser!.id, new Date().toISOString());
-    res.status(200).json({ channels: list() });
+    res.status(200).json(list());
   });
 
   router.post('/admin/alert-channels/:channel/test', adminOnly, requireSameOrigin(), (req, res, next) => {
     const { channel } = req.params;
-    if (!isAlertChannel(channel)) {
+    if (!isDestination(channel)) {
       res.status(404).json({ error: 'not_found' });
       return;
     }

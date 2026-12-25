@@ -1,4 +1,5 @@
 import { ALERT_CHANNELS, AlertDeliveryError, configuredChannels, plainName, type AlertChannel } from './alertChannels.js';
+import { kyivTime } from './kyivTime.js';
 import { MonitorState } from './monitorState.js';
 import { connectionState, type StatusConfig } from './serverStatus.js';
 import type { OperationsRepository, ServerRow } from './repository.js';
@@ -51,29 +52,6 @@ export function computeOfflineTransitions(
   return transitions;
 }
 
-// Контейнер працює в UTC, а читачі — в Україні, тож пояс задано явно.
-// Частини збираються вручну: роздільник дати й часу залежить від версії ICU.
-const KYIV_TIME = new Intl.DateTimeFormat('uk-UA', {
-  timeZone: 'Europe/Kyiv',
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-// null — часу немає або його не розібрати (format() на такому кидає виняток,
-// і черга каналу застрягла б).
-function kyivTime(iso: string | null): string | null {
-  const ms = Date.parse(iso ?? '');
-  if (Number.isNaN(ms)) {
-    return null;
-  }
-  const parts = Object.fromEntries(KYIV_TIME.formatToParts(ms).map(({ type, value }) => [type, value]));
-  return `${parts.day}.${parts.month}.${parts.year} ${parts.hour}:${parts.minute}`;
-}
-
 // Лише повні хвилини; null — менше хвилини, від'ємна чи невідома тривалість.
 // Від доби хвилини не показуються.
 function duration(ms: number): string | null {
@@ -120,15 +98,11 @@ export function formatRecoveryMessage(server: ServerRow, channel: AlertChannel, 
   return lines.join('\n');
 }
 
-// Перший рядок — те, що видно в push: де і що сталося. Назви закладу
-// dashboard не знає, лише код.
+// Перший рядок — те, що видно в push: де і що сталося. Назва закладу відома
+// лише для серверів, підключених за кодом; для решти — код закладу.
 function headline(icon: string, server: ServerRow, channel: AlertChannel, event: string): string {
-  const line = `${icon} ${plainName(server.institution_code, channel)} · ${plainName(server.hostname, channel)}: ${event}`;
+  const line = `${icon} ${plainName(server.institution_name ?? server.institution_code, channel)} · ${plainName(server.hostname, channel)}: ${event}`;
   return channel === 'discord' ? `**${line}**` : line;
-}
-
-function isEnabled(repository: OperationsRepository, channel: AlertChannel): boolean {
-  return repository.listAlertChannelSettings().get(channel)?.enabled !== false;
 }
 
 // Мітка епізоду ведеться окремо для кожного каналу й змінюється лише після
@@ -155,7 +129,7 @@ async function runChannel(
       continue;
     }
     // Канал могли вимкнути, поки черга надсилалася.
-    if (!isEnabled(repository, channel)) {
+    if (!repository.isAlertChannelEnabled(channel)) {
       return;
     }
     try {
@@ -191,7 +165,7 @@ export async function runOfflineCheck(
   const servers = repository.listServers();
   const active: AlertChannel[] = [];
   for (const channel of ALERT_CHANNELS) {
-    if (config.alertTargets[channel] === undefined || !isEnabled(repository, channel)) {
+    if (config.alertTargets[channel] === undefined || !repository.isAlertChannelEnabled(channel)) {
       // Інакше після ввімкнення канал отримав би «знову онлайн» про
       // епізод, що давно минув.
       repository.clearOfflineAlerts(channel);

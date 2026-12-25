@@ -15,6 +15,8 @@ const TARGETS: Required<AlertTargets> = {
   slack: { url: 'https://slack.test/hook' },
   teams: { url: 'https://teams.test/hook' },
   viber: { authToken: 'viber-test-token-0000' },
+  'discord-general': { url: 'https://discord-general.test/hook' },
+  'slack-general': { url: 'https://slack-general.test/hook' },
 };
 // Одна відповідь для всіх: Viber читає тіло, решті досить коду.
 const ok = () => viberReply({ status: 0, members: [{ id: 'a', role: 'admin' }, { id: 'boss', role: 'superadmin' }] });

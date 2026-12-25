@@ -1,3 +1,6 @@
+import { DESTINATIONS } from './alertChannels.js';
+import type { AppConfig } from './config.js';
+import type { NotificationStore } from './notificationStore.js';
 import type { OperationsRepository } from './repository.js';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -25,6 +28,33 @@ export function scheduleRetentionCleanup(repository: OperationsRepository, reten
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('retention: cleanup tick failed', err);
+    }
+  };
+  run();
+  return setInterval(run, ONE_DAY_MS);
+}
+
+// Повідомлення закладів: тексти довше не потрібні, а повтор того самого
+// notificationId через стільки днів уже неможливий.
+export function scheduleNotificationCleanup(
+  store: NotificationStore,
+  config: Pick<AppConfig, 'notificationRetentionDays' | 'alertTargets'>,
+): NodeJS.Timeout {
+  const run = (): void => {
+    try {
+      const now = new Date();
+      store.skipAbandoned(
+        DESTINATIONS.filter((channel) => config.alertTargets[channel] !== undefined),
+        now,
+      );
+      const deleted = store.deleteOlderThan(new Date(now.getTime() - config.notificationRetentionDays * ONE_DAY_MS).toISOString());
+      if (deleted > 0) {
+        // eslint-disable-next-line no-console
+        console.log(`retention: deleted ${deleted} notification(s) older than ${config.notificationRetentionDays}d`);
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('retention: notification cleanup tick failed', err);
     }
   };
   run();

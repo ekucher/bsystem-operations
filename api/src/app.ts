@@ -3,6 +3,7 @@ import type { AppConfig } from './config.js';
 import type { Db } from './db.js';
 import { createHealthRouter } from './health.js';
 import { MonitorState } from './monitorState.js';
+import { NotificationStore } from './notificationStore.js';
 import type { OperationsRepository } from './repository.js';
 import { createAdminRouter } from './routes/admin.js';
 import { createAlertChannelsRouter } from './routes/alertChannels.js';
@@ -10,6 +11,7 @@ import { createAuthRouter } from './routes/auth.js';
 import { createEnrollRouter } from './routes/enroll.js';
 import { createEventsRouter } from './routes/events.js';
 import { createHeartbeatRouter } from './routes/heartbeat.js';
+import { createAdminNotificationsRouter, createNotificationsRouter } from './routes/notifications.js';
 
 // Separated from index.ts so tests can build an app against an in-memory
 // repository without binding a port. `db` is passed alongside
@@ -40,6 +42,9 @@ export function createApp(
   // client's own X-Forwarded-For value be used directly, trivially
   // spoofable to bypass that same limiter.
   app.set('trust proxy', config.trustProxyHops);
+  const notifications = new NotificationStore(db);
+  // До загального express.json(): цей маршрут читає тіло сам, після ключа.
+  app.use('/api/v1', createNotificationsRouter(repository, notifications, config));
   // 1mb = nginx's default client_max_body_size: one limit end to end.
   app.use(express.json({ limit: '1mb' }));
   app.use(createHealthRouter(db, config, monitor));
@@ -47,6 +52,7 @@ export function createApp(
   app.use('/api/v1', createEnrollRouter(repository, config));
   app.use('/api/v1', createAdminRouter(repository, config));
   app.use('/api/v1', createAlertChannelsRouter(repository, config, monitor));
+  app.use('/api/v1', createAdminNotificationsRouter(repository, notifications));
   app.use('/api/v1', createEventsRouter(repository));
   app.use('/api/v1', createHeartbeatRouter(repository));
 

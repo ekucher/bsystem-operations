@@ -6,12 +6,24 @@
 export const ALERT_CHANNELS = ['discord', 'telegram', 'slack', 'teams', 'viber'] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 
+// Канал звичайних повідомлень (general) окремо від тривог (alerts).
+export const GENERAL_CHANNELS = ['discord-general', 'slack-general'] as const;
+export const DESTINATIONS = [...ALERT_CHANNELS, ...GENERAL_CHANNELS] as const;
+export type Destination = (typeof DESTINATIONS)[number];
+
 export interface AlertTargets {
   discord?: { url: string };
   telegram?: { botToken: string; chatId: string };
   slack?: { url: string };
   teams?: { url: string };
   viber?: { authToken: string };
+  'discord-general'?: { url: string };
+  'slack-general'?: { url: string };
+}
+
+// Месенджер визначає формат тіла, розмітку й межу довжини.
+export function messengerOf(channel: Destination): AlertChannel {
+  return channel.replace(/-general$/, '') as AlertChannel;
 }
 
 // no_superadmin і bad_response дає лише Viber: у каналі нема від чийого
@@ -20,18 +32,20 @@ export type DeliveryFailure = 'timeout' | 'network' | 'rate_limited' | 'rejected
 
 export class AlertDeliveryError extends Error {
   constructor(
-    public readonly channel: AlertChannel,
+    public readonly channel: Destination,
     public readonly reason: DeliveryFailure,
     // HTTP-код, а для Viber — код помилки з тіла відповіді.
     public readonly status?: number,
+    // Скільки месенджер просив чекати (лише rate_limited і лише якщо сказав).
+    public readonly retryAfterMs?: number,
   ) {
     super(`${channel}: ${reason}${status === undefined ? '' : ` (${channel === 'viber' ? 'code' : 'HTTP'} ${status})`}`);
     this.name = 'AlertDeliveryError';
   }
 }
 
-export function isAlertChannel(value: string): value is AlertChannel {
-  return (ALERT_CHANNELS as readonly string[]).includes(value);
+export function isDestination(value: string): value is Destination {
+  return (DESTINATIONS as readonly string[]).includes(value);
 }
 
 export function configuredChannels(targets: AlertTargets): AlertChannel[] {
@@ -39,15 +53,15 @@ export function configuredChannels(targets: AlertTargets): AlertChannel[] {
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
-// Довше за це на прохання месенджера не чекаємо: повторить наступний тик.
+// Довше за це в межах однієї відправки не чекаємо: повторить наступний тик.
 const MAX_RATE_LIMIT_WAIT_MS = 10_000;
 const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
 
 // Довше повідомлення Discord (2000) і Telegram (4096) відхиляють, і воно
 // повторювалося б щотику, ніколи не дійшовши.
-const MAX_LENGTH: Record<AlertChannel, number> = { discord: 2000, telegram: 4096, slack: 4000, teams: 4000, viber: 7000 };
+export const MAX_LENGTH: Record<AlertChannel, number> = { discord: 2000, telegram: 4096, slack: 4000, teams: 4000, viber: 7000 };
 
-function truncate(text: string, max: number): string {
+export function truncate(text: string, max: number): string {
   // Не розрізати сурогатну пару навпіл.
   return text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
@@ -58,15 +72,32 @@ function truncate(text: string, max: number): string {
 // після @ не дає зробити згадку (Telegram робить її й без розмітки).
 export function plainName(name: string, channel: AlertChannel): string {
   const oneLine = name.replace(/[\s\u0085]+/g, ' ').replace(/@/g, '@\u200B');
-  return channel === 'discord' || channel === 'teams' ? oneLine.replace(/[\\*_~`|>#[\]()<:]/g, '\\$&') : oneLine;
+  return hasMarkup(channel) ? oneLine.replace(MARKUP, '\\$&') : oneLine;
+}
+
+const MARKUP = /[\\*_~`|>#[\]()<:]/g;
+const hasMarkup = (messenger: AlertChannel): boolean => messenger === 'discord' || messenger === 'teams';
+
+// Те саме для рядка чужого тексту: зберігає відступи й не дає посиланню стати
+// клікабельним. У Discord і Teams адресу розриває екранована двокрапка, решта
+// перетворює на посилання й голий домен. Шлях до файлу лишається дослівним,
+// щоб його можна було скопіювати.
+export function plainLine(line: string, messenger: AlertChannel): string {
+  const safe = line.replace(/@/g, '@\u200B');
+  if (hasMarkup(messenger)) {
+    return safe.replace(MARKUP, '\\$&').replace(/^(\s*)-/, '$1\\-');
+  }
+  return safe.replace(/\S+/g, (word) =>
+    word.replace(word.includes('\\') ? /:(?=\/\/)/g : /:(?=\/\/)|\.(?=\p{L}{2})/gu, '$&\u200B'),
+  );
 }
 
 type HttpChannel = Exclude<AlertChannel, 'viber'>;
 
-function buildRequest(channel: HttpChannel, targets: AlertTargets, text: string): { url: string; body: unknown } {
-  switch (channel) {
+function buildRequest(channel: Destination, targets: AlertTargets, text: string): { url: string; body: unknown } {
+  switch (messengerOf(channel) as HttpChannel) {
     case 'discord':
-      return { url: targets.discord!.url, body: { content: text, allowed_mentions: { parse: [] } } };
+      return { url: (targets[channel] as { url: string }).url, body: { content: text, allowed_mentions: { parse: [] } } };
     case 'telegram':
       return {
         url: `https://api.telegram.org/bot${targets.telegram!.botToken}/sendMessage`,
@@ -75,7 +106,7 @@ function buildRequest(channel: HttpChannel, targets: AlertTargets, text: string)
       };
     case 'slack':
       return {
-        url: targets.slack!.url,
+        url: (targets[channel] as { url: string }).url,
         body: { text: text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), mrkdwn: false },
       };
     case 'teams':
@@ -115,7 +146,7 @@ interface Reply {
   text: string;
 }
 
-async function post(channel: AlertChannel, url: string, body: unknown): Promise<Reply> {
+async function post(channel: Destination, url: string, body: unknown): Promise<Reply> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -140,12 +171,16 @@ async function post(channel: AlertChannel, url: string, body: unknown): Promise<
 }
 
 // Пауза в секундах: заголовок Retry-After, інакше тіло — `retry_after` у
-// Discord, `parameters.retry_after` у Telegram.
-function readRetryAfterMs(res: Reply): number {
+// Discord, `parameters.retry_after` у Telegram. undefined — месенджер не сказав.
+function readRetryAfterMs(res: Reply): number | undefined {
   const valid = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const header = res.retryAfter;
   if (header !== null && header.trim() !== '' && valid(Number(header))) {
     return Number(header) * 1000;
+  }
+  const date = Date.parse(header ?? '');
+  if (!Number.isNaN(date)) {
+    return Math.max(0, date - Date.now());
   }
   try {
     const body = JSON.parse(res.text) as { retry_after?: unknown; parameters?: { retry_after?: unknown } } | null;
@@ -156,7 +191,7 @@ function readRetryAfterMs(res: Reply): number {
   } catch {
     // Тіла немає або це не JSON.
   }
-  return DEFAULT_RATE_LIMIT_WAIT_MS;
+  return undefined;
 }
 
 const VIBER_TOO_MANY_REQUESTS = 12;
@@ -199,21 +234,32 @@ async function sendViber(authToken: string, text: string): Promise<void> {
   await callViber('post', authToken, { from: sender.id, type: 'text', text });
 }
 
-export async function sendAlert(channel: AlertChannel, targets: AlertTargets, message: string): Promise<void> {
-  const text = truncate(message, MAX_LENGTH[channel]);
+export async function sendAlert(
+  channel: Destination,
+  targets: AlertTargets,
+  message: string,
+  // false — на 429 одразу відмова з retryAfterMs: паузу веде черга.
+  retryRateLimited = true,
+): Promise<void> {
+  const text = truncate(message, MAX_LENGTH[messengerOf(channel)]);
   if (channel === 'viber') {
     await sendViber(targets.viber!.authToken, text);
     return;
   }
   const { url, body } = buildRequest(channel, targets, text);
   let res = await post(channel, url, body);
+  if (res.status === 429 && retryRateLimited) {
+    const waitMs = readRetryAfterMs(res) ?? DEFAULT_RATE_LIMIT_WAIT_MS;
+    if (waitMs <= MAX_RATE_LIMIT_WAIT_MS) {
+      // Рівно одна повторна спроба; далі — наступний тик монітора.
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      res = await post(channel, url, body);
+    }
+  }
   if (res.status === 429) {
-    // Рівно одна повторна спроба; далі — наступний тик монітора.
-    const waitMs = Math.min(readRetryAfterMs(res), MAX_RATE_LIMIT_WAIT_MS);
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
-    res = await post(channel, url, body);
+    throw new AlertDeliveryError(channel, 'rate_limited', 429, readRetryAfterMs(res));
   }
   if (!res.ok) {
-    throw new AlertDeliveryError(channel, res.status === 429 ? 'rate_limited' : 'rejected', res.status);
+    throw new AlertDeliveryError(channel, 'rejected', res.status);
   }
 }

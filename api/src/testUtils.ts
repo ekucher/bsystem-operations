@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { createApp } from './app.js';
 import type { AppConfig } from './config.js';
-import { hashPassword } from './crypto.js';
+import { hashPassword, hashSecret } from './crypto.js';
 import { openDb, type Db } from './db.js';
 import { MonitorState } from './monitorState.js';
 import { OperationsRepository, type UserRow } from './repository.js';
@@ -41,6 +41,9 @@ export function buildTestApp(
     enrollmentKeyWindowHours: 24,
     trustProxyHops: 1,
     alertTargets: {},
+    ingestPort: undefined,
+    publicUrl: undefined,
+    notificationRetentionDays: 30,
     offlineCheckIntervalMinutes: 5,
     gitSha: 'test-sha',
     ...overrides,
@@ -53,4 +56,16 @@ export function buildTestApp(
   );
   const monitor = new MonitorState();
   return { app: createApp(repository, config, db, monitor), repository, db, config, monitor };
+}
+
+// Підтверджений сервер із чинним ключем.
+export function addApprovedServer(
+  repository: OperationsRepository,
+  hostname = 'SRV-01',
+  now = new Date().toISOString(),
+): { id: string; apiKey: string } {
+  const id = randomUUID();
+  repository.upsertPendingServer({ id, institutionCode: '00000000', productType: 'LIMS', hostname, claim: 'claim', now });
+  repository.approveServer(id, now);
+  return { id, apiKey: repository.issueApiKey(id, hashSecret('claim'), now)! };
 }

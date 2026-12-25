@@ -1,4 +1,11 @@
-import { AlertDeliveryError, sendAlert, type AlertChannel, type AlertTargets, type DeliveryFailure } from './alertChannels.js';
+import {
+  AlertDeliveryError,
+  sendAlert,
+  type AlertChannel,
+  type AlertTargets,
+  type DeliveryFailure,
+  type Destination,
+} from './alertChannels.js';
 
 export interface ChannelDelivery {
   lastSuccessAt: string | null;
@@ -10,23 +17,55 @@ const STALLED_AFTER_INTERVALS = 3;
 // Стан монітора від запуску процесу. Навмисно в пам'яті: нова таблиця
 // вимагала б міграції, після якої попередня версія не запускається.
 export class MonitorState {
-  private readonly deliveries = new Map<AlertChannel, ChannelDelivery>();
+  private readonly deliveries = new Map<Destination, ChannelDelivery>();
+  private readonly queues = new Map<Destination, Promise<unknown>>();
+  // До якої миті (performance.now) месенджер просив не писати.
+  private readonly pausedUntilMs = new Map<Destination, number>();
   // Монотонний час: переведення годинника не вдає зупинку монітора.
   private checkedAtMs = performance.now();
-  // Канали, черга яких ще надсилається.
+  // Канали, черга сповіщень про зв'язок яких ще надсилається.
   readonly sending = new Set<AlertChannel>();
 
-  delivery(channel: AlertChannel): ChannelDelivery {
+  delivery(channel: Destination): ChannelDelivery {
     return this.deliveries.get(channel) ?? { lastSuccessAt: null, lastFailure: null };
   }
 
-  // Єдиний шлях відправки: і монітор, і перевірна кнопка лишають слід.
-  async deliver(channel: AlertChannel, targets: AlertTargets, message: string): Promise<void> {
+  // Спільний м'ютекс каналу: монітор зв'язку, перевірна кнопка й черга
+  // повідомлень закладів пишуть по одному, у порядку звернення.
+  exclusive<T>(channel: Destination, task: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(channel);
+    const run = previous ? previous.then(task) : task();
+    const settled: Promise<void> = run.then(
+      () => undefined,
+      () => undefined,
+    ).then(() => {
+      if (this.queues.get(channel) === settled) {
+        this.queues.delete(channel);
+      }
+    });
+    this.queues.set(channel, settled);
+    return run;
+  }
+
+  deliver(channel: Destination, targets: AlertTargets, message: string): Promise<void> {
+    return this.exclusive(channel, () => this.attempt(channel, targets, message));
+  }
+
+  // Єдиний шлях відправки: кожна спроба лишає слід. Викликати лише з
+  // exclusive().
+  async attempt(channel: Destination, targets: AlertTargets, message: string, retryRateLimited = true): Promise<void> {
+    const pauseMs = (this.pausedUntilMs.get(channel) ?? 0) - performance.now();
+    if (pauseMs > 0) {
+      throw new AlertDeliveryError(channel, 'rate_limited', 429, pauseMs);
+    }
     try {
-      await sendAlert(channel, targets, message);
+      await sendAlert(channel, targets, message, retryRateLimited);
       this.deliveries.set(channel, { ...this.delivery(channel), lastSuccessAt: new Date().toISOString() });
     } catch (err) {
       if (err instanceof AlertDeliveryError) {
+        if (err.retryAfterMs !== undefined) {
+          this.pausedUntilMs.set(channel, performance.now() + err.retryAfterMs);
+        }
         this.deliveries.set(channel, {
           ...this.delivery(channel),
           lastFailure: { at: new Date().toISOString(), reason: err.reason, status: err.status ?? null },

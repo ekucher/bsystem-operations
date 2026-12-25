@@ -141,3 +141,38 @@ describe('loadConfig — invalid input fails loudly', () => {
     }
   });
 });
+
+describe('повідомлення закладів і публічний вхід', () => {
+  it('типово вхід вимкнено, канал general не задано, тексти живуть 30 днів', () => {
+    expect(loadConfig(baseEnv())).toMatchObject({ ingestPort: undefined, publicUrl: undefined, notificationRetentionDays: 30 });
+  });
+
+  it('читає general окремо від alerts', () => {
+    const config = loadConfig(
+      baseEnv({
+        DISCORD_GENERAL_WEBHOOK_URL: 'https://discord.test/g',
+        SLACK_GENERAL_WEBHOOK_URL: 'https://slack.test/g',
+        INGEST_PORT: '8081',
+        OPERATIONS_PUBLIC_URL: 'https://ingest.example:8443/',
+      }),
+    );
+    expect(config.alertTargets).toEqual({
+      'discord-general': { url: 'https://discord.test/g' },
+      'slack-general': { url: 'https://slack.test/g' },
+    });
+    expect(config).toMatchObject({ ingestPort: 8081, publicUrl: 'https://ingest.example:8443' });
+  });
+
+  it.each([
+    ['INGEST_PORT', '8080'],
+    ['INGEST_PORT', '70000'],
+    ['OPERATIONS_PUBLIC_URL', 'http://ingest.example'],
+    ['OPERATIONS_PUBLIC_URL', 'https://ingest.example/path'],
+    ['OPERATIONS_PUBLIC_URL', 'https://user:pass@ingest.example'],
+    ['OPERATIONS_PUBLIC_URL', 'https://ingest.example#x'],
+    ['DISCORD_GENERAL_WEBHOOK_URL', 'http://discord.test/g'],
+    ['NOTIFICATION_RETENTION_DAYS', '0'],
+  ])('відхиляє %s=%s', (name, value) => {
+    expect(() => loadConfig(baseEnv({ [name]: value }))).toThrow(new RegExp(name));
+  });
+});

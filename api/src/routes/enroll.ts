@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Response } from 'express';
-import { RequestRateLimiter } from '../auth.js';
+import { RequestRateLimiter, tooManyRequests } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import { hashSecret, hashesMatch, secretsMatch } from '../crypto.js';
 import type { OperationsRepository, ServerRow } from '../repository.js';
@@ -82,8 +82,7 @@ export function createEnrollRouter(repository: OperationsRepository, config: App
     }
     const waitMs = limiter.hit(req.ip ?? '');
     if (waitMs > 0) {
-      res.setHeader('Retry-After', String(Math.ceil(waitMs / 1000)));
-      res.status(429).json({ error: 'too_many_requests' });
+      tooManyRequests(res, waitMs);
       return;
     }
     if (!secretsMatch(req.header('X-Bootstrap-Secret'), config.bootstrapSecret)) {

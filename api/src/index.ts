@@ -3,9 +3,11 @@ import { scheduleSessionCleanup } from './auth.js';
 import { ConfigError, loadConfig, type AppConfig } from './config.js';
 import { openDb } from './db.js';
 import { MonitorState } from './monitorState.js';
+import { NotificationStore } from './notificationStore.js';
+import { NotificationWorker } from './notificationWorker.js';
 import { OperationsRepository } from './repository.js';
 import { scheduleOfflineMonitor } from './offlineMonitor.js';
-import { scheduleRetentionCleanup } from './retention.js';
+import { scheduleNotificationCleanup, scheduleRetentionCleanup } from './retention.js';
 
 // Fail fast with a readable message (not a stack trace, not a silent
 // NaN/undefined creeping into request handling) when the environment is
@@ -37,6 +39,10 @@ const monitor = new MonitorState();
 const app = createApp(repository, config, db, monitor);
 
 const retentionTimer = scheduleRetentionCleanup(repository, config.eventRetentionDays);
+const notifications = new NotificationStore(db);
+const notificationTimer = scheduleNotificationCleanup(notifications, config);
+const notificationWorker = new NotificationWorker(notifications, repository, config, monitor);
+notificationWorker.start();
 const offlineTimer = scheduleOfflineMonitor(repository, config, monitor);
 const sessionTimer = scheduleSessionCleanup(repository);
 
@@ -49,6 +55,7 @@ const server = app.listen(config.port, () => {
 // size: stop the background timers so they can't fire mid-shutdown, stop
 // accepting new connections but let in-flight ones finish, then close the
 // DB handle (WAL checkpoint happens here) and exit.
+const SHUTDOWN_WAIT_MS = 8_000;
 let shuttingDown = false;
 function shutdown(signal: NodeJS.Signals): void {
   if (shuttingDown) {
@@ -59,14 +66,19 @@ function shutdown(signal: NodeJS.Signals): void {
   console.log(`${signal} received, shutting down...`);
 
   clearInterval(retentionTimer);
+  clearInterval(notificationTimer);
   clearInterval(offlineTimer);
   clearInterval(sessionTimer);
 
-  server.close((err) => {
+  const deliveriesDone = notificationWorker.stop();
+  server.close(async (err) => {
     if (err) {
       // eslint-disable-next-line no-console
       console.error('Error while closing HTTP server:', err);
     }
+    // Розпочата відправка встигне записати результат, інакше після запуску
+    // пішов би дубль. Docker чекає на зупинку 10 с.
+    await Promise.race([deliveriesDone, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))]);
     try {
       db.close();
     } catch (dbErr) {

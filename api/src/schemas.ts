@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cleanLine, cleanText } from './notificationText.js';
 
 // One product per server (grilling Q: "На одному сервері може бути лише
 // один продукт або VetOffice або LIMS") — a server row carries exactly
@@ -126,6 +127,41 @@ export const UnrecognizedEventRequest = EventRequest.extend({
       message: typeof payload.message === 'string' && payload.message ? payload.message : 'Подія невідомого типу',
     })),
 });
+
+// Контракт повідомлень закладів — docs/openapi.yaml і docs/contract/v1.
+export const NotificationRoute = z.enum(['general', 'alerts']);
+export type NotificationRoute = z.infer<typeof NotificationRoute>;
+
+export const NotificationStatus = z.enum(['pending', 'delivered', 'partial', 'failed', 'stored']);
+export type NotificationStatus = z.infer<typeof NotificationStatus>;
+
+const NOT_BLANK = 'must contain visible characters';
+const line = (max: number) => z.string().min(1).max(max).transform(cleanLine).refine((value) => value !== '', NOT_BLANK);
+// Довідкове: хибне значення не відхиляє запит.
+const agentVersion = z.string().max(100).transform(cleanLine).optional().catch(undefined);
+
+export const NotificationId = z.uuid().toLowerCase();
+
+export const NotificationRequest = z.object({
+  schemaVersion: z.number().int().positive(),
+  notificationId: NotificationId,
+  occurredAt: z.iso.datetime(),
+  route: NotificationRoute,
+  severity: Severity,
+  title: line(200),
+  text: z.string().min(1).max(1800).transform(cleanText).refine((value) => value !== '', NOT_BLANK),
+  bravoVersion: agentVersion,
+  test: z.boolean().optional().catch(undefined),
+});
+export type NotificationRequest = z.infer<typeof NotificationRequest>;
+
+export const NotificationListQuery = z.object({
+  serverId: z.uuid().optional(),
+  status: NotificationStatus.optional(),
+  before: z.coerce.number().int().positive().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type NotificationListQuery = z.infer<typeof NotificationListQuery>;
 
 export const HeartbeatRequest = z.object({
   bravoVersion: z.string().optional(),

@@ -44,6 +44,11 @@ export interface AppConfig {
   trustProxyHops: number;
   // Месенджери для сповіщень; незаданий канал просто вимкнено.
   alertTargets: AlertTargets;
+  // Порт окремого застосунку для закладів (ingestApp.ts); не задано — вимкнено.
+  ingestPort: number | undefined;
+  // Публічна адреса для рядка підключення `https://<адреса>#<код>`.
+  publicUrl: string | undefined;
+  notificationRetentionDays: number;
   offlineCheckIntervalMinutes: number;
   // Build/deploy metadata (git revision), surfaced by GET /health for
   // "which build is actually running" debugging. Baked into the image at
@@ -101,6 +106,27 @@ function optionalHttpsUrl() {
   );
 }
 
+// Лише адреса сервера: шлях, параметри чи облікові дані зламали б рядок
+// підключення.
+function optionalHttpsOrigin() {
+  return z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim().replace(/\/$/, '') || undefined : value),
+    z
+      .string()
+      .refine((value) => URL.canParse(value) && new URL(value).protocol === 'https:' && new URL(value).origin === value, {
+        message: 'must be https://host[:port] in lower case, without a path',
+      })
+      .optional(),
+  );
+}
+
+function optionalPort() {
+  return z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() !== '' ? Number(value) : undefined),
+    z.number().int('must be a whole number').min(1).max(65535).optional(),
+  );
+}
+
 function optionalPattern(pattern: RegExp, message: string) {
   return z.preprocess(
     (value) => (typeof value === 'string' ? value.trim() || undefined : value),
@@ -154,6 +180,11 @@ const envSchema = z.object({
   VIBER_AUTH_TOKEN: optionalPattern(/^[A-Za-z0-9-]{20,}$/, 'must be the token from the channel\'s Developer Tools'),
   TELEGRAM_CHAT_ID: optionalPattern(/^(-?\d+|@[A-Za-z][A-Za-z0-9_]{3,})$/, 'must be a numeric chat id or @channelname'),
   OFFLINE_CHECK_INTERVAL_MINUTES: positiveInt(5),
+  DISCORD_GENERAL_WEBHOOK_URL: optionalHttpsUrl(),
+  SLACK_GENERAL_WEBHOOK_URL: optionalHttpsUrl(),
+  INGEST_PORT: optionalPort(),
+  OPERATIONS_PUBLIC_URL: optionalHttpsOrigin(),
+  NOTIFICATION_RETENTION_DAYS: positiveInt(30),
   GIT_SHA: z.preprocess((value) => (value === undefined || value === '' ? 'unknown' : value), z.string().min(1)),
 });
 
@@ -183,6 +214,9 @@ function parseEnv(env: NodeJS.ProcessEnv): RawEnv {
       'Invalid environment configuration:\n  - TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID: set both or neither',
     );
   }
+  if (result.data.INGEST_PORT === result.data.PORT) {
+    throw new ConfigError('Invalid environment configuration:\n  - INGEST_PORT: must differ from PORT');
+  }
   return result.data;
 }
 
@@ -202,6 +236,12 @@ function alertTargetsFrom(parsed: RawEnv): AlertTargets {
   }
   if (parsed.VIBER_AUTH_TOKEN) {
     targets.viber = { authToken: parsed.VIBER_AUTH_TOKEN };
+  }
+  if (parsed.DISCORD_GENERAL_WEBHOOK_URL) {
+    targets['discord-general'] = { url: parsed.DISCORD_GENERAL_WEBHOOK_URL };
+  }
+  if (parsed.SLACK_GENERAL_WEBHOOK_URL) {
+    targets['slack-general'] = { url: parsed.SLACK_GENERAL_WEBHOOK_URL };
   }
   return targets;
 }
@@ -223,6 +263,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     enrollmentKeyWindowHours: parsed.ENROLLMENT_KEY_WINDOW_HOURS,
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
     alertTargets: alertTargetsFrom(parsed),
+    ingestPort: parsed.INGEST_PORT,
+    publicUrl: parsed.OPERATIONS_PUBLIC_URL,
+    notificationRetentionDays: parsed.NOTIFICATION_RETENTION_DAYS,
     offlineCheckIntervalMinutes: parsed.OFFLINE_CHECK_INTERVAL_MINUTES,
     gitSha: parsed.GIT_SHA,
   };

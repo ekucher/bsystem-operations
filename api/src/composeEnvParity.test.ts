@@ -53,6 +53,13 @@ const INTENTIONALLY_NOT_PASSED_THROUGH: Record<string, string> = {
   // sets this to "false". See docker-compose.yml's own comment above the
   // messenger settings.
   COOKIE_SECURE: 'intentionally omitted from the base file so the secure-by-default value stands (dev opts out via docker-compose.override.yml)',
+  // Вхід для закладів ще не розгорнуто. Рядки звідси прибирає зміна, що
+  // передає змінні в docker-compose.yml.
+  DISCORD_GENERAL_WEBHOOK_URL: 'pending deployment change: general channel',
+  SLACK_GENERAL_WEBHOOK_URL: 'pending deployment change: general channel',
+  NOTIFICATION_RETENTION_DAYS: 'pending deployment change: general channel',
+  INGEST_PORT: 'pending deployment change: public ingest',
+  OPERATIONS_PUBLIC_URL: 'pending deployment change: public ingest',
 };
 
 describe('env var / docker-compose.yml runtime propagation parity', () => {

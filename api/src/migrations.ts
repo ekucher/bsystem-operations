@@ -378,6 +378,74 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 17,
+    description: 'Повідомлення закладів із чергою доставки та одноразові коди підключення',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE servers ADD COLUMN institution_name TEXT;
+        ALTER TABLE servers ADD COLUMN registered_by_code INTEGER NOT NULL DEFAULT 0;
+
+        CREATE TABLE notifications (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          notification_id TEXT NOT NULL,
+          route TEXT NOT NULL CHECK (route IN ('general', 'alerts')),
+          severity TEXT NOT NULL CHECK (severity IN ('SUCCESS', 'WARNING', 'ERROR', 'CRITICAL')),
+          title TEXT NOT NULL,
+          text TEXT NOT NULL,
+          test INTEGER NOT NULL CHECK (test IN (0, 1)),
+          bravo_version TEXT,
+          occurred_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          UNIQUE (server_id, notification_id)
+        );
+        CREATE INDEX idx_notifications_created ON notifications (created_at);
+
+        CREATE TABLE notification_deliveries (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          channel TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'failed', 'skipped')),
+          reason TEXT,
+          http_status INTEGER,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_attempt_at TEXT,
+          next_attempt_at TEXT,
+          completed_at TEXT,
+          UNIQUE (notification_id, channel)
+        );
+        CREATE INDEX idx_deliveries_pending ON notification_deliveries (channel, server_id, id) WHERE status = 'pending';
+        CREATE INDEX idx_deliveries_completed ON notification_deliveries (channel, server_id, completed_at);
+
+        -- Коли в канал можна писати знову: темп, Retry-After, пауза після
+        -- збою та оренда на час відправки, якщо процесів кілька.
+        CREATE TABLE channel_slots (
+          channel TEXT PRIMARY KEY,
+          set_at TEXT NOT NULL,
+          next_at TEXT NOT NULL
+        );
+
+        CREATE TABLE enrollment_codes (
+          id TEXT PRIMARY KEY,
+          code_hash TEXT NOT NULL UNIQUE,
+          institution_name TEXT NOT NULL,
+          institution_code TEXT NOT NULL,
+          product_type TEXT NOT NULL CHECK (product_type IN ('LIMS', 'VETOFFICE')),
+          -- Не NULL — код видано для заміни ключа саме цього сервера.
+          server_id TEXT REFERENCES servers(id),
+          created_at TEXT NOT NULL,
+          created_by TEXT NOT NULL REFERENCES users(id),
+          expires_at TEXT NOT NULL,
+          revoked_at TEXT,
+          used_at TEXT,
+          used_server_id TEXT REFERENCES servers(id),
+          used_claim_hash TEXT
+        );
+      `);
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

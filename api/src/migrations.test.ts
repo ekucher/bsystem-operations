@@ -67,7 +67,19 @@ function tableNames(db: Database.Database): string[] {
   ).map((r) => r.name);
 }
 
-const LATEST_TABLES = ['admin_actions', 'alert_channels', 'events', 'offline_alerts', 'servers', 'sessions', 'users'];
+const LATEST_TABLES = [
+  'admin_actions',
+  'alert_channels',
+  'channel_slots',
+  'enrollment_codes',
+  'events',
+  'notification_deliveries',
+  'notifications',
+  'offline_alerts',
+  'servers',
+  'sessions',
+  'users',
+];
 
 describe('runMigrations — upgrading an old-shape DB', () => {
   it('brings a pre-Etap-3/4 DB up to the latest schema without losing existing rows', () => {
@@ -329,4 +341,16 @@ describe('migration 9: event streams and last successful backup', () => {
     expect(details).toContain('idx_events_server_stream_time');
     expect(details).not.toContain('TEMP B-TREE');
   });
+});
+
+it('міграція 17: дані версії 16 на місці, наявні сервери без назви закладу й не за кодом', () => {
+  const db = buildEtap1ShapeDb();
+  db.pragma('foreign_keys = ON');
+  runMigrations(db, MIGRATIONS.filter((m) => m.version <= 16));
+  const before = [db.prepare('SELECT * FROM servers').all(), db.prepare('SELECT * FROM events').all()];
+  runMigrations(db);
+  const after = [db.prepare('SELECT * FROM servers').all(), db.prepare('SELECT * FROM events').all()];
+  expect(after).toMatchObject(before);
+  expect(new OperationsRepository(db).getServer(SERVER_ID)).toMatchObject({ institution_name: null, registered_by_code: 0 });
+  expect(db.pragma('foreign_key_check')).toEqual([]);
 });

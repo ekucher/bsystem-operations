@@ -1,4 +1,4 @@
-import type { AlertChannel } from './alertChannels.js';
+import type { AlertChannel, Destination } from './alertChannels.js';
 import { assertWritable, type Db } from './db.js';
 import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
 import { generateApiKey, hashSecret, hashesMatch } from './crypto.js';
@@ -15,6 +15,9 @@ import type {
 export interface ServerRow {
   id: string;
   institution_code: string;
+  // Відома лише серверам, підключеним за кодом (див. enrollmentCodes.ts).
+  institution_name: string | null;
+  registered_by_code: number;
   product_type: ProductType;
   hostname: string;
   status: ServerStatus;
@@ -109,6 +112,8 @@ export interface SessionWithUser {
 export interface PublicServer {
   id: string;
   institution_code: string;
+  institution_name: string | null;
+  registered_by_code: boolean;
   product_type: ProductType;
   hostname: string;
   status: ServerStatus;
@@ -129,6 +134,8 @@ export function toPublicServer(server: ServerRow): PublicServer {
   return {
     id: server.id,
     institution_code: server.institution_code,
+    institution_name: server.institution_name,
+    registered_by_code: server.registered_by_code === 1,
     product_type: server.product_type,
     hostname: server.hostname,
     status: server.status,
@@ -705,7 +712,12 @@ export class OperationsRepository {
     );
   }
 
-  setAlertChannelEnabled(channel: AlertChannel, enabled: boolean, userId: string, now: string): void {
+  // Канал, якого не чіпали, увімкнено.
+  isAlertChannelEnabled(channel: Destination): boolean {
+    return this.listAlertChannelSettings().get(channel)?.enabled !== false;
+  }
+
+  setAlertChannelEnabled(channel: Destination, enabled: boolean, userId: string, now: string): void {
     this.db
       .prepare(
         `INSERT INTO alert_channels (channel, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?)
