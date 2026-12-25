@@ -1,0 +1,27 @@
+{
+  "description": "Перевірне повідомлення",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/notifications",
+    "headers": {
+      "X-Api-Key": "<ключ сервера>"
+    },
+    "body": {
+      "schemaVersion": 1,
+      "notificationId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
+      "occurredAt": "2026-12-25T06:30:02.1234567Z",
+      "route": "general",
+      "severity": "SUCCESS",
+      "title": "перевірне повідомлення",
+      "text": "Зв'язок із підтримкою BRAVO працює.",
+      "bravoVersion": "5.4.0",
+      "test": true
+    }
+  },
+  "response": {
+    "status": 202,
+    "body": {
+      "status": "accepted"
+    }
+  }
+}

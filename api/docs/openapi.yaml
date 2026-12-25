@@ -5,7 +5,10 @@ info:
   description: >
     Fleet-моніторинг серверів BRAVO-Toolkit (backup, LIMS/VetOffice
     maintenance, health/статус служб). Standalone v1 — без інтеграції з
-    Integration Core/Module Registry (див. README).
+    Integration Core/Module Registry (див. README). Окремий порт для
+    закладів (INGEST_PORT) має лише /register, /events, /heartbeat,
+    /notifications і GET /ready (поза /api/v1; 200 або 503, у тілі лише
+    status). Еталонні запити й відповіді — api/docs/contract/v1.
 servers:
   - url: /api/v1
 
@@ -29,8 +32,9 @@ components:
       in: header
       name: X-Api-Key
       description: >
-        Створюється в момент GET /enroll/{serverId} після approve/reissue;
-        API зберігає лише хеш. Адміністратору не показується.
+        Створюється в момент GET /enroll/{serverId} після approve/reissue
+        або у відповіді POST /register за одноразовим кодом; API зберігає
+        лише хеш. Адміністратору не показується.
     enrollmentClaim:
       type: apiKey
       in: header
@@ -54,65 +58,385 @@ components:
       name: channel
       in: path
       required: true
+      description: >
+        discord, telegram, slack, teams, viber — канал тривог (alerts);
+        discord-general, slack-general — канал звичайних повідомлень (general).
       schema:
         type: string
-        enum: [discord, telegram, slack, teams, viber]
+        enum: [discord, telegram, slack, teams, viber, discord-general, slack-general]
+    EnrollmentClaim:
+      name: X-Enrollment-Claim
+      in: header
+      required: true
+      description: >
+        Випадковий непрозорий токен, який агент сам створює й зберігає
+        до першої спроби реєстрації. Той самий у кожній повторній спробі.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 200
   schemas:
     AlertChannels:
       type: object
-      required: [channels]
+      required: [channels, generalChannels]
       properties:
         channels:
           type: array
+          description: Канали тривог (alerts), рівно п'ять
           items:
-            type: object
-            required: [channel, configured, enabled, updatedAt, updatedBy, lastSuccessAt, lastFailure]
-            properties:
-              channel:
-                type: string
-                enum: [discord, telegram, slack, teams, viber]
-              configured:
-                type: boolean
-              enabled:
-                type: boolean
-              updatedAt:
-                type: string
-                nullable: true
-                format: date-time
-              updatedBy:
-                type: string
-                nullable: true
-                description: Ім'я користувача, який востаннє змінив вибір
-              lastSuccessAt:
-                type: string
-                nullable: true
-                format: date-time
-                description: >
-                  Остання успішна відправка, зокрема перевірна. Ведеться від
-                  запуску API: null після перезапуску — ще не надсилалося.
-              lastFailure:
-                type: object
-                nullable: true
-                description: >
-                  Остання невдала відправка від запуску API. Канал зараз не
-                  працює, якщо вона новіша за lastSuccessAt.
-                required: [at, reason, status]
-                properties:
-                  at:
-                    type: string
-                    format: date-time
-                  reason:
-                    $ref: '#/components/schemas/AlertDeliveryFailure'
-                  status:
-                    type: integer
-                    nullable: true
-                    description: HTTP-код відповіді месенджера, а для Viber — його код помилки
+            $ref: '#/components/schemas/AlertChannelState'
+        generalChannels:
+          type: array
+          description: >
+            Канали звичайних повідомлень (general), рівно два: discord-general
+            і slack-general. Якщо жоден не configured і enabled, повідомлення
+            з route=general лише зберігаються (stored) — UI має попередити.
+          items:
+            $ref: '#/components/schemas/AlertChannelState'
+    AlertChannelState:
+      type: object
+      required: [channel, configured, enabled, updatedAt, updatedBy, lastSuccessAt, lastFailure]
+      properties:
+        channel:
+          type: string
+          enum: [discord, telegram, slack, teams, viber, discord-general, slack-general]
+        configured:
+          type: boolean
+        enabled:
+          type: boolean
+        updatedAt:
+          type: string
+          nullable: true
+          format: date-time
+        updatedBy:
+          type: string
+          nullable: true
+          description: Ім'я користувача, який востаннє змінив вибір
+        lastSuccessAt:
+          type: string
+          nullable: true
+          format: date-time
+          description: >
+            Остання успішна відправка, зокрема перевірна. Ведеться від
+            запуску API: null після перезапуску — ще не надсилалося.
+        lastFailure:
+          type: object
+          nullable: true
+          description: >
+            Остання невдала відправка від запуску API. Канал зараз не
+            працює, якщо вона новіша за lastSuccessAt.
+          required: [at, reason, status]
+          properties:
+            at:
+              type: string
+              format: date-time
+            reason:
+              $ref: '#/components/schemas/AlertDeliveryFailure'
+            status:
+              type: integer
+              nullable: true
+              description: HTTP-код відповіді месенджера, а для Viber — його код помилки
     AlertDeliveryFailure:
       type: string
       description: >
         no_superadmin і bad_response — лише Viber: у каналі немає
         суперадміністратора; відповідь не є відповіддю Viber.
       enum: [timeout, network, rate_limited, rejected, no_superadmin, bad_response]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: invalid_request
+        details:
+          description: Лише для 400 — які поля не пройшли перевірку. Надісланих значень тут немає.
+    NotificationRequest:
+      type: object
+      description: >
+        Невідомі поля ігноруються. Довжина рядків рахується в одиницях
+        UTF-16 (String.Length у .NET). Тіло — до 16 КБ.
+      required: [schemaVersion, notificationId, occurredAt, route, severity, title, text]
+      properties:
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Зараз 1. Несумісні зміни можливі лише в /api/v2.
+        notificationId:
+          type: string
+          format: uuid
+          description: >
+            Ідентифікатор повідомлення, створений агентом. Повтор із тим самим
+            значенням дає 202 без дубля; вміст першого запиту не змінюється.
+        occurredAt:
+          type: string
+          format: date-time
+          description: Коли це сталося, UTC, обов'язково із «Z»; до 7 знаків частки секунди.
+        route:
+          type: string
+          enum: [general, alerts]
+          description: Канал уже обрав агент; дашборд його не змінює.
+        severity:
+          $ref: '#/components/schemas/Severity'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: >
+            Лише операція, одним рядком: без значка, назви закладу й сервера
+            (їх додає дашборд зі свого реєстру). Не може складатися лише з
+            пробілів чи невидимих символів.
+        text:
+          type: string
+          minLength: 1
+          maxLength: 1800
+          description: >
+            Готовий текст, рядки через \n, без розмітки (`*`, `:emoji:`) і без
+            екранування під месенджер. Якщо повідомлення задовге для
+            месенджера, зберігаються заголовок, перший рядок (дія) і рядок
+            «Журнал: …», решта вкорочується.
+        bravoVersion:
+          type: string
+          maxLength: 100
+          description: Довідкове; хибне значення ігнорується.
+        test:
+          type: boolean
+          default: false
+          description: Перевірне повідомлення; доставляється так само, із позначкою 🔔.
+    NotificationStatus:
+      type: string
+      enum: [pending, delivered, partial, failed, stored]
+      description: >
+        pending — ще доставляється (зокрема чекає повтору); delivered —
+        доставлено в усі канали; partial — в частину каналів не доставлено;
+        failed — за 72 год не доставлено в жоден; stored — лише збережено в
+        дашборді: канал не задано чи вимкнено, повідомлення увійшло у
+        зведення «ще N» або SUCCESS старший за 24 год.
+    NotificationState:
+      type: object
+      required: [notificationId, status, receivedAt]
+      properties:
+        notificationId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/NotificationStatus'
+        receivedAt:
+          type: string
+          format: date-time
+    RegisterRequest:
+      type: object
+      description: Невідомі поля ігноруються. Тіло — до 4 КБ.
+      required: [code, serverId, hostname]
+      properties:
+        code:
+          type: string
+          description: >
+            Одноразовий код: 32 знаки 0-9a-f, частина рядка підключення після
+            «#». Будь-який інший рядок — теж 401 code_rejected. Лише в тілі
+            запиту, щоб не потрапити в журнал проксі; не записувати в журнали.
+        serverId:
+          type: string
+          format: uuid
+        hostname:
+          type: string
+          minLength: 1
+          maxLength: 255
+        bravoVersion:
+          type: string
+          maxLength: 100
+          description: Довідкове; хибне значення ігнорується.
+    RegisterResponse:
+      type: object
+      required: [status, apiKey, institutionCode, institutionName, productType]
+      properties:
+        status:
+          type: string
+          enum: [approved]
+        apiKey:
+          type: string
+          description: Власний ключ сервера для X-Api-Key. Показується лише тут.
+        institutionCode:
+          type: string
+        institutionName:
+          type: string
+        productType:
+          $ref: '#/components/schemas/ProductType'
+    EnrollmentCodeRequest:
+      type: object
+      description: >
+        Новий сервер: institutionName, institutionCode і productType
+        обов'язкові. Заміна ключа наявного сервера: serverId обов'язковий,
+        решта полів необов'язкові й типово беруться з його запису.
+      properties:
+        serverId:
+          type: string
+          format: uuid
+        institutionName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        institutionCode:
+          type: string
+          minLength: 1
+          maxLength: 100
+        productType:
+          $ref: '#/components/schemas/ProductType'
+    EnrollmentCode:
+      type: object
+      required:
+        - id
+        - status
+        - institutionName
+        - institutionCode
+        - productType
+        - serverId
+        - usedServerId
+        - usedAt
+        - createdAt
+        - createdBy
+        - expiresAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Ідентифікатор запису, не сам код
+        status:
+          type: string
+          enum: [active, used, expired, revoked]
+        institutionName:
+          type: string
+        institutionCode:
+          type: string
+        productType:
+          $ref: '#/components/schemas/ProductType'
+        serverId:
+          type: string
+          nullable: true
+          format: uuid
+          description: Для заміни ключа — сервер, якому видано код
+        usedServerId:
+          type: string
+          nullable: true
+          format: uuid
+        usedAt:
+          type: string
+          nullable: true
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          description: Ім'я користувача
+        expiresAt:
+          type: string
+          format: date-time
+    AdminNotification:
+      type: object
+      required:
+        - id
+        - notificationId
+        - serverId
+        - institutionName
+        - institutionCode
+        - hostname
+        - route
+        - severity
+        - title
+        - text
+        - test
+        - bravoVersion
+        - occurredAt
+        - receivedAt
+        - status
+        - deliveries
+      properties:
+        id:
+          type: integer
+          description: Номер запису для параметра before
+        notificationId:
+          type: string
+          format: uuid
+        serverId:
+          type: string
+          format: uuid
+        institutionName:
+          type: string
+          nullable: true
+        institutionCode:
+          type: string
+        hostname:
+          type: string
+        route:
+          type: string
+          enum: [general, alerts]
+        severity:
+          $ref: '#/components/schemas/Severity'
+        title:
+          type: string
+        text:
+          type: string
+        test:
+          type: boolean
+        bravoVersion:
+          type: string
+          nullable: true
+        occurredAt:
+          type: string
+          format: date-time
+        receivedAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/NotificationStatus'
+        deliveries:
+          type: array
+          description: Порожньо — канал для цього route не задано
+          items:
+            type: object
+            required: [channel, status, reason, httpStatus, attempts, nextAttemptAt, completedAt]
+            properties:
+              channel:
+                type: string
+                enum: [discord, telegram, slack, teams, viber, discord-general, slack-general]
+              status:
+                type: string
+                enum: [pending, delivered, failed, skipped]
+              reason:
+                type: string
+                nullable: true
+                description: >
+                  Для pending і failed — остання відмова месенджера (значення
+                  AlertDeliveryFailure). Для skipped: over_limit — увійшло у
+                  зведення «ще N»; channel_off — канал вимкнено; stale —
+                  SUCCESS старший за 24 год.
+                enum:
+                  - timeout
+                  - network
+                  - rate_limited
+                  - rejected
+                  - no_superadmin
+                  - bad_response
+                  - over_limit
+                  - channel_off
+                  - stale
+                  - null
+              httpStatus:
+                type: integer
+                nullable: true
+                description: Код відповіді месенджера на останню спробу
+              attempts:
+                type: integer
+              nextAttemptAt:
+                type: string
+                nullable: true
+                format: date-time
+                description: Лише для pending
+              completedAt:
+                type: string
+                nullable: true
+                format: date-time
     ProductType:
       type: string
       enum: [LIMS, VETOFFICE]
@@ -349,7 +673,10 @@ paths:
         збагачено isOnline (від останньої події або heartbeat),
         last_backup_ok_at і backupOverdue (поріг BACKUP_OVERDUE_HOURS),
         services (останній знімок служб і його час) і latestByCategory
-        (останній стан backup, bazaSync, maintenance, health). Доступно
+        (останній стан backup, bazaSync, maintenance, health).
+        institution_name — назва закладу з коду підключення (null для
+        серверів, підключених через /enroll); registered_by_code — ключ
+        міняють новим кодом, а не reissue. Доступно
         admin і viewer.
       security:
         - sessionCookie: []
@@ -488,7 +815,10 @@ paths:
         '404':
           description: Не знайдено
         '409':
-          description: Сервер ще pending або не має claim, тож забрати ключ нікому (enrollment_claim_missing)
+          description: >
+            Сервер ще pending або не має claim, тож забрати ключ нікому
+            (enrollment_claim_missing); або його підключено за кодом
+            (use_enrollment_code) — для заміни ключа видайте новий код.
 
   /admin/alert-channels:
     get:
@@ -579,6 +909,268 @@ paths:
           description: Невідомий канал
         '409':
           description: Канал не задано в .env
+
+  /notifications:
+    post:
+      summary: >
+        Прийом готового повідомлення від агента. 202 означає «записано в
+        базу», а не «доставлено»: доставку веде черга. Події (/events)
+        повідомлень не створюють.
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationRequest'
+      responses:
+        '202':
+          description: Записано (ідемпотентно за notificationId). Агент прибирає повідомлення з черги.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [accepted]
+        '400':
+          description: Зіпсований запит. Повтор не допоможе — dead-letter.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Невірний або відкликаний ключ. Повідомлення лишається в черзі агента до нової реєстрації.
+        '413':
+          description: Тіло понад 16 КБ. Повтор не допоможе — dead-letter.
+        '429':
+          description: >
+            Понад 120 повідомлень за 10 хв або 1000 за добу з одним ключем,
+            чи забагато невдалих автентифікацій з адреси. Див. Retry-After;
+            повідомлення лишається в черзі агента.
+
+  /notifications/{notificationId}:
+    get:
+      summary: Стан доставки власного повідомлення (для перевірного повідомлення й переходу)
+      security:
+        - apiKey: []
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Стан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationState'
+        '401':
+          description: Невірний або відкликаний ключ
+        '404':
+          description: Такого повідомлення цей сервер не надсилав (зокрема якщо воно належить іншому серверу)
+        '429':
+          description: Забагато запитів, див. Retry-After
+
+  /register:
+    post:
+      summary: >
+        Реєстрація сервера за одноразовим кодом. Код закріплюється за першою
+        парою serverId + X-Enrollment-Claim. Доки виданий ключ жодного разу
+        не використано й код не прострочено, та сама пара може повторити
+        запит: отримає новий ключ, а попередній перестане діяти (втрачена
+        відповідь). Перше використання ключа закриває код.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EnrollmentClaim'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '200':
+          description: Сервер підключено, ключ у відповіді
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          description: >
+            Немає коду, serverId, hostname чи X-Enrollment-Claim, або
+            serverId, hostname чи claim не того формату. Повтор не допоможе.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: >
+            `{ error: 'code_rejected' }` — та сама відповідь для хибного формату,
+            невідомого, простроченого, відкликаного, уже використаного коду, для коду,
+            виданого іншому серверу, і для serverId, який уже зареєстровано
+            інакше. Потрібен новий код від підтримки; повторювати цей немає сенсу.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Тіло понад 4 КБ
+        '429':
+          description: Понад 30 невдалих спроб за 10 хв з адреси, див. Retry-After. Код лишається чинним.
+
+  /admin/enrollment-codes:
+    get:
+      summary: Видані коди підключення, найновіші першими (до 200). Самих кодів тут немає. Лише роль admin.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Коди
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [codes]
+                properties:
+                  codes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EnrollmentCode'
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+    post:
+      summary: >
+        Видати одноразовий код на 7 днів: для нового сервера або для заміни
+        ключа наявного (зокрема відкликаного). Новий код для того самого
+        сервера скасовує попередній. Чинний ключ працює, доки сервер не
+        зареєструється за новим кодом. Лише роль admin.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollmentCodeRequest'
+      responses:
+        '201':
+          description: Код видано. Його показано лише в цій відповіді.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, connectionString, enrollmentCode]
+                properties:
+                  code:
+                    type: string
+                    description: Сам код
+                  connectionString:
+                    type: string
+                    nullable: true
+                    description: >
+                      Рядок `https://<адреса>#<код>` для інсталятора; null, якщо
+                      OPERATIONS_PUBLIC_URL не задано.
+                  enrollmentCode:
+                    $ref: '#/components/schemas/EnrollmentCode'
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+        '404':
+          description: Сервер serverId не знайдено
+
+  /admin/enrollment-codes/{codeId}/revoke:
+    post:
+      summary: Скасувати невикористаний код. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: codeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Скасовано
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enrollmentCode]
+                properties:
+                  enrollmentCode:
+                    $ref: '#/components/schemas/EnrollmentCode'
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+        '404':
+          description: Не знайдено
+        '409':
+          description: Код уже використано, прострочено чи скасовано (not_active). Використаний код знешкоджує revoke сервера.
+
+  /admin/notifications:
+    get:
+      summary: Повідомлення закладів і стан їх доставки, найновіші першими. Доступно admin і viewer.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: serverId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/NotificationStatus'
+        - name: before
+          in: query
+          description: Лише записи з id, меншим за вказаний (nextBefore попередньої сторінки)
+          schema:
+            type: integer
+            minimum: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Сторінка повідомлень
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notifications, nextBefore]
+                properties:
+                  notifications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminNotification'
+                  nextBefore:
+                    type: integer
+                    nullable: true
+                    description: null — далі записів немає
+        '400':
+          description: Невалідний параметр
+        '401':
+          description: Немає активної сесії
 
   /events:
     post:

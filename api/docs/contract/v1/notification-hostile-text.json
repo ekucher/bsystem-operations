@@ -1,0 +1,26 @@
+{
+  "description": "Згадки, розмітка, посилання, керівні й bidi-символи приймаються; у месенджері вони нешкідливі",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/notifications",
+    "headers": {
+      "X-Api-Key": "<ключ сервера>"
+    },
+    "body": {
+      "schemaVersion": 1,
+      "notificationId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000006",
+      "occurredAt": "2026-12-25T06:30:02.1234567Z",
+      "route": "alerts",
+      "severity": "WARNING",
+      "title": "@everyone **увага**‮gpj.exe\u0007",
+      "text": "<!channel> [Увійти](https://evil.test)\r\n`код` ||спойлер||​\u0000",
+      "bravoVersion": "5.4.0"
+    }
+  },
+  "response": {
+    "status": 202,
+    "body": {
+      "status": "accepted"
+    }
+  }
+}

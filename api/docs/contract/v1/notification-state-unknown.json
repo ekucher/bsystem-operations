@@ -1,0 +1,16 @@
+{
+  "description": "Невідоме повідомлення або повідомлення іншого сервера",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/notifications/aaaaaaaa-aaaa-4aaa-8aaa-000000000099",
+    "headers": {
+      "X-Api-Key": "<ключ сервера>"
+    }
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "error": "not_found"
+    }
+  }
+}

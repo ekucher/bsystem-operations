@@ -1,0 +1,26 @@
+{
+  "description": "severity поза переліком",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/notifications",
+    "headers": {
+      "X-Api-Key": "<ключ сервера>"
+    },
+    "body": {
+      "schemaVersion": 1,
+      "notificationId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000015",
+      "occurredAt": "2026-12-25T06:30:02.1234567Z",
+      "route": "general",
+      "severity": "INFO",
+      "title": "резервна копія справна, 24.12 23:00",
+      "text": "Остання резервна копія: 24.12.2026 23:00\nЖурнал: C:\\BRAVO\\LOGS\\HEALTH\\health.log",
+      "bravoVersion": "5.4.0"
+    }
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "invalid_request"
+    }
+  }
+}

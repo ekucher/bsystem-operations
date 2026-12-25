@@ -1,0 +1,22 @@
+{
+  "description": "Код не того формату: та сама відповідь, що й для будь-якого негодящого коду",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/register",
+    "headers": {
+      "X-Enrollment-Claim": "claim-claim-claim-claim"
+    },
+    "body": {
+      "code": "0000-0001",
+      "serverId": "66666666-6666-4666-8666-666666666666",
+      "hostname": "SRV-01",
+      "bravoVersion": "5.4.0"
+    }
+  },
+  "response": {
+    "status": 401,
+    "body": {
+      "error": "code_rejected"
+    }
+  }
+}

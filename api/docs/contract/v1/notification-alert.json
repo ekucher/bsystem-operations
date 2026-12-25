@@ -1,0 +1,26 @@
+{
+  "description": "Тривога: дія — першим рядком тексту, журнал — рядком «Журнал: …»",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/notifications",
+    "headers": {
+      "X-Api-Key": "<ключ сервера>"
+    },
+    "body": {
+      "schemaVersion": 1,
+      "notificationId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
+      "occurredAt": "2026-12-25T06:30:02.1234567Z",
+      "route": "alerts",
+      "severity": "CRITICAL",
+      "title": "BAZA не синхронізовано з SFTP",
+      "text": "Потрібна дія: перевірити SFTP-з'єднання та останній запуск BRAVO_ARCHIV\n\nПричина:\n⚠️ SFTP · BAZA — локальні дані очікують передачі у хмару: 14\n\nПеревірено: 25.12.2026 08:30:02 · 12 сек. · BRAVO Archive 5.4.0\n📝 Журнал: C:\\BRAVO\\LOGS\\HEALTH\\health.log",
+      "bravoVersion": "5.4.0"
+    }
+  },
+  "response": {
+    "status": 202,
+    "body": {
+      "status": "accepted"
+    }
+  }
+}

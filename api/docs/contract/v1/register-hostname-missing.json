@@ -1,0 +1,21 @@
+{
+  "description": "Немає hostname",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/register",
+    "headers": {
+      "X-Enrollment-Claim": "claim-claim-claim-claim"
+    },
+    "body": {
+      "code": "00000000000000000000000000000001",
+      "serverId": "66666666-6666-4666-8666-666666666666",
+      "bravoVersion": "5.4.0"
+    }
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "invalid_request"
+    }
+  }
+}

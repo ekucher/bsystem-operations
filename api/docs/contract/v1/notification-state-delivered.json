@@ -1,0 +1,19 @@
+{
+  "description": "Доставлено в усі канали",
+  "given": "notification-general прийнято, стан delivered",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/notifications/aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+    "headers": {
+      "X-Api-Key": "<ключ сервера>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "notificationId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+      "status": "delivered",
+      "receivedAt": "2026-12-25T06:30:03.000Z"
+    }
+  }
+}

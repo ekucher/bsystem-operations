@@ -1,0 +1,22 @@
+{
+  "description": "serverId не UUID",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/register",
+    "headers": {
+      "X-Enrollment-Claim": "claim-claim-claim-claim"
+    },
+    "body": {
+      "code": "00000000000000000000000000000001",
+      "serverId": "SRV-01",
+      "hostname": "SRV-01",
+      "bravoVersion": "5.4.0"
+    }
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "invalid_request"
+    }
+  }
+}

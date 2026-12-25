@@ -1,0 +1,27 @@
+{
+  "description": "Відповідь загубилася: та сама пара serverId + claim отримує новий ключ, попередній не діє",
+  "given": "register уже виконано, ключ не використано",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/register",
+    "headers": {
+      "X-Enrollment-Claim": "claim-claim-claim-claim"
+    },
+    "body": {
+      "code": "00000000000000000000000000000001",
+      "serverId": "66666666-6666-4666-8666-666666666666",
+      "hostname": "SRV-01",
+      "bravoVersion": "5.4.0"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": "approved",
+      "apiKey": "bop_0000000000000000000000000000000000000000000000000000000000000000",
+      "institutionCode": "00000000",
+      "institutionName": "Заклад",
+      "productType": "LIMS"
+    }
+  }
+}

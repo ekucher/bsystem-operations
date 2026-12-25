@@ -1,0 +1,17 @@
+{
+  "description": "Тіло не є JSON (bodyText — тіло дослівно)",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/notifications",
+    "headers": {
+      "X-Api-Key": "<ключ сервера>"
+    },
+    "bodyText": "{\"schemaVersion\":1,"
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "invalid_request"
+    }
+  }
+}
