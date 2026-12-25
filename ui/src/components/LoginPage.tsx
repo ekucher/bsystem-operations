@@ -42,7 +42,7 @@ export default function LoginPage({ onLoggedIn, theme, onToggleTheme, notice }: 
         <div className="login-mark">
           <IconRack />
         </div>
-        <h1>BSYSTEM Operations</h1>
+        <h1>BRAVO Монітор</h1>
         <p className="sub">Моніторинг серверів LIMS / VetOffice</p>
         {notice && (
           <p role="status" className="form-notice">

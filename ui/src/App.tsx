@@ -89,7 +89,7 @@ export default function App() {
           <span className="brand-mark">
             <IconRack />
           </span>
-          BSYSTEM Operations
+          BRAVO Монітор
         </div>
         <div className="header-right">
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
@@ -125,7 +125,7 @@ export default function App() {
           />
         )}
       </main>
-      <footer className="app-footer">BSYSTEM Operations {version}</footer>
+      <footer className="app-footer">BRAVO Монітор {version}</footer>
     </div>
   );
 }

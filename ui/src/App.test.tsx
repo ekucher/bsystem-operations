@@ -106,7 +106,7 @@ describe('App', () => {
   it('shows the login page when there is no session', async () => {
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'BSYSTEM Operations' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'BRAVO Монітор' })).toBeInTheDocument();
     });
     expect(screen.getByLabelText('Логін')).toBeInTheDocument();
   });
@@ -194,7 +194,7 @@ describe('App', () => {
     expect(screen.getByText(/копія вважається простроченою через 30 год/)).toBeInTheDocument();
     expect(first).toHaveTextContent('BRAVO: зупинена');
     expect(first).toHaveTextContent('невідома');
-    expect(screen.getByRole('contentinfo')).toHaveTextContent(/BSYSTEM Operations \d+\.\d+\.\d+/);
+    expect(screen.getByRole('contentinfo')).toHaveTextContent(/BRAVO Монітор \d+\.\d+\.\d+/);
     expect(second).toHaveTextContent('зауважень немає');
     expect(second).toHaveTextContent('5.3.0');
 
