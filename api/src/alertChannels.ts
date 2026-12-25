@@ -54,9 +54,10 @@ function truncate(text: string, max: number): string {
 
 // Назва сервера приходить від агента, тож у жодному месенджері вона не
 // мусить когось згадати, стати розміткою чи окремим рядком. Slack екранує
-// buildRequest, Telegram і Viber показують текст як є.
+// buildRequest, Telegram і Viber показують текст як є. Невидимий пробіл
+// після @ не дає зробити згадку (Telegram робить її й без розмітки).
 export function plainName(name: string, channel: AlertChannel): string {
-  const oneLine = name.replace(/\s+/g, ' ');
+  const oneLine = name.replace(/[\s\u0085]+/g, ' ').replace(/@/g, '@\u200B');
   return channel === 'discord' || channel === 'teams' ? oneLine.replace(/[\\*_~`|>#[\]()<:]/g, '\\$&') : oneLine;
 }
 
@@ -91,7 +92,14 @@ function buildRequest(channel: HttpChannel, targets: AlertTargets, text: string)
                 $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
                 type: 'AdaptiveCard',
                 version: '1.4',
-                body: [{ type: 'TextBlock', text, wrap: true }],
+                // Переносу рядка всередині TextBlock Teams не показує, тож
+                // кожен рядок — окремий блок; перший жирний.
+                body: text.split('\n').map((line, index) => ({
+                  type: 'TextBlock',
+                  text: line,
+                  wrap: true,
+                  ...(index === 0 && { weight: 'Bolder' }),
+                })),
               },
             },
           ],

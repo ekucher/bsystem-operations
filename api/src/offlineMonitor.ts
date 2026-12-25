@@ -51,18 +51,80 @@ export function computeOfflineTransitions(
   return transitions;
 }
 
-export function formatOfflineMessage(server: ServerRow, channel: AlertChannel): string {
-  const lastSignal = server.last_seen_at ?? server.last_heartbeat_at ?? 'ніколи';
-  return `⚠️ ${hostLabel(server, channel)} офлайн. Останній сигнал: ${lastSignal}.`;
+// Контейнер працює в UTC, а читачі — в Україні, тож пояс задано явно.
+// Частини збираються вручну: роздільник дати й часу залежить від версії ICU.
+const KYIV_TIME = new Intl.DateTimeFormat('uk-UA', {
+  timeZone: 'Europe/Kyiv',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+// null — часу немає або його не розібрати (format() на такому кидає виняток,
+// і черга каналу застрягла б).
+function kyivTime(iso: string | null): string | null {
+  const ms = Date.parse(iso ?? '');
+  if (Number.isNaN(ms)) {
+    return null;
+  }
+  const parts = Object.fromEntries(KYIV_TIME.formatToParts(ms).map(({ type, value }) => [type, value]));
+  return `${parts.day}.${parts.month}.${parts.year} ${parts.hour}:${parts.minute}`;
 }
 
-export function formatRecoveryMessage(server: ServerRow, channel: AlertChannel): string {
-  return `✅ ${hostLabel(server, channel)} знову онлайн.`;
+// Лише повні хвилини; null — менше хвилини, від'ємна чи невідома тривалість.
+// Від доби хвилини не показуються.
+function duration(ms: number): string | null {
+  const total = Math.floor(ms / 60_000);
+  if (!(total > 0)) {
+    return null;
+  }
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor(total / 60) % 24;
+  const parts: Array<[number, string]> = [
+    [days, 'дн.'],
+    [hours, 'год.'],
+    [days > 0 ? 0 : total % 60, 'хв.'],
+  ];
+  return parts
+    .filter(([value]) => value > 0)
+    .map(([value, unit]) => `${value} ${unit}`)
+    .join(' ');
 }
 
-function hostLabel(server: ServerRow, channel: AlertChannel): string {
-  const name = plainName(server.hostname, channel);
-  return `${channel === 'discord' ? `**${name}**` : name} (${plainName(server.institution_code, channel)})`;
+export function formatOfflineMessage(server: ServerRow, channel: AlertChannel, now: Date): string {
+  const signal = server.last_seen_at ?? server.last_heartbeat_at;
+  const at = kyivTime(signal);
+  const ago = duration(now.getTime() - Date.parse(signal ?? ''));
+  const backup = kyivTime(server.last_backup_ok_at);
+  return [
+    headline('⚠️', server, channel, "сервер не на зв'язку"),
+    `Останній сигнал: ${at === null ? 'ще не було' : ago === null ? at : `${at} (${ago} тому)`}`,
+    ...(backup === null ? [] : [`Остання справна копія: ${backup}`]),
+    'Потрібна дія: перевірити, чи ввімкнений сервер і чи є на ньому інтернет.',
+  ].join('\n');
+}
+
+export function formatRecoveryMessage(server: ServerRow, channel: AlertChannel, alertedAt: string): string {
+  const lines = [headline('✅', server, channel, "сервер знову на зв'язку")];
+  const restored = server.online_since ?? server.last_seen_at;
+  const lost = duration(Date.parse(restored ?? '') - Date.parse(alertedAt));
+  const at = kyivTime(restored);
+  // online_since, давніший за сповіщення, — не час цього відновлення: тоді
+  // ні часу, ні тривалості не називаємо. «Понад», бо зв'язок зник ще раніше.
+  if (at !== null && Date.parse(restored ?? '') > Date.parse(alertedAt)) {
+    lines.push(`Сигнал відновлено: ${at}.${lost === null ? '' : ` Не було зв'язку понад ${lost}`}`);
+  }
+  return lines.join('\n');
+}
+
+// Перший рядок — те, що видно в push: де і що сталося. Назви закладу
+// dashboard не знає, лише код.
+function headline(icon: string, server: ServerRow, channel: AlertChannel, event: string): string {
+  const line = `${icon} ${plainName(server.hostname, channel)} (${plainName(server.institution_code, channel)}): ${event}`;
+  return channel === 'discord' ? `**${line}**` : line;
 }
 
 function isEnabled(repository: OperationsRepository, channel: AlertChannel): boolean {
@@ -99,10 +161,10 @@ async function runChannel(
     try {
       repository.assertWritable();
       if (kind === 'went-offline') {
-        await monitor.deliver(channel, config.alertTargets, formatOfflineMessage(server, channel));
+        await monitor.deliver(channel, config.alertTargets, formatOfflineMessage(server, channel, now));
         repository.markOfflineAlerted(channel, server.id, now.toISOString());
       } else {
-        await monitor.deliver(channel, config.alertTargets, formatRecoveryMessage(server, channel));
+        await monitor.deliver(channel, config.alertTargets, formatRecoveryMessage(server, channel, marks.get(server.id)!));
         repository.clearOfflineAlert(channel, server.id);
       }
     } catch (err) {

@@ -56,11 +56,14 @@ describe('sendAlert', () => {
     expect(sent().body).toEqual({ text: '&lt;!channel&gt; &amp; co', mrkdwn: false });
   });
 
-  it('Teams: Adaptive Card для Workflows', async () => {
-    await sendAlert('teams', TARGETS, 'hi');
+  it('Teams: Adaptive Card для Workflows, кожен рядок окремим блоком', async () => {
+    await sendAlert('teams', TARGETS, 'hi\nthere');
     const [card] = sent().body.attachments;
     expect(card.contentType).toBe('application/vnd.microsoft.card.adaptive');
-    expect(card.content.body).toEqual([{ type: 'TextBlock', text: 'hi', wrap: true }]);
+    expect(card.content.body).toEqual([
+      { type: 'TextBlock', text: 'hi', wrap: true, weight: 'Bolder' },
+      { type: 'TextBlock', text: 'there', wrap: true },
+    ]);
   });
 
   it('Viber: пише від імені суперадміністратора каналу', async () => {

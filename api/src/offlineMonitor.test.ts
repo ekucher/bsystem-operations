@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ALERT_CHANNELS, sendAlert, type AlertChannel } from './alertChannels.js';
 import { openDb } from './db.js';
 import {
   computeOfflineTransitions,
@@ -74,23 +75,108 @@ describe('computeOfflineTransitions', () => {
   });
 });
 
-describe('message formatters', () => {
-  it('formats an offline message including hostname, institution and last heartbeat', () => {
-    const server = makeServer({ last_heartbeat_at: '2026-09-01T00:00:00.000Z' });
-    const message = formatOfflineMessage(server, 'telegram');
-    expect(message).toContain('HOUSE-LIMS-01');
-    expect(message).toContain('01234567');
-    expect(message).toContain('2026-09-01T00:00:00.000Z');
+describe('тексти сповіщень', () => {
+  // Відправлені рядки з тіла запиту — те, що побачить читач.
+  async function delivered(channel: AlertChannel, message: string): Promise<string> {
+    const fetchMock = vi.fn(async (_url: string, _init: { body: string }) =>
+      new Response(JSON.stringify({ status: 0, members: [{ id: 'a', role: 'superadmin' }] }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const url = 'https://hook.test/x';
+    await sendAlert(channel, { discord: { url }, telegram: { botToken: 't', chatId: '1' }, slack: { url }, teams: { url }, viber: { authToken: 'v' } }, message);
+    const body = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
+    vi.unstubAllGlobals();
+    return body.content ?? body.text ?? body.attachments[0].content.body.map((block: { text: string }) => block.text).join('\n');
+  }
+
+  const winter = makeServer({
+    hostname: 'SRV-01',
+    last_seen_at: '2026-12-23T12:05:00.000Z',
+    last_backup_ok_at: '2026-12-22T21:00:00.000Z',
+    online_since: '2026-12-23T15:20:30.000Z',
+  });
+  const now = new Date('2026-12-23T14:15:00.000Z');
+  const mark = '2026-12-23T12:50:00.000Z';
+
+  it.each(ALERT_CHANNELS)('%s: обидві події', async (channel) => {
+    const bold = (line: string) => (channel === 'discord' ? `**${line}**` : line);
+    expect(await delivered(channel, formatOfflineMessage(winter, channel, now))).toBe(
+      [
+        bold("⚠️ SRV-01 (01234567): сервер не на зв'язку"),
+        'Останній сигнал: 23.12.2026 14:05 (2 год. 10 хв. тому)',
+        'Остання справна копія: 22.12.2026 23:00',
+        'Потрібна дія: перевірити, чи ввімкнений сервер і чи є на ньому інтернет.',
+      ].join('\n'),
+    );
+    expect(await delivered(channel, formatRecoveryMessage(winter, channel, mark))).toBe(
+      [
+        bold("✅ SRV-01 (01234567): сервер знову на зв'язку"),
+        "Сигнал відновлено: 23.12.2026 17:20. Не було зв'язку понад 2 год. 30 хв.",
+      ].join('\n'),
+    );
   });
 
-  it('formats a never-heartbeat offline message without throwing', () => {
-    const server = makeServer({ last_heartbeat_at: null });
-    expect(formatOfflineMessage(server, 'telegram')).toContain('ніколи');
+  it.each([
+    ['discord', '**⚠️ a\\_b\\*\\[x\\] \\# y @\u200Beveryone \\<!channel\\> (0\\_1):'],
+    ['teams', '⚠️ a\\_b\\*\\[x\\] \\# y @\u200Beveryone \\<!channel\\> (0\\_1):'],
+    ['telegram', '⚠️ a_b*[x] # y @\u200Beveryone <!channel> (0_1):'],
+    ['slack', '⚠️ a_b*[x] # y @\u200Beveryone &lt;!channel&gt; (0_1):'],
+    ['viber', '⚠️ a_b*[x] # y @\u200Beveryone <!channel> (0_1):'],
+  ] as const)('%s: шкідлива назва лишається текстом у першому рядку', async (channel, start) => {
+    const server = makeServer({ hostname: 'a_b*[x]\n# y @everyone <!channel>', institution_code: '0_1' });
+    for (const message of [formatOfflineMessage(server, channel, now), formatRecoveryMessage(server, channel, mark)]) {
+      const first = (await delivered(channel, message)).split('\n')[0];
+      expect(first.replace('✅', '⚠️').startsWith(start)).toBe(true);
+    }
   });
 
-  it('formats a recovery message including hostname', () => {
+  it('улітку — київський літній час, незалежно від пояса машини', () => {
+    const server = makeServer({
+      last_seen_at: '2026-07-31T21:30:00.000Z',
+      last_backup_ok_at: '2026-03-29T01:00:00.000Z',
+      online_since: '2026-08-02T00:00:00.000Z',
+    });
+    const offline = formatOfflineMessage(server, 'telegram', new Date('2026-08-01T22:30:00.000Z'));
+    expect(offline).toContain('Останній сигнал: 01.08.2026 00:30 (1 дн. 1 год. тому)');
+    expect(offline).toContain('Остання справна копія: 29.03.2026 04:00');
+    expect(formatRecoveryMessage(server, 'telegram', '2026-08-01T22:00:00.000Z')).toContain(
+      "02.08.2026 03:00. Не було зв'язку понад 2 год.",
+    );
+  });
+
+  it('порожні поля: нічого невідомого не стверджується', () => {
     const server = makeServer();
-    expect(formatRecoveryMessage(server, 'telegram')).toContain('HOUSE-LIMS-01');
+    expect(formatOfflineMessage(server, 'telegram', now)).toBe(
+      [
+        "⚠️ HOUSE-LIMS-01 (01234567): сервер не на зв'язку",
+        'Останній сигнал: ще не було',
+        'Потрібна дія: перевірити, чи ввімкнений сервер і чи є на ньому інтернет.',
+      ].join('\n'),
+    );
+    expect(formatRecoveryMessage(server, 'telegram', mark)).toBe("✅ HOUSE-LIMS-01 (01234567): сервер знову на зв'язку");
+  });
+
+  it('останній сигнал береться з heartbeat, коли last_seen_at порожній', () => {
+    const server = makeServer({ last_heartbeat_at: '2026-12-23T14:14:30.000Z' });
+    // Менше хвилини — без «тому».
+    expect(formatOfflineMessage(server, 'telegram', now)).toContain('Останній сигнал: 23.12.2026 16:14\n');
+  });
+
+  it('відновлення: без online_since — last_seen_at; тривалість ≤0 і старий online_since не називаються', () => {
+    const at = (overrides: Partial<ServerRow>) =>
+      formatRecoveryMessage(makeServer(overrides), 'telegram', mark).split('\n')[1];
+    expect(at({ last_seen_at: '2026-12-23T13:35:00.000Z' })).toBe(
+      "Сигнал відновлено: 23.12.2026 15:35. Не було зв'язку понад 45 хв.",
+    );
+    expect(at({ online_since: '2026-12-23T12:50:30.000Z' })).toBe('Сигнал відновлено: 23.12.2026 14:50.');
+    expect(at({ online_since: mark })).toBeUndefined();
+    expect(at({ online_since: '2026-12-01T00:00:00.000Z', last_seen_at: '2026-12-23T13:35:00.000Z' })).toBeUndefined();
+  });
+
+  it('найдовші назви вкладаються в межу Discord разом із першим рядком', async () => {
+    const server = makeServer({ hostname: '*'.repeat(255), institution_code: '_'.repeat(255) });
+    const message = formatOfflineMessage(server, 'discord', now);
+    expect(await delivered('discord', message)).toBe(message);
   });
 });
 

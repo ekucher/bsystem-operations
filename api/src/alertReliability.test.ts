@@ -37,7 +37,8 @@ const texts = (host = '') =>
     .filter(([url]) => url.includes(host))
     .map(([, init]) => {
       const body = JSON.parse(init.body);
-      return String(body.content ?? body.text ?? body.attachments[0].content.body[0].text);
+      const card = () => body.attachments[0].content.body.map((block: { text: string }) => block.text).join('\n');
+      return String(body.content ?? body.text ?? card());
     });
 
 function addServer(repository: OperationsRepository, hostname: string, silentMs: number): string {
@@ -407,15 +408,15 @@ describe('назва сервера не стає розміткою', () => {
   const HOST = '[Увійти](https://evil.test) *x*\n# y';
 
   it.each([
-    ['discord', DISCORD, '**\\[Увійти\\]\\(https\\://evil.test\\) \\*x\\* \\# y** (0\\_1)'],
-    ['teams', { teams: { url: 'https://teams.test/hook' } }, '\\[Увійти\\]\\(https\\://evil.test\\) \\*x\\* \\# y (0\\_1)'],
-    ['telegram', { telegram: { botToken: 't', chatId: '1' } }, '[Увійти](https://evil.test) *x* # y (0_1)'],
+    ['discord', DISCORD, '**⚠️ \\[Увійти\\]\\(https\\://evil.test\\) \\*x\\* \\# y (0\\_1)'],
+    ['teams', { teams: { url: 'https://teams.test/hook' } }, '⚠️ \\[Увійти\\]\\(https\\://evil.test\\) \\*x\\* \\# y (0\\_1)'],
+    ['telegram', { telegram: { botToken: 't', chatId: '1' } }, '⚠️ [Увійти](https://evil.test) *x* # y (0_1)'],
   ] as const)('%s', async (_channel, targets, expected) => {
     const { db, repository, check } = setup(targets);
     addServer(repository, HOST, 3 * HOUR);
     db.exec("UPDATE servers SET institution_code = '0_1'");
     await check();
-    expect(texts()[0]).toContain(`⚠️ ${expected} офлайн`);
+    expect(texts()[0]).toContain(`${expected}: сервер не на зв'язку`);
   });
 });
 
