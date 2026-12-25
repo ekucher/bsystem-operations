@@ -107,14 +107,15 @@ function optionalHttpsUrl() {
 }
 
 // Лише адреса сервера: шлях, параметри чи облікові дані зламали б рядок
-// підключення.
+// підключення. Скісна риска в кінці — теж шлях: Caddy обслуговував би тільки
+// «/», а на решту маршрутів відповідав би порожнім 200.
 function optionalHttpsOrigin() {
   return z.preprocess(
-    (value) => (typeof value === 'string' ? value.trim().replace(/\/$/, '') || undefined : value),
+    (value) => (typeof value === 'string' ? value.trim() || undefined : value),
     z
       .string()
       .refine((value) => URL.canParse(value) && new URL(value).protocol === 'https:' && new URL(value).origin === value, {
-        message: 'must be https://host[:port] in lower case, without a path',
+        message: 'must be https://host[:port] in lower case, without a path or trailing slash',
       })
       .optional(),
   );

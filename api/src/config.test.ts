@@ -153,7 +153,7 @@ describe('повідомлення закладів і публічний вхі
         DISCORD_GENERAL_WEBHOOK_URL: 'https://discord.test/g',
         SLACK_GENERAL_WEBHOOK_URL: 'https://slack.test/g',
         INGEST_PORT: '8081',
-        OPERATIONS_PUBLIC_URL: 'https://ingest.example:8443/',
+        OPERATIONS_PUBLIC_URL: 'https://ingest.example:8443',
       }),
     );
     expect(config.alertTargets).toEqual({
@@ -167,6 +167,7 @@ describe('повідомлення закладів і публічний вхі
     ['INGEST_PORT', '8080'],
     ['INGEST_PORT', '70000'],
     ['OPERATIONS_PUBLIC_URL', 'http://ingest.example'],
+    ['OPERATIONS_PUBLIC_URL', 'https://ingest.example/'],
     ['OPERATIONS_PUBLIC_URL', 'https://ingest.example/path'],
     ['OPERATIONS_PUBLIC_URL', 'https://user:pass@ingest.example'],
     ['OPERATIONS_PUBLIC_URL', 'https://ingest.example#x'],
