@@ -102,7 +102,7 @@ services:
   # COMPOSE_PROFILES=ingest (docs/deployment.md, «Вхід для закладів»).
   #
   # ingest видно з інтернету, тому він у власній мережі, де є тільки
-  # ingest-gate: до api, ui чи основного порту API звідти не дістатися.
+  # ingest-gate: до контейнерів api та ui звідти не дістатися.
   ingest:
     profiles: [ingest]
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
@@ -110,8 +110,9 @@ services:
       OPERATIONS_PUBLIC_URL: "${OPERATIONS_PUBLIC_URL:-}"
     ports:
       # 443 цієї машини займає dashboard; маршрутизатор пересилає сюди
-      # зовнішній порт 443.
-      - "8443:443"
+      # зовнішній порт 443. Лише IPv4: на [::] Docker підставив би замість
+      # адреси клієнта свою, і всі клієнти IPv6 мали б спільну межу спроб.
+      - "0.0.0.0:8443:443"
     volumes:
       - ./deploy/public/Caddyfile:/etc/caddy/Caddyfile:ro
       - ingest-caddy-data:/data

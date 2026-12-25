@@ -126,6 +126,10 @@ describe('вхід для закладів у docker-compose.yml', () => {
     expect(read('deploy/public/Caddyfile').match(/reverse_proxy .*/g)).toEqual(['reverse_proxy ingest-gate:8081']);
   });
 
+  it('порт входу відкрито лише на IPv4: з IPv6 адреса клієнта губиться', () => {
+    expect(ingest.ports).toEqual(['0.0.0.0:8443:443']);
+  });
+
   it.each(['deploy/public/Caddyfile', 'deploy/lan/Caddyfile'])('%s: ключів агента в журналі немає', (file) => {
     for (const header of ['X-Api-Key', 'X-Bootstrap-Secret', 'X-Enrollment-Claim']) {
       expect(read(file)).toContain(`request>headers>${header} delete`);
