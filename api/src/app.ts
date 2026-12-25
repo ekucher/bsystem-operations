@@ -2,6 +2,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import type { AppConfig } from './config.js';
 import type { Db } from './db.js';
 import { createHealthRouter } from './health.js';
+import { MonitorState } from './monitorState.js';
 import type { OperationsRepository } from './repository.js';
 import { createAdminRouter } from './routes/admin.js';
 import { createAlertChannelsRouter } from './routes/alertChannels.js';
@@ -15,7 +16,12 @@ import { createHeartbeatRouter } from './routes/heartbeat.js';
 // `repository` (rather than reaching into it) because OperationsRepository
 // keeps its Db handle private — the health router's readiness check is
 // the one place outside the repository that needs a raw handle to probe.
-export function createApp(repository: OperationsRepository, config: AppConfig, db: Db): Express {
+export function createApp(
+  repository: OperationsRepository,
+  config: AppConfig,
+  db: Db,
+  monitor: MonitorState = new MonitorState(),
+): Express {
   const app = express();
   // Default is exactly one hop (config.trustProxyHops): the API container
   // publishes no host port at all (see docker-compose.yml) and is
@@ -36,11 +42,11 @@ export function createApp(repository: OperationsRepository, config: AppConfig, d
   app.set('trust proxy', config.trustProxyHops);
   // 1mb = nginx's default client_max_body_size: one limit end to end.
   app.use(express.json({ limit: '1mb' }));
-  app.use(createHealthRouter(db, config));
+  app.use(createHealthRouter(db, config, monitor));
   app.use('/api/v1', createAuthRouter(repository, config));
   app.use('/api/v1', createEnrollRouter(repository, config));
   app.use('/api/v1', createAdminRouter(repository, config));
-  app.use('/api/v1', createAlertChannelsRouter(repository, config));
+  app.use('/api/v1', createAlertChannelsRouter(repository, config, monitor));
   app.use('/api/v1', createEventsRouter(repository));
   app.use('/api/v1', createHeartbeatRouter(repository));
 

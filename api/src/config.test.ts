@@ -101,6 +101,7 @@ describe('loadConfig — invalid input fails loudly', () => {
       ['TELEGRAM_BOT_TOKEN', 'not-a-token'],
       ['TELEGRAM_CHAT_ID', 'my chat'],
       ['VIBER_AUTH_TOKEN', 'a b'],
+      ['DISCORD_ALERTS_WEBHOOK_URL', 'http://discord.test/hidden-part'],
       ['SLACK_ALERTS_WEBHOOK_URL', 'http://slack.test/hidden-part'],
       ['TEAMS_ALERTS_WEBHOOK_URL', 'hidden-part'],
     ]) {

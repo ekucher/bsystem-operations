@@ -131,10 +131,15 @@ export interface AlertChannelState {
   enabled: boolean;
   updatedAt: string | null;
   updatedBy: string | null;
+  // Від запуску API; null — ще не було.
+  lastSuccessAt: string | null;
+  lastFailure: { at: string; reason: DeliveryFailure; status: number | null } | null;
 }
+
+export type DeliveryFailure = 'timeout' | 'network' | 'rate_limited' | 'rejected' | 'no_superadmin' | 'bad_response';
 
 export interface AlertTestResult {
   delivered: boolean;
-  reason?: 'timeout' | 'network' | 'rate_limited' | 'rejected';
+  reason?: DeliveryFailure;
   status?: number | null;
 }

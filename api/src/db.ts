@@ -21,3 +21,17 @@ export function openDb(dbPath: string): Db {
   runMigrations(db);
   return db;
 }
+
+// Кидає помилку, якщо база не приймає запис (повний диск, лише читання).
+// Рядок додається й видаляється в одній транзакції: SQLite справді пише її
+// у WAL, але в таблиці нічого не лишається. Відкладена перевірка зовнішніх
+// ключів діє лише до кінця транзакції — рядок не належить жодному серверу.
+export function assertWritable(db: Db): void {
+  db.transaction(() => {
+    db.pragma('defer_foreign_keys = ON');
+    db.exec(`
+      INSERT INTO offline_alerts (server_id, channel, alerted_at) VALUES ('write-check', 'write-check', '');
+      DELETE FROM offline_alerts WHERE server_id = 'write-check';
+    `);
+  })();
+}

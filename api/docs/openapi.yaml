@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BSYSTEM Operations API
-  version: 1.0.0-rc.4
+  version: 1.0.0-rc.5
   description: >
     Fleet-моніторинг серверів BRAVO-Toolkit (backup, LIMS/VetOffice
     maintenance, health/статус служб). Standalone v1 — без інтеграції з
@@ -66,7 +66,7 @@ components:
           type: array
           items:
             type: object
-            required: [channel, configured, enabled, updatedAt, updatedBy]
+            required: [channel, configured, enabled, updatedAt, updatedBy, lastSuccessAt, lastFailure]
             properties:
               channel:
                 type: string
@@ -83,6 +83,36 @@ components:
                 type: string
                 nullable: true
                 description: Ім'я користувача, який востаннє змінив вибір
+              lastSuccessAt:
+                type: string
+                nullable: true
+                format: date-time
+                description: >
+                  Остання успішна відправка, зокрема перевірна. Ведеться від
+                  запуску API: null після перезапуску — ще не надсилалося.
+              lastFailure:
+                type: object
+                nullable: true
+                description: >
+                  Остання невдала відправка від запуску API. Канал зараз не
+                  працює, якщо вона новіша за lastSuccessAt.
+                required: [at, reason, status]
+                properties:
+                  at:
+                    type: string
+                    format: date-time
+                  reason:
+                    $ref: '#/components/schemas/AlertDeliveryFailure'
+                  status:
+                    type: integer
+                    nullable: true
+                    description: HTTP-код відповіді месенджера, а для Viber — його код помилки
+    AlertDeliveryFailure:
+      type: string
+      description: >
+        no_superadmin і bad_response — лише Viber: у каналі немає
+        суперадміністратора; відповідь не є відповіддю Viber.
+      enum: [timeout, network, rate_limited, rejected, no_superadmin, bad_response]
     ProductType:
       type: string
       enum: [LIMS, VETOFFICE]
@@ -463,7 +493,8 @@ paths:
   /admin/alert-channels:
     get:
       summary: >
-        Месенджери для сповіщень: чи задано канал у .env і чи його ввімкнено.
+        Месенджери для сповіщень: чи задано канал у .env, чи його ввімкнено
+        і чим закінчилися останні відправки.
         Адрес і токенів у відповіді немає. Лише роль admin.
       security:
         - sessionCookie: []
@@ -535,8 +566,7 @@ paths:
                   delivered:
                     type: boolean
                   reason:
-                    type: string
-                    enum: [timeout, network, rate_limited, rejected]
+                    $ref: '#/components/schemas/AlertDeliveryFailure'
                   status:
                     type: integer
                     nullable: true

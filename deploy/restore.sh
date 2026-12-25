@@ -108,6 +108,16 @@ in_data node -e '
   }
 ' "$new" </dev/null
 
+# База щойно повернулася в минуле: без цієї позначки api дасть серверам час
+# озватися, перш ніж сповіщати про «офлайн». У старіших копіях таблиці немає.
+in_data node -e '
+  const db = require("better-sqlite3")(process.argv[1], { fileMustExist: true });
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?").get("table", "offline_alerts")) {
+    db.prepare("DELETE FROM offline_alerts WHERE channel = ?").run("monitor-check");
+  }
+  db.close();
+' "$new" </dev/null
+
 swapping=1
 # -wal і -shm переносяться разом із базою: це одне ціле, а залишений -wal
 # SQLite застосував би до нової бази.

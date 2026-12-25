@@ -75,8 +75,8 @@ describe('sendAlert', () => {
   it.each([
     ['канал не зареєстровано', { status: 10 }, { reason: 'rejected', status: 10 }],
     ['забагато запитів', { status: 12 }, { reason: 'rate_limited', status: 12 }],
-    ['немає суперадміністратора', { status: 0, members: [{ id: 'a', role: 'admin' }] }, { reason: 'rejected' }],
-    ['незрозуміла відповідь', 'oops', { reason: 'rejected' }],
+    ['немає суперадміністратора', { status: 0, members: [{ id: 'a', role: 'admin' }] }, { reason: 'no_superadmin' }],
+    ['незрозуміла відповідь', 'oops', { reason: 'bad_response' }],
   ])('Viber: HTTP 200, але %s — це відмова', async (_name, body, expected) => {
     fetchMock.mockImplementation(async () => viberReply(body));
     expect(await failure('viber')).toMatchObject(expected);
@@ -204,7 +204,7 @@ describe('/admin/alert-channels', () => {
     expect(res.status).toBe(200);
     expect(res.body.channels).toHaveLength(5);
     expect(res.body.channels[1]).toEqual({
-      channel: 'telegram', configured: true, enabled: true, updatedAt: null, updatedBy: null,
+      channel: 'telegram', configured: true, enabled: true, updatedAt: null, updatedBy: null, lastSuccessAt: null, lastFailure: null,
     });
     expect(res.body.channels[0].configured).toBe(false);
     expect(res.text).not.toContain(BOT_TOKEN);

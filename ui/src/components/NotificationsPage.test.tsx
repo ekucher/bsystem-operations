@@ -1,19 +1,23 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from '../App';
-import type { AlertTestResult, UserRole } from '../types';
+import type { AlertChannelState, AlertTestResult, UserRole } from '../types';
 
 let role: UserRole;
 let telegramOn: boolean;
 let testResult: AlertTestResult;
 let calls: Array<[string, string, unknown]>;
+let telegramDelivery: Pick<AlertChannelState, 'lastSuccessAt' | 'lastFailure'>;
+// Дозволяє побачити сторінку, поки запит ще триває.
+let hold: Promise<void>;
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const state = () => ({
   channels: ['discord', 'telegram', 'slack', 'teams', 'viber'].map((channel) => ({
     channel, configured: channel === 'telegram' || channel === 'viber', enabled: channel === 'telegram' ? telegramOn : channel !== 'viber', updatedAt: null, updatedBy: null,
+    ...(channel === 'telegram' ? telegramDelivery : { lastSuccessAt: null, lastFailure: null }),
   })),
 });
 
@@ -22,9 +26,12 @@ beforeEach(() => {
   telegramOn = true;
   testResult = { delivered: true };
   calls = [];
+  telegramDelivery = { lastSuccessAt: null, lastFailure: null };
+  hold = Promise.resolve();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method) {
+      await hold;
       calls.push([init.method, url, init.body ? JSON.parse(String(init.body)) : undefined]);
     }
     if (url.endsWith('/auth/me')) return json({ username: 'u', role });
@@ -74,6 +81,62 @@ it('Viber: код 10 веде до реєстрації каналу', async () 
   const viber = within(screen.getByRole('group', { name: 'Viber' }));
   await userEvent.click(viber.getByRole('button'));
   expect(await viber.findByRole('alert')).toHaveTextContent('viber-setup');
+});
+
+it.each([
+  ['no_superadmin', 'суперадміністратора'],
+  ['bad_response', 'незрозумілу відповідь'],
+  ['rejected', 'код 3'],
+] as const)('Viber: %s не радить перевіряти токен', async (reason, expected) => {
+  await openPage();
+  testResult = { delivered: false, reason, status: reason === 'rejected' ? 3 : null };
+  const viber = within(screen.getByRole('group', { name: 'Viber' }));
+  await userEvent.click(viber.getByRole('button'));
+  const alert = await viber.findByRole('alert');
+  expect(alert).toHaveTextContent(expected);
+  expect(alert).not.toHaveTextContent('токен');
+});
+
+it('показує, що після запуску ще нічого не надсилалося', async () => {
+  const row = await openPage();
+  expect(row.getByText(/Після запуску dashboard ще не надсилалося/)).toBeInTheDocument();
+  expect(within(screen.getByRole('group', { name: 'Slack' })).queryByText(/ще не надсилалося/)).toBeNull();
+});
+
+it('показує відмову каналу з причиною та останнім успіхом', async () => {
+  telegramDelivery = {
+    lastSuccessAt: '2026-12-20T10:00:00.000Z',
+    lastFailure: { at: '2026-12-25T10:00:00.000Z', reason: 'rejected', status: 401 },
+  };
+  const row = await openPage();
+  const text = row.getByText(/Останнє надсилання не вдалося/);
+  expect(text).toHaveTextContent('401');
+  expect(text).toHaveTextContent('Останнє успішне');
+});
+
+it('після перевірного повідомлення стан каналу оновлюється', async () => {
+  telegramDelivery = { lastSuccessAt: null, lastFailure: { at: '2026-12-20T10:00:00.000Z', reason: 'network', status: null } };
+  const row = await openPage();
+  telegramDelivery = { ...telegramDelivery, lastSuccessAt: '2026-12-25T10:00:00.000Z' };
+  await userEvent.click(row.getByRole('button'));
+  expect(await row.findByText(/^Востаннє надіслано/)).toHaveTextContent('Попередня помилка');
+  expect(row.queryByText(/Останнє надсилання не вдалося/)).toBeNull();
+});
+
+it.each(['button', 'checkbox'] as const)('%s лишається доступним для фокуса, поки дія триває', async (control) => {
+  const row = await openPage();
+  let release = (): void => undefined;
+  hold = new Promise((resolve) => (release = resolve));
+  const element = row.getByRole(control);
+  await userEvent.click(element);
+  // Браузер забирає фокус з елемента, щойно той стає disabled.
+  expect(element).toBeEnabled();
+  expect(element).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.click(element);
+  release();
+  await waitFor(() => expect(element).toHaveAttribute('aria-disabled', 'false'));
+  expect(element).toHaveFocus();
+  expect(calls).toHaveLength(1);
 });
 
 it('глядач сторінки не бачить', async () => {

@@ -14,7 +14,9 @@ export interface AlertTargets {
   viber?: { authToken: string };
 }
 
-export type DeliveryFailure = 'timeout' | 'network' | 'rate_limited' | 'rejected';
+// no_superadmin і bad_response дає лише Viber: у каналі нема від чийого
+// імені писати; відповідь не схожа на відповідь Viber (проксі, збій).
+export type DeliveryFailure = 'timeout' | 'network' | 'rate_limited' | 'rejected' | 'no_superadmin' | 'bad_response';
 
 export class AlertDeliveryError extends Error {
   constructor(
@@ -51,7 +53,13 @@ function truncate(text: string, max: number): string {
 }
 
 // Назва сервера приходить від агента, тож у жодному месенджері вона не
-// мусить когось згадати чи стати розміткою.
+// мусить когось згадати, стати розміткою чи окремим рядком. Slack екранує
+// buildRequest, Telegram і Viber показують текст як є.
+export function plainName(name: string, channel: AlertChannel): string {
+  const oneLine = name.replace(/\s+/g, ' ');
+  return channel === 'discord' || channel === 'teams' ? oneLine.replace(/[\\*_~`|>#[\]()<:]/g, '\\$&') : oneLine;
+}
+
 type HttpChannel = Exclude<AlertChannel, 'viber'>;
 
 function buildRequest(channel: HttpChannel, targets: AlertTargets, text: string): { url: string; body: unknown } {
@@ -108,6 +116,10 @@ async function post(channel: AlertChannel, url: string, body: unknown): Promise<
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: controller.signal,
+      // Жоден месенджер не переспрямовує, а перехід перетворив би POST на
+      // GET і видав би чужу сторінку з кодом 200 за доставку. 'manual', а
+      // не 'error': оператор побачить код 3xx, а не «немає зв'язку».
+      redirect: 'manual',
     });
     // Тіло теж читаємо в межах того самого часу.
     return { ok: res.ok, status: res.status, retryAfter: res.headers.get('retry-after'), text: await res.text() };
@@ -155,7 +167,7 @@ export async function callViber(
     // Не JSON — нижче це відмова.
   }
   if (!res.ok || typeof body?.status !== 'number') {
-    throw new AlertDeliveryError('viber', 'rejected');
+    throw new AlertDeliveryError('viber', 'bad_response');
   }
   if (body.status !== 0) {
     throw new AlertDeliveryError(
@@ -174,7 +186,7 @@ async function sendViber(authToken: string, text: string): Promise<void> {
     (member) => member?.role === 'superadmin' && typeof member.id === 'string',
   );
   if (!sender) {
-    throw new AlertDeliveryError('viber', 'rejected');
+    throw new AlertDeliveryError('viber', 'no_superadmin');
   }
   await callViber('post', authToken, { from: sender.id, type: 'text', text });
 }

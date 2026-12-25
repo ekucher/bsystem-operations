@@ -292,6 +292,8 @@ describe('scheduleOfflineMonitor single-flight guard (D6)', () => {
     });
     repository.approveServer(SERVER_ID, isoMinutesAgo(1000));
     repository.touchHeartbeat(SERVER_ID, isoMinutesAgo(1000), undefined);
+    // Монітор щойно працював: перший тик сповіщає одразу.
+    repository.saveMonitorCheck(isoMinutesAgo(0));
 
     let resolveFetch: (() => void) | undefined;
     const fetchMock = vi.fn(

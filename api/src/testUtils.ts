@@ -4,6 +4,7 @@ import { createApp } from './app.js';
 import type { AppConfig } from './config.js';
 import { hashPassword } from './crypto.js';
 import { openDb, type Db } from './db.js';
+import { MonitorState } from './monitorState.js';
 import { OperationsRepository, type UserRow } from './repository.js';
 import type { UserRole } from './schemas.js';
 
@@ -24,7 +25,7 @@ export async function createTestUser(
 
 export function buildTestApp(
   overrides: Partial<AppConfig> = {},
-): { app: Express; repository: OperationsRepository; db: Db } {
+): { app: Express; repository: OperationsRepository; db: Db; config: AppConfig; monitor: MonitorState } {
   const config: AppConfig = {
     port: 0,
     dbPath: ':memory:',
@@ -50,5 +51,6 @@ export function buildTestApp(
     config.enrollmentKeyWindowHours * 3_600_000,
     config.heartbeatExpectedIntervalMinutes * config.heartbeatMissedThreshold * 60_000,
   );
-  return { app: createApp(repository, config, db), repository, db, config };
+  const monitor = new MonitorState();
+  return { app: createApp(repository, config, db, monitor), repository, db, config, monitor };
 }

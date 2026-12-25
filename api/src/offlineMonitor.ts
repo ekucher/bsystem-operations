@@ -1,4 +1,5 @@
-import { ALERT_CHANNELS, configuredChannels, sendAlert, type AlertChannel } from './alertChannels.js';
+import { ALERT_CHANNELS, AlertDeliveryError, configuredChannels, plainName, type AlertChannel } from './alertChannels.js';
+import { MonitorState } from './monitorState.js';
 import { connectionState, type StatusConfig } from './serverStatus.js';
 import type { OperationsRepository, ServerRow } from './repository.js';
 import type { AppConfig } from './config.js';
@@ -17,6 +18,12 @@ function signalledSince(server: ServerRow, since: string): boolean {
   return server.last_seen_at !== null && Date.parse(server.last_seen_at) > Date.parse(since);
 }
 
+// Мітка з майбутнього лишилася від хибного годинника: вона глушила б сервер,
+// доки той час не настане.
+function isValidMark(alertedAt: string | undefined, now: Date): alertedAt is string {
+  return alertedAt !== undefined && Date.parse(alertedAt) <= now.getTime();
+}
+
 export function computeOfflineTransitions(
   servers: ServerRow[],
   // server.id → коли про цей епізод уже сповіщено.
@@ -33,7 +40,8 @@ export function computeOfflineTransitions(
       continue;
     }
     const connection = connectionState(server, now, config);
-    const alerted = alertedAt.get(server.id);
+    const mark = alertedAt.get(server.id);
+    const alerted = isValidMark(mark, now) ? mark : undefined;
     if (connection === 'offline' && !alerted) {
       transitions.push({ server, kind: 'went-offline' });
     } else if (connection === 'online' && alerted && signalledSince(server, alerted)) {
@@ -53,90 +61,169 @@ export function formatRecoveryMessage(server: ServerRow, channel: AlertChannel):
 }
 
 function hostLabel(server: ServerRow, channel: AlertChannel): string {
-  const host = channel === 'discord' ? `**${server.hostname}**` : server.hostname;
-  return `${host} (${server.institution_code})`;
+  const name = plainName(server.hostname, channel);
+  return `${channel === 'discord' ? `**${name}**` : name} (${plainName(server.institution_code, channel)})`;
+}
+
+function isEnabled(repository: OperationsRepository, channel: AlertChannel): boolean {
+  return repository.listAlertChannelSettings().get(channel)?.enabled !== false;
 }
 
 // Мітка епізоду ведеться окремо для кожного каналу й змінюється лише після
 // успішної відправки: збій одного месенджера повторить наступний тик, а
-// решта не отримає дубля.
+// решта не отримає дубля. Тому перед відправкою база мусить приймати запис:
+// інакше мітка не збереглася б і повідомлення повторювалося б щотику.
 async function runChannel(
   repository: OperationsRepository,
   config: AppConfig,
   channel: AlertChannel,
+  servers: ServerRow[],
   now: Date,
+  monitor: MonitorState,
+  announceOffline: boolean,
 ): Promise<void> {
-  const transitions = computeOfflineTransitions(
-    repository.listServers(),
-    repository.listOfflineAlerts(channel),
-    now,
-    config,
-  );
-  for (const { server, kind } of transitions) {
+  const marks = repository.listOfflineAlerts(channel);
+  for (const [id, alertedAt] of marks) {
+    if (!isValidMark(alertedAt, now)) {
+      repository.clearOfflineAlert(channel, id);
+    }
+  }
+  for (const { server, kind } of computeOfflineTransitions(servers, marks, now, config)) {
+    if (kind === 'went-offline' && !announceOffline) {
+      continue;
+    }
+    // Канал могли вимкнути, поки черга надсилалася.
+    if (!isEnabled(repository, channel)) {
+      return;
+    }
     try {
+      repository.assertWritable();
       if (kind === 'went-offline') {
-        await sendAlert(channel, config.alertTargets, formatOfflineMessage(server, channel));
+        await monitor.deliver(channel, config.alertTargets, formatOfflineMessage(server, channel));
         repository.markOfflineAlerted(channel, server.id, now.toISOString());
       } else {
-        await sendAlert(channel, config.alertTargets, formatRecoveryMessage(server, channel));
+        await monitor.deliver(channel, config.alertTargets, formatRecoveryMessage(server, channel));
         repository.clearOfflineAlert(channel, server.id);
       }
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error(`offlineMonitor: alert for server ${server.id} not delivered`, err);
+      // 'rejected' може стосуватися одного повідомлення. Решта причин — стан
+      // месенджера чи бази: черга чекає наступного тику.
+      if (!(err instanceof AlertDeliveryError) || err.reason !== 'rejected') {
+        return;
+      }
     }
   }
 }
 
-export async function runOfflineCheck(repository: OperationsRepository, config: AppConfig, now: Date): Promise<void> {
-  const settings = repository.listAlertChannelSettings();
+export async function runOfflineCheck(
+  repository: OperationsRepository,
+  config: AppConfig,
+  now: Date,
+  monitor: MonitorState = new MonitorState(),
+  // false — після старту чи простою: «знову онлайн» надсилається, а нові
+  // «офлайн» чекають, поки сервери озвуться.
+  announceOffline = true,
+): Promise<void> {
+  const servers = repository.listServers();
   const active: AlertChannel[] = [];
   for (const channel of ALERT_CHANNELS) {
-    if (config.alertTargets[channel] !== undefined && settings.get(channel)?.enabled !== false) {
-      active.push(channel);
-    } else {
+    if (config.alertTargets[channel] === undefined || !isEnabled(repository, channel)) {
       // Інакше після ввімкнення канал отримав би «знову онлайн» про
       // епізод, що давно минув.
       repository.clearOfflineAlerts(channel);
+    } else if (monitor.sending.has(channel)) {
+      // Друга черга в той самий канал надіслала б дублі.
+      // eslint-disable-next-line no-console
+      console.warn(`offlineMonitor: ${channel} is still sending, skipping this tick`);
+    } else {
+      active.push(channel);
     }
   }
   // Канали паралельно: повільний месенджер не затримує інші.
-  await Promise.all(active.map((channel) => runChannel(repository, config, channel, now)));
+  const runs = active.map((channel) => {
+    monitor.sending.add(channel);
+    return runChannel(repository, config, channel, servers, now, monitor, announceOffline).finally(() => {
+      monitor.sending.delete(channel);
+    });
+  });
+  monitor.checkCompleted();
+  await Promise.all(runs);
 }
 
-export function scheduleOfflineMonitor(repository: OperationsRepository, config: AppConfig): NodeJS.Timeout {
+// Агент озивається кожні 30 хв; 40 — із запасом на його запуск і мережу.
+const SETTLE_MS = 40 * 60_000;
+
+// Поки dashboard не працював (або база не приймала запис, або машину
+// призупинили), сигнали серверів губилися, і їхнє мовчання нічого не
+// означає. Повертає функцію тику: чи можна вже оголошувати «офлайн».
+function createSettling(
+  repository: OperationsRepository,
+  config: AppConfig,
+  intervalMs: number,
+): (nowMs: number) => boolean {
+  const thresholdMs = config.heartbeatExpectedIntervalMinutes * config.heartbeatMissedThreshold * 60_000;
+  const settleMs = Math.min(SETTLE_MS, thresholdMs);
+  // Живий сервер міг мовчати один проміжок до перерви й ще один після неї.
+  // Перерва, що разом із ними не сягає порога, хибного «офлайн» не дасть.
+  const shortGapMs = Math.max(thresholdMs - 2 * settleMs, 2 * intervalMs);
+  const saved = repository.lastMonitorCheck();
+  let lastTickMs = Date.parse(saved?.at ?? '');
+  // Скільки з очікування вже минуло; null — не чекаємо. Зберігається разом
+  // із часом перевірки, тож перезапуск продовжує очікування.
+  let settledMs = saved?.settlingSince ? lastTickMs - Date.parse(saved.settlingSince) : null;
+  return (nowMs) => {
+    const gapMs = nowMs - lastTickMs;
+    let nextSettledMs: number | null;
+    // NaN — перевірки ще не було; від'ємна перерва — годинник перевели назад.
+    if (!(gapMs >= 0 && gapMs <= shortGapMs)) {
+      nextSettledMs = 0;
+      // eslint-disable-next-line no-console
+      console.warn(`offlineMonitor: no recent check on record, holding new offline alerts for ${settleMs / 60_000} min`);
+    } else {
+      // Коротка перерва очікування не починає спочатку, інакше часті
+      // перезапуски чи збої запису відкладали б тривогу без кінця. Але й
+      // зараховується з неї не більше двох інтервалів.
+      nextSettledMs = settledMs === null ? null : settledMs + Math.min(gapMs, 2 * intervalMs);
+    }
+    if (nextSettledMs !== null && nextSettledMs >= settleMs) {
+      nextSettledMs = null;
+    }
+    repository.saveMonitorCheck(
+      new Date(nowMs).toISOString(),
+      nextSettledMs === null ? null : new Date(nowMs - nextSettledMs).toISOString(),
+    );
+    lastTickMs = nowMs;
+    settledMs = nextSettledMs;
+    return nextSettledMs === null;
+  };
+}
+
+export function scheduleOfflineMonitor(
+  repository: OperationsRepository,
+  config: AppConfig,
+  monitor: MonitorState = new MonitorState(),
+): NodeJS.Timeout {
   if (configuredChannels(config.alertTargets).length === 0) {
     // eslint-disable-next-line no-console
     console.warn('No messenger configured — offline alerting is disabled (see .env.example).');
   }
   const intervalMs = config.offlineCheckIntervalMinutes * 60_000;
-  // D6 (Wave 2 hardening): re-entrancy guard. runOfflineCheck is async and
-  // now does per-server network calls (messengers, with their own
-  // timeout/retry — see alertChannels.ts) that can outlast a single
-  // tick's interval on a large fleet or a slow/rate-limited webhook. A
-  // module-level in-flight flag (scoped to this scheduleOfflineMonitor
-  // call, so each call — e.g. one per test — gets its own) means a tick
-  // that fires while the previous run's promise is still pending is
-  // skipped and logged rather than started concurrently, which would risk
-  // double-sending alerts or racing on the same offline_alerts dedup
-  // marker.
-  let checkInFlight = false;
-  const run = (): void => {
-    if (checkInFlight) {
-      // eslint-disable-next-line no-console
-      console.warn('offlineMonitor: previous check still running, skipping this tick');
-      return;
-    }
-    checkInFlight = true;
-    runOfflineCheck(repository, config, new Date())
-      .catch((err: unknown) => {
-        // eslint-disable-next-line no-console
-        console.error('offlineMonitor: check run failed', err);
-      })
-      .finally(() => {
-        checkInFlight = false;
-      });
+  const canAnnounceOffline = createSettling(repository, config, intervalMs);
+  const run = async (): Promise<void> => {
+    const now = new Date();
+    // Зберігає час перевірки, тож база без запису зупиняє тик тут: нічого не
+    // надсилається, а перерва зараховується як простій.
+    const announceOffline = canAnnounceOffline(now.getTime());
+    await runOfflineCheck(repository, config, now, monitor, announceOffline);
   };
-  run();
-  return setInterval(run, intervalMs);
+  const tick = (): void => {
+    run().catch((err: unknown) => {
+      // eslint-disable-next-line no-console
+      console.error('offlineMonitor: check run failed', err);
+    });
+  };
+  tick();
+  return setInterval(tick, intervalMs);
 }

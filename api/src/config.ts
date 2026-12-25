@@ -93,13 +93,6 @@ function optionalBootstrapSecret() {
   );
 }
 
-function optionalUrl() {
-  return z.preprocess(
-    (value) => (value === '' || value === undefined ? undefined : value),
-    z.string().url('must be a valid URL').optional(),
-  );
-}
-
 // Адреса вебхука — секрет, тож повідомлення про помилку її не повторює.
 function optionalHttpsUrl() {
   return z.preprocess(
@@ -154,7 +147,7 @@ const envSchema = z.object({
   WORKING_HOURS_BACKUP_OVERDUE_HOURS: positiveInt(80),
   ENROLLMENT_KEY_WINDOW_HOURS: positiveInt(24),
   TRUST_PROXY_HOPS: positiveInt(1),
-  DISCORD_ALERTS_WEBHOOK_URL: optionalUrl(),
+  DISCORD_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
   SLACK_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
   TEAMS_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
   TELEGRAM_BOT_TOKEN: optionalPattern(/^\d+:[A-Za-z0-9_-]{30,}$/, 'must look like 123456789:AA... (issued by @BotFather)'),

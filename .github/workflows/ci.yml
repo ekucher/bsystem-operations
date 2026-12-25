@@ -287,6 +287,9 @@ jobs:
           out=$(sh deploy/backup.sh "$RUNNER_TEMP/backups")
           copy=$(printf '%s\n' "$out" | tail -n 1)
           test -s "$copy/operations.sqlite3"
+          # Ніби перевірка була щойно: restore.sh має прибрати цю позначку.
+          python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("DELETE FROM offline_alerts"); db.execute("INSERT INTO offline_alerts SELECT id, ?, strftime(?, ?) FROM servers", ("monitor-check", "%Y-%m-%dT%H:%M:%SZ", "now")); db.commit()' \
+            "$copy/operations.sqlite3"
           echo "COPY=$copy" >> "$GITHUB_ENV"
 
       - name: Damage the database, restore, check the data
@@ -296,6 +299,12 @@ jobs:
             'rm -f /data/operations.sqlite3-wal /data/operations.sqlite3-shm; echo broken > /data/operations.sqlite3' </dev/null
           sh deploy/restore.sh "$COPY"
           sh data.sh
+          # Свіжу позначку з копії прибрано, тож монітор чекає на сервери.
+          docker compose exec -T api node -e '
+            const db = require("better-sqlite3")("/data/operations.sqlite3", { readonly: true });
+            const row = db.prepare("SELECT 1 FROM offline_alerts WHERE channel = ?").get("monitor-settling");
+            if (!row) { console.error("немає очікування після відновлення"); process.exit(1); }
+          ' </dev/null
           docker compose run --rm --no-deps -T api sh -c \
             'ls -ln /data; ls /data/before-restore-*.sqlite3; [ "$(stat -c %U /data/operations.sqlite3)" = node ]' </dev/null
 

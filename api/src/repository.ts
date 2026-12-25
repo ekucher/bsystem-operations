@@ -1,5 +1,5 @@
 import type { AlertChannel } from './alertChannels.js';
-import type { Db } from './db.js';
+import { assertWritable, type Db } from './db.js';
 import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
 import { generateApiKey, hashSecret, hashesMatch } from './crypto.js';
 import type {
@@ -33,6 +33,10 @@ export interface ServerRow {
   last_heartbeat_at: string | null;
   last_backup_ok_at: string | null;
 }
+
+// Службові рядки offline_alerts; monitor-check видаляє й deploy/restore.sh.
+const MONITOR_CHECK = 'monitor-check';
+const MONITOR_SETTLING = 'monitor-settling';
 
 export interface AlertChannelSetting {
   enabled: boolean;
@@ -735,5 +739,38 @@ export class OperationsRepository {
 
   clearOfflineAlerts(channel: AlertChannel): void {
     this.db.prepare('DELETE FROM offline_alerts WHERE channel = ?').run(channel);
+  }
+
+  assertWritable(): void {
+    assertWritable(this.db);
+  }
+
+  // Коли монітор востаннє перевіряв сервери і, якщо він саме чекає, поки
+  // вони озвуться, — від якого часу. Живе службовими рядками
+  // offline_alerts, а не в новій таблиці: міграція закрила б відкат на
+  // попередню версію, а рядок із невідомим каналом вона просто не помічає.
+  // Без серверів рядків немає, але тоді й сповіщати нема про кого.
+  lastMonitorCheck(): { at: string; settlingSince: string | null } | null {
+    const time = (key: string): string | null => {
+      const row = this.db.prepare('SELECT alerted_at FROM offline_alerts WHERE channel = ?').get(key) as
+        | { alerted_at: string }
+        | undefined;
+      return row?.alerted_at ?? null;
+    };
+    const at = time(MONITOR_CHECK);
+    return at === null ? null : { at, settlingSince: time(MONITOR_SETTLING) };
+  }
+
+  saveMonitorCheck(now: string, settlingSince: string | null = null): void {
+    const save = this.db.prepare(
+      'INSERT INTO offline_alerts (server_id, channel, alerted_at) SELECT id, ?, ? FROM servers LIMIT 1',
+    );
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM offline_alerts WHERE channel IN (?, ?)').run(MONITOR_CHECK, MONITOR_SETTLING);
+      save.run(MONITOR_CHECK, now);
+      if (settlingSince !== null) {
+        save.run(MONITOR_SETTLING, settlingSince);
+      }
+    })();
   }
 }

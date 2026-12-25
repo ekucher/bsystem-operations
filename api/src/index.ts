@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { scheduleSessionCleanup } from './auth.js';
 import { ConfigError, loadConfig, type AppConfig } from './config.js';
 import { openDb } from './db.js';
+import { MonitorState } from './monitorState.js';
 import { OperationsRepository } from './repository.js';
 import { scheduleOfflineMonitor } from './offlineMonitor.js';
 import { scheduleRetentionCleanup } from './retention.js';
@@ -32,10 +33,11 @@ const repository = new OperationsRepository(
   config.enrollmentKeyWindowHours * 3_600_000,
   config.heartbeatExpectedIntervalMinutes * config.heartbeatMissedThreshold * 60_000,
 );
-const app = createApp(repository, config, db);
+const monitor = new MonitorState();
+const app = createApp(repository, config, db, monitor);
 
 const retentionTimer = scheduleRetentionCleanup(repository, config.eventRetentionDays);
-const offlineTimer = scheduleOfflineMonitor(repository, config);
+const offlineTimer = scheduleOfflineMonitor(repository, config, monitor);
 const sessionTimer = scheduleSessionCleanup(repository);
 
 const server = app.listen(config.port, () => {

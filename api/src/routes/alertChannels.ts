@@ -1,13 +1,18 @@
 import { Router } from 'express';
-import { ALERT_CHANNELS, AlertDeliveryError, isAlertChannel, sendAlert } from '../alertChannels.js';
+import { ALERT_CHANNELS, AlertDeliveryError, isAlertChannel } from '../alertChannels.js';
 import { requireRole, requireSameOrigin } from '../auth.js';
 import type { AppConfig } from '../config.js';
+import type { MonitorState } from '../monitorState.js';
 import type { OperationsRepository } from '../repository.js';
 import { AlertChannelUpdate } from '../schemas.js';
 
 export const TEST_MESSAGE = '🔔 Перевірне повідомлення BSYSTEM Operations.';
 
-export function createAlertChannelsRouter(repository: OperationsRepository, config: AppConfig): Router {
+export function createAlertChannelsRouter(
+  repository: OperationsRepository,
+  config: AppConfig,
+  monitor: MonitorState,
+): Router {
   const router = Router();
   const adminOnly = requireRole(repository, 'admin');
 
@@ -22,6 +27,7 @@ export function createAlertChannelsRouter(repository: OperationsRepository, conf
         enabled: setting?.enabled ?? true,
         updatedAt: setting?.updatedAt ?? null,
         updatedBy: setting?.updatedBy ?? null,
+        ...monitor.delivery(channel),
       };
     });
   };
@@ -59,7 +65,8 @@ export function createAlertChannelsRouter(repository: OperationsRepository, conf
       res.status(409).json({ error: 'not_configured' });
       return;
     }
-    sendAlert(channel, config.alertTargets, TEST_MESSAGE)
+    monitor
+      .deliver(channel, config.alertTargets, TEST_MESSAGE)
       .then(() => res.status(200).json({ delivered: true }))
       .catch((err: unknown) => {
         if (err instanceof AlertDeliveryError) {
