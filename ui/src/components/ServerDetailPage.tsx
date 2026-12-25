@@ -7,6 +7,7 @@ import {
   componentLabel,
   detailLabel,
   formatDetailValue,
+  formatDuration,
   humanMessage,
   NEVER_HEARTBEAT_LABEL,
   OFF_HOURS_LABEL,
@@ -315,7 +316,7 @@ export default function ServerDetailPage({ user, serverId, onBack, heartbeatConf
                                 </span>
                                 <span className="stage-name">{stage.name}</span>
                                 {typeof stage.durationMs === 'number' && (
-                                  <span className="stage-duration">{(stage.durationMs / 1000).toFixed(1)} с</span>
+                                  <span className="stage-duration">{formatDuration(stage.durationMs)}</span>
                                 )}
                                 {stage.details ? <span className="stage-note">{stage.details}</span> : null}
                               </div>
