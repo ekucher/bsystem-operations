@@ -237,6 +237,44 @@ Edge і Chrome користуються тим самим сховищем; Fire
 раптом багато незнайомих заявок, bootstrap-секрет витік: замініть його й
 відкличте зайві.
 
+## Вхід для закладів
+
+Потрібен, лише якщо сервери закладів надсилають дані через інтернет. Типово
+вимкнено, і без нього нічого з цього розділу робити не треба. Dashboard і далі
+відкривають лише з локальної мережі.
+
+```
+інтернет :443 → маршрутизатор → машина :8443 → ingest (TLS) → ingest-gate → api, порт INGEST_PORT
+```
+
+`ingest` стоїть в окремій мережі Docker, де є тільки `ingest-gate`, а той
+пересилає з'єднання лише на `INGEST_PORT`. Основний порт API та dashboard звідти
+недоступні.
+
+1. Створіть публічне DNS-ім'я лише для цього входу. Порт 80 не потрібен:
+   сертифікат Let's Encrypt підтверджується через порт 443.
+2. Додайте в `.env`:
+
+   ```
+   INGEST_PORT=8081
+   OPERATIONS_PUBLIC_URL=https://ingest.example.org
+   COMPOSE_PROFILES=ingest
+   ```
+
+   і виконайте `docker compose up -d`, а тоді `docker compose stop ingest-gate`.
+3. Отримайте сертифікат: для цього порт 443 має бути видно всьому інтернету.
+   Спрямуйте зовнішній порт 443 на порт 8443 цієї машини й дочекайтеся
+   `certificate obtained successfully` у `docker compose logs ingest`. Поки
+   `ingest-gate` зупинено, до API ніхто не потрапить.
+4. Обмежте на маршрутизаторі цей порт своєю адресою, виконайте
+   `docker compose start ingest-gate` і пройдіть
+   [`public-ingest-checklist.md`](public-ingest-checklist.md).
+5. Лише після цього зніміть обмеження. Не повертайте його: сертифікат
+   поновлюється так само через порт 443.
+
+Вимкнути: `docker compose --profile ingest rm -sf ingest ingest-gate`, далі
+приберіть ці рядки з `.env` і виконайте `docker compose up -d`.
+
 ## Сповіщення
 
 Dashboard повідомляє, коли сервер перестав виходити на зв'язок і коли
@@ -478,4 +516,5 @@ docker compose exec api wget -qO- http://127.0.0.1:8080/ready
 вмісту. Оновлюйте їх свідомо, разом із випуском:
 `docker buildx imagetools inspect node:22-alpine` покаже поточний digest
 для `FROM` у `api/Dockerfile` та `ui/Dockerfile` і для Caddy в
-`docker-compose.lan.yml`.
+`docker-compose.lan.yml`. Ті самі digest впишіть у сервіси `ingest` та
+`ingest-gate` у `docker-compose.yml`.

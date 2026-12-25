@@ -1,0 +1,38 @@
+# TLS-проксі входу для закладів (сервіс ingest у docker-compose.yml, вимкнено
+# за замовчуванням). Інструкція — docs/deployment.md, «Вхід для закладів».
+{
+	admin off
+	# Порт 80 не публікується: сертифікат підтверджується через порт 443.
+	auto_https disable_redirects
+	# Caddy пише в журнал увесь запит, на який не зміг відповісти. Ключі й
+	# коди підключення звідти прибираються; журналу доступу немає.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Api-Key delete
+				request>headers>X-Bootstrap-Secret delete
+				request>headers>X-Enrollment-Claim delete
+			}
+		}
+	}
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
+}
+
+# Порожня OPERATIONS_PUBLIC_URL — помилка запуску, а не вхід на всіх адресах.
+{$OPERATIONS_PUBLIC_URL} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	# X-Forwarded-For від клієнта Caddy замінює справжньою адресою.
+	reverse_proxy ingest-gate:8081
+}

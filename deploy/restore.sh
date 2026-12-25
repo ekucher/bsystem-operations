@@ -45,6 +45,13 @@ wait_ready() {
   done
 }
 
+ingest_stopped=no
+ingest_note() {
+  if [ "$ingest_stopped" = yes ]; then
+    echo "$1"
+  fi
+}
+
 had_db=$(in_data sh -c 'if [ -f "$1" ]; then echo yes; else echo no; fi' sh "$live" </dev/null)
 swapping=0
 
@@ -71,6 +78,7 @@ on_failure() {
   set +e
   echo "Відновлення не вдалося. Повертаю попередній стан." >&2
   docker compose stop api
+  ingest_note "Вхід для закладів зупинено. Коли api запрацює: docker compose start ingest" >&2
   if ! rollback; then
     echo "НЕ вдалося повернути попередню базу. api зупинено; не запускайте його." >&2
     echo "Попередня база в томі: $old (разом із -wal і -shm)." >&2
@@ -123,6 +131,18 @@ in_data node -e '
   db.close();
 ' "$new" </dev/null
 
+# Відкликані сервери й старі ключі з копії знову чинні. Вхід для закладів
+# лишається зупиненим, доки адміністратор цього не виправить. У старіших
+# версіях такого сервісу немає.
+services=$(docker compose --profile ingest config --services)
+if printf '%s\n' "$services" | grep -qx ingest; then
+  running=$(docker compose --profile ingest ps -q ingest)
+  if [ -n "$running" ]; then
+    docker compose --profile ingest stop ingest
+    ingest_stopped=yes
+  fi
+fi
+
 swapping=1
 # -wal і -shm переносяться разом із базою: це одне ціле, а залишений -wal
 # SQLite застосував би до нової бази.
@@ -145,4 +165,6 @@ if [ "$had_db" = yes ]; then
 else
   echo "Попередньої бази не було."
 fi
-docker compose up -d
+# Без профілю ingest: інакше запустився б і вхід для закладів.
+COMPOSE_PROFILES=none docker compose up -d
+ingest_note "Вхід для закладів зупинено. Виконайте дії з docs/backup-restore.md («Приведіть сервери до ладу»), потім: docker compose start ingest"

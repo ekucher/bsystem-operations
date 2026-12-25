@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { describe, expect, it } from 'vitest';
-import { ENV_VAR_NAMES } from './config.js';
+import { ENV_VAR_NAMES, loadConfig } from './config.js';
 
 // envDocsParity.test.ts (PR #2 / Wave 1) only checks that every var
 // config.ts's zod schema reads is *documented* in a .env.example file. It
@@ -53,13 +53,6 @@ const INTENTIONALLY_NOT_PASSED_THROUGH: Record<string, string> = {
   // sets this to "false". See docker-compose.yml's own comment above the
   // messenger settings.
   COOKIE_SECURE: 'intentionally omitted from the base file so the secure-by-default value stands (dev opts out via docker-compose.override.yml)',
-  // Вхід для закладів ще не розгорнуто. Рядки звідси прибирає зміна, що
-  // передає змінні в docker-compose.yml.
-  DISCORD_GENERAL_WEBHOOK_URL: 'pending deployment change: general channel',
-  SLACK_GENERAL_WEBHOOK_URL: 'pending deployment change: general channel',
-  NOTIFICATION_RETENTION_DAYS: 'pending deployment change: general channel',
-  INGEST_PORT: 'pending deployment change: public ingest',
-  OPERATIONS_PUBLIC_URL: 'pending deployment change: public ingest',
 };
 
 describe('env var / docker-compose.yml runtime propagation parity', () => {
@@ -105,5 +98,42 @@ describe('env var / docker-compose.yml runtime propagation parity', () => {
       expect(ENV_VAR_NAMES).toContain(name);
       expect(reason.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('вхід для закладів у docker-compose.yml', () => {
+  const read = (file: string) => readFileSync(path.join(repoRoot, file), 'utf-8');
+  const compose = loadCompose();
+  const { api, ui, ingest, 'ingest-gate': gate } = compose.services;
+
+  it('типово вимкнено: без профілю працюють лише api та ui, порту для закладів немає', () => {
+    const enabled = Object.keys(compose.services).filter((name) => compose.services[name].profiles === undefined);
+    expect(enabled).toEqual(['api', 'ui']);
+    expect([ingest.profiles, gate.profiles]).toEqual([['ingest'], ['ingest']]);
+    const env = Object.fromEntries(
+      Object.entries(api.environment as Record<string, string>).map(([name, value]) => [name, value.replace(/^\$\{\w+:-(.*)\}$/, '$1')]),
+    );
+    const config = loadConfig({ ...env, OPERATIONS_BOOTSTRAP_SECRET: 'x'.repeat(32) });
+    expect(config).toEqual(loadConfig({ DB_PATH: env.DB_PATH, OPERATIONS_BOOTSTRAP_SECRET: 'x'.repeat(32) }));
+    expect(config.ingestPort).toBeUndefined();
+  });
+
+  it('публічний проксі бачить лише ingest-gate, а той пересилає тільки на INGEST_PORT', () => {
+    expect(ingest.networks).toEqual(['ingest']);
+    expect(gate.networks).toEqual(['default', 'ingest']);
+    expect([api.networks, ui.networks, api.ports, gate.ports]).toEqual(Array(4).fill(undefined));
+    expect(read('deploy/public/gate.conf.template').match(/proxy_pass .*/g)).toEqual(['proxy_pass $operations_api:${INGEST_PORT};']);
+    expect(read('deploy/public/Caddyfile').match(/reverse_proxy .*/g)).toEqual(['reverse_proxy ingest-gate:8081']);
+  });
+
+  it.each(['deploy/public/Caddyfile', 'deploy/lan/Caddyfile'])('%s: ключів агента в журналі немає', (file) => {
+    for (const header of ['X-Api-Key', 'X-Bootstrap-Secret', 'X-Enrollment-Claim']) {
+      expect(read(file)).toContain(`request>headers>${header} delete`);
+    }
+  });
+
+  it('образи закріплено за digest, і вони ті самі, що вже використовуються', () => {
+    expect(ingest.image).toBe(/image: (caddy:\S+@sha256:\w{64})/.exec(read('docker-compose.lan.yml'))![1]);
+    expect(gate.image).toBe(/FROM (nginxinc\S+@sha256:\w{64})/.exec(read('ui/Dockerfile'))![1]);
   });
 });
