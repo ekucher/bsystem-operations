@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createDiskSpaceCheck, freeDiskBytes, LOW_DISK_BYTES } from './diskSpace.js';
+import { createDiskSpaceCheck, ENOUGH_DISK_BYTES, freeDiskBytes, LOW_DISK_BYTES } from './diskSpace.js';
 import { buildTestApp, createTestUser } from './testUtils.js';
 
 const HOUR = 3_600_000;
@@ -40,7 +40,12 @@ it('мало місця: одне попередження на добу в ув
   vi.advanceTimersByTime(25 * HOUR);
   await check();
   expect(fetchMock).toHaveBeenCalledTimes(3);
-  free = LOW_DISK_BYTES;
+  // Коливання біля межі не дають нового попередження.
+  for (free of [LOW_DISK_BYTES, LOW_DISK_BYTES - 1, ENOUGH_DISK_BYTES - 1, LOW_DISK_BYTES - 1]) {
+    await check();
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  free = ENOUGH_DISK_BYTES;
   await check();
   free = 0;
   await check();

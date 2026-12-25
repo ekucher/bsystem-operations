@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -183,6 +185,37 @@ describe('обмеження', () => {
     expect(beat.status).toBe(202);
     db.prepare('UPDATE events SET created_at = ?').run(new Date(Date.now() - 25 * 3_600_000).toISOString());
     expect((await event(restarted)).status).toBe(202);
+  });
+
+  it('паралельні запити добової межі не обходять', async () => {
+    const { db, ingest, server, repository } = setup();
+    db.prepare("INSERT INTO events (server_id, category, severity, payload, created_at) VALUES (?, 'backup', 'ERROR', ?, ?)").run(
+      server.id, 'x'.repeat(EVENT_BYTES_PER_DAY_BRIEF - 10_000), new Date().toISOString(),
+    );
+    const listener = ingest.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    const checked = vi.spyOn(repository, 'storedEventBytes');
+    const body = JSON.stringify({ category: 'backup', severity: 'ERROR', payload: { message: 'm', details: { note: 'x'.repeat(30_000) } } });
+    try {
+      // Усі проходять першу перевірку, і лише тоді надходить решта тіла.
+      const requests = Array.from({ length: 20 }, () => {
+        const req = httpRequest({
+          port: (listener.address() as AddressInfo).port, host: '127.0.0.1', path: '/api/v1/events', method: 'POST', agent: false,
+          headers: { 'X-Api-Key': server.apiKey, 'Content-Type': 'application/json', 'Content-Length': body.length },
+        });
+        const status = new Promise<number>((resolve, reject) => {
+          req.on('error', reject).on('response', (res) => resolve(res.resume().statusCode!));
+        });
+        req.write(body.slice(0, 10));
+        return { req, status };
+      });
+      await vi.waitFor(() => expect(checked).toHaveBeenCalledTimes(20));
+      requests.forEach(({ req }) => req.end(body.slice(10)));
+      expect(new Set(await Promise.all(requests.map(({ status }) => status)))).toEqual(new Set([202, 429]));
+      expect(repository.storedEventBytes(server.id, '2000')).toBeLessThan(EVENT_BYTES_PER_DAY_BRIEF + 4096);
+    } finally {
+      listener.close();
+    }
   });
 
   it('IPv6 рахується за /64', () => {

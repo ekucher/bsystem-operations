@@ -66,9 +66,41 @@ export function compactPayload(payload: EventPayload, max: number): string {
       return short;
     }
   }
-  return JSON.stringify({
-    message: cut(String(payload.message), 500),
-    component: typeof payload.component === 'string' ? cut(payload.component, 100) : undefined,
-    details: { truncated: true },
+  return essence(payload, max);
+}
+
+// Найкоротший вигляд: що сталося, які етапи не вдалися і стан служб (без нього
+// огляд показував би попередній знімок). Не вміщується все — спершу зупинені.
+function essence({ message, component, services, details }: EventPayload, max: number): string {
+  const { exitCode, status, stages } = details ?? {};
+  const brief = {
+    message: cut(message, 500),
+    component: component === undefined ? undefined : cut(component, 100),
+    services: services && ([] as typeof services),
+    details: {
+      truncated: true,
+      exitCode: typeof exitCode === 'number' ? exitCode : undefined,
+      status: typeof status === 'string' ? cut(status, 40) : undefined,
+      stages: [] as { name: string; status: string }[],
+    },
+  };
+  const addWhileFits = <T>(list: T[], items: T[]): void => {
+    for (const item of items) {
+      list.push(item);
+      if (size(JSON.stringify(brief)) > max) {
+        list.pop();
+        return;
+      }
+    }
+  };
+  const failed = (Array.isArray(stages) ? (stages as unknown[]) : []).flatMap((stage) => {
+    const { name, status: result } = (stage ?? {}) as Record<string, unknown>;
+    return typeof name === 'string' && (result === 'FAIL' || result === 'ERROR') ? [{ name: cut(name, 100), status: result }] : [];
   });
+  addWhileFits(brief.details.stages, failed.slice(0, 5));
+  if (services && brief.services) {
+    const running = (service: { status: string }): number => (service.status === 'running' ? 1 : 0);
+    addWhileFits(brief.services, [...services].sort((a, b) => running(a) - running(b)));
+  }
+  return JSON.stringify(brief);
 }

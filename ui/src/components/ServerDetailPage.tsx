@@ -271,17 +271,20 @@ export default function ServerDetailPage({ user, serverId, onBack, heartbeatConf
             // If `stages` isn't even array-shaped (e.g. a string), it's left
             // in otherDetails so it still surfaces as raw JSON below rather
             // than being silently dropped.
+            const truncated = payload.details?.truncated === true;
             const otherDetails = payload.details
               ? Object.fromEntries(
                   Object.entries(payload.details).filter(
-                    ([key]) => !SUMMARIZED_DETAILS.includes(key) && (key !== 'stages' || !stagesIsArray),
+                    ([key]) => !SUMMARIZED_DETAILS.includes(key) &&
+                      (key !== 'stages' || !stagesIsArray) &&
+                      (key !== 'truncated' || !truncated),
                   ),
                 )
               : {};
             const knownEntries = Object.entries(otherDetails).filter(([key]) => detailLabel(key) !== null);
             const unknownEntries = Object.entries(otherDetails).filter(([key]) => detailLabel(key) === null);
             const hasExpandable =
-              Boolean(stages?.length) || knownEntries.length > 0 || unknownEntries.length > 0 || hasMalformedStages;
+              Boolean(stages?.length) || knownEntries.length > 0 || unknownEntries.length > 0 || hasMalformedStages || truncated;
             const tier = severityTier(event.severity);
             const occurredAt = event.occurred_at ?? event.created_at;
             const problems = event.severity === 'SUCCESS' ? [] : describeProblems(payload);
@@ -330,6 +333,7 @@ export default function ServerDetailPage({ user, serverId, onBack, heartbeatConf
                           Частину етапів події не вдалося розпізнати (несподіваний формат) — їх пропущено.
                         </p>
                       )}
+                      {truncated && <p className="muted">Подробиці вкорочено.</p>}
                       {knownEntries.length > 0 && (
                         <dl className="kv-grid">
                           {knownEntries.map(([key, value]) => (

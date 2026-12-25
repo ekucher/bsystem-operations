@@ -6,6 +6,9 @@ import type { MonitorState } from './monitorState.js';
 import type { OperationsRepository } from './repository.js';
 
 export const LOW_DISK_BYTES = 2 * 1024 ** 3;
+// Вище за поріг попередження: інакше коливання біля нього давали б попередження
+// щоразу.
+export const ENOUGH_DISK_BYTES = 2.5 * 1024 ** 3;
 const CHECK_INTERVAL_MS = 10 * 60_000;
 const REPEAT_MS = 24 * 60 * 60_000;
 
@@ -25,8 +28,10 @@ export function createDiskSpaceCheck(
   const alertedAt = new Map<AlertChannel, number>();
   return async () => {
     const free = freeBytes();
-    if (free >= LOW_DISK_BYTES) {
+    if (free >= ENOUGH_DISK_BYTES) {
       alertedAt.clear();
+    }
+    if (free >= LOW_DISK_BYTES) {
       return;
     }
     const text = [

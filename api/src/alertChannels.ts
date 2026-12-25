@@ -77,7 +77,8 @@ const WORDS = new RegExp(
   String.raw`((?:[A-Za-z]:\\|\\\\)[^${SEPARATORS}]*(?: [^${SEPARATORS}\\/]+\\[^${SEPARATORS}]*)*)|[^${SEPARATORS}]+`,
   'g',
 );
-const FILE_TYPES = 'ps1|log|config|json|zip|exe|md';
+// Лише розширення, яких немає серед доменних зон (на відміну від .zip і .md).
+const FILE_TYPES = 'ps1|log|config|json|exe';
 const FILE_NAME = new RegExp(String.raw`^(?!www\.)[\p{L}\p{N}_.\\-]+\.(?:${FILE_TYPES})[.:!?]*$`, 'iu');
 const DOMAIN_DOT = new RegExp(String.raw`\.(?!(?:${FILE_TYPES})[.:!?]*$)(?=\p{L}{2})`, 'giu');
 const URL_DOT = /\.(?=\p{L}{2})/gu;

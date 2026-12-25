@@ -54,7 +54,13 @@ export function createIngestApp(
   const eventGuards = [authenticate, limitPerServer(new RequestRateLimiter(EVENTS_PER_10_MIN, TEN_MINUTES_MS))];
   app.use('/api/v1', createRegisterRouter(new EnrollmentCodeStore(db, repository), failures()));
   app.use('/api/v1', createNotificationsRouter(repository, new NotificationStore(db), config, authenticate));
-  app.use('/api/v1', createEventsRouter(repository, [...eventGuards, limitStoredBytes(repository), express.json({ limit: '1mb' })]));
+  // Обсяг — ще раз після тіла: поки воно надходило, місце могли зайняти
+  // паралельні запити. Звідси до запису в базу все синхронне.
+  const storedBytes = limitStoredBytes(repository);
+  app.use(
+    '/api/v1',
+    createEventsRouter(repository, [...eventGuards, storedBytes, express.json({ limit: '1mb' }), storedBytes]),
+  );
   app.use('/api/v1', createHeartbeatRouter(repository, [...eventGuards, express.json({ limit: '4kb' })]));
 
   app.use((_req: Request, res: Response) => {

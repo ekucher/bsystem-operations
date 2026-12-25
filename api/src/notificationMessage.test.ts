@@ -60,16 +60,16 @@ describe('formatNotification', () => {
   });
 
   const FILES =
-    'BRAVO_SETUP.ps1 (BRAVO.local.config), a.b.json; x.zip x.exe README.md health.log. deploy/x.ps1 "C:\\A B\\c.txt" \\\\srv.corp\\копії\\a.bin C:\\x.dat';
+    'BRAVO_SETUP.ps1 (BRAVO.local.config), a.b.json; x.exe health.log. deploy/x.ps1 "C:\\A B\\c.txt" \\\\srv.corp\\копії\\a.bin C:\\x.dat';
   const LINKS = [
-    'www.evil.md', 'evil.test', 'evil.ps1.test', 'evil.test/x.ps1', 'evil.md/x', 'https://evil.md/a.log', 'evil.test?a.md',
+    'www.evil.md', 'evil.md', 'evil.zip', 'evil.test', 'evil.ps1.test', 'evil.test/x.ps1', 'evil.md/x', 'https://evil.md/a.log', 'evil.test?a.md',
     '\\evil.test/a', '\\evil.test', 'C:\\x;evil.test/login', 'C:\\evil.test/a', '\\\\evil.test/a', '(evil.test)', 'я:evil.test',
   ];
   it.each(['slack', 'telegram', 'viber'] as const)('%s: назви файлів, команди й шляхи дослівні, домени розірвано', (channel) => {
     const body = (text: string) => formatNotification(message({ text }), channel, NOW).split('\n')[1];
     expect(body(FILES)).toBe(`│ ${FILES}`);
     for (const link of LINKS) {
-      expect(body(link)).not.toMatch(/evil\.(test|md)|:\/\//);
+      expect(body(link)).not.toMatch(/evil\.(test|md|zip)|:\/\//);
       expect(body(link).replaceAll('\u200B', '')).toBe(`│ ${link}`);
     }
   });

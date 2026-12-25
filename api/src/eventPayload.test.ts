@@ -53,6 +53,25 @@ describe('межа тіла події', () => {
   });
 });
 
+it('найкоротший вигляд зберігає служби, код, стан і невдалі етапи', () => {
+  const services = Array.from({ length: 100 }, (_, i) => ({ name: `Служба-${i}`, status: i === 99 ? 'stopped' : 'running' }) as const);
+  const stages = Array.from({ length: 30 }, (_, i) => ({ name: `Етап ${i} ${'н'.repeat(500)}`, status: i < 25 ? 'OK' : 'FAIL', details: 'д'.repeat(500) }));
+  const payload = { message: 'я'.repeat(1_000), component: 'Health', services, details: { status: 'FAILED', exitCode: 40, stages, junk: Array(9_000).fill(['x'.repeat(100)]) } };
+  const json = compactPayload(payload, 4096);
+  expect(bytes(json)).toBeLessThanOrEqual(4096);
+  const stored = JSON.parse(json);
+  expect(stored.details).toMatchObject({ truncated: true, status: 'FAILED', exitCode: 40 });
+  expect(stored.details.stages.map((stage: { status: string }) => stage.status)).toEqual(Array(5).fill('FAIL'));
+  expect(stored.details.stages[0].name).toMatch(/^Етап 25 /);
+  // Коли не вміщуються всі, лишаються насамперед ті, що не працюють.
+  expect(stored.services[0]).toEqual({ name: 'Служба-99', status: 'stopped' });
+  expect(stored.services.length).toBeGreaterThanOrEqual(10);
+  // Найгірший вміст: кожен знак займає в JSON шість байтів.
+  const bad = '\u0001'.repeat(5_000);
+  const worst = { message: bad, component: bad, services: [{ name: bad, status: 'stopped' as const }], details: { status: bad, exitCode: -Number.MAX_VALUE, stages: [{ name: bad, status: 'FAIL' }] } };
+  expect(bytes(compactPayload(worst, 4096))).toBeLessThanOrEqual(4096);
+});
+
 describe('прийом завеликого', () => {
   const setup = () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);

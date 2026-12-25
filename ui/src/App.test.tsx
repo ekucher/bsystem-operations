@@ -335,6 +335,7 @@ describe('App', () => {
                   message: 'подія з частково зіпсованими етапами',
                   details: {
                     stages: [{ name: 'ok-stage', status: 'OK' }, { status: 'ERROR' }, 'not-an-object', 42],
+                    truncated: true,
                   },
                 }),
                 created_at: '2026-09-23T00:01:00.000Z',
@@ -361,6 +362,8 @@ describe('App', () => {
     await user.click(screen.getByText('подія з частково зіпсованими етапами'));
     await waitFor(() => screen.getByText('ok-stage'));
     expect(screen.getByText(/не вдалося розпізнати/)).toBeInTheDocument();
+    expect(screen.getByText('Подробиці вкорочено.')).toBeInTheDocument();
+    expect(screen.queryByText(/"truncated"/)).not.toBeInTheDocument();
   });
 
   it('returns to the login page with a session-expired notice on a 401 during a background refresh (F3)', async () => {
