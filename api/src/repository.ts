@@ -340,7 +340,16 @@ export class OperationsRepository {
          WHERE id = ? AND status IN ('pending', 'approved')`,
       )
       .run(id);
+    // Інакше сервер повернувся б сам — за ще не використаним кодом.
+    this.voidEnrollmentCodes(id, now);
     return { changed: result.changes > 0, server: this.getServer(id) };
+  }
+
+  // Коди, видані цьому серверу або вже закріплені за ним.
+  voidEnrollmentCodes(serverId: string, now: string): void {
+    this.db
+      .prepare('UPDATE enrollment_codes SET revoked_at = ? WHERE revoked_at IS NULL AND (server_id = ? OR used_server_id = ?)')
+      .run(now, serverId, serverId);
   }
 
   // Wave-2 C3: revokeServer + its audit row, atomically. See

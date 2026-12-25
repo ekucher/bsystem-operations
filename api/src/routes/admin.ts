@@ -166,6 +166,12 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       res.status(409).json({ error: 'not_approved_or_revoked', status: server.status });
       return;
     }
+    // Такий сервер нового ключа через /enroll не забере: він лишився б без
+    // зв'язку. Ключ міняє новий код підключення.
+    if (server.registered_by_code === 1) {
+      res.status(409).json({ error: 'use_enrollment_code', status: server.status });
+      return;
+    }
     const parsed = ReissueRequest.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ error: 'invalid_request', details: parsed.error.flatten() });

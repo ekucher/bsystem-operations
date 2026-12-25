@@ -5,9 +5,11 @@ import request from 'supertest';
 import { parse as parseYaml } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import type { AlertTargets } from './alertChannels.js';
+import { hashSecret } from './crypto.js';
+import { EnrollmentCodeStore } from './enrollmentCodes.js';
 import { NotificationStore } from './notificationStore.js';
-import { NotificationRequest, NotificationStatus } from './schemas.js';
-import { addApprovedServer, buildTestApp } from './testUtils.js';
+import { NotificationRequest, NotificationStatus, RegisterRequest } from './schemas.js';
+import { addApprovedServer, buildTestApp, createTestUser } from './testUtils.js';
 
 // Еталони, спільні з BRAVO-Toolkit: docs/contract/v1/README.md.
 const DOCS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs');
@@ -78,6 +80,48 @@ describe('контракт: повідомлення', () => {
   });
 });
 
+describe('контракт: реєстрація', () => {
+  // Код і ключ у прикладах вигадані: у відповіді замінюється ключ, у базі —
+  // хеш коду.
+  async function prepare(given: string | undefined) {
+    const ctx = setup();
+    const admin = await createTestUser(ctx.repository, 'admin', 'test-password');
+    const { view } = new EnrollmentCodeStore(ctx.db, ctx.repository).issue({
+      institutionName: 'Заклад', institutionCode: '00000000', productType: 'LIMS', serverId: null, adminUserId: admin.id, now: new Date(),
+    });
+    const set = (sql: string, value: string) => ctx.db.prepare(`UPDATE enrollment_codes SET ${sql} = ? WHERE id = ?`).run(value, view.id);
+    set('code_hash', hashSecret((load('register').request.body as { code: string }).code));
+    if (given?.startsWith('register')) {
+      const { body } = await ctx.send(load('register'));
+      if (given.endsWith('ключ використано')) {
+        await request(ctx.app).post('/api/v1/heartbeat').set('X-Api-Key', body.apiKey).send({});
+      }
+    } else if (given === 'код прострочено') {
+      set('expires_at', new Date().toISOString());
+    } else if (given === 'код скасовано') {
+      set('revoked_at', new Date().toISOString());
+    } else {
+      expect([undefined, 'код чинний']).toContain(given);
+    }
+    return ctx;
+  }
+
+  it.each(names('register'))('%s', async (name) => {
+    const example = load(name);
+    const ctx = await prepare(example.given);
+    const res = await ctx.send(example);
+    expect(res.status).toBe(example.response.status);
+    if (res.status === 200) {
+      expect(res.body.apiKey).toMatch(/^bop_[0-9a-f]{64}$/);
+      expect({ ...res.body, apiKey: example.response.body.apiKey }).toEqual(example.response.body);
+    } else if (res.status === 401) {
+      expect(res.body).toEqual({ error: 'code_rejected' });
+    } else {
+      expect(res.body).toMatchObject(example.response.body);
+    }
+  });
+});
+
 describe('openapi.yaml відповідає схемам', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const doc = parseYaml(readFileSync(path.join(DOCS, 'openapi.yaml'), 'utf-8')) as any;
@@ -87,6 +131,13 @@ describe('openapi.yaml відповідає схемам', () => {
   };
   const required = (shape: Record<string, { safeParse: (value: unknown) => { success: boolean } }>) =>
     Object.keys(shape).filter((key) => !shape[key].safeParse(undefined).success).sort();
+
+  it('RegisterRequest', () => {
+    expect(fields('RegisterRequest')).toEqual({
+      all: Object.keys(RegisterRequest.shape).sort(),
+      required: required(RegisterRequest.shape),
+    });
+  });
 
   it('NotificationRequest', () => {
     const { all, required: documented } = fields('NotificationRequest');

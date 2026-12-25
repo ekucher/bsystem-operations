@@ -155,6 +155,33 @@ export const NotificationRequest = z.object({
 });
 export type NotificationRequest = z.infer<typeof NotificationRequest>;
 
+// Код будь-якого вигляду: негодящий дає ту саму відмову, що й невідомий.
+export const RegisterRequest = z.object({
+  code: z.string().min(1),
+  serverId: z.uuid(),
+  hostname: line(MAX_NAME_LENGTH),
+  bravoVersion: agentVersion,
+});
+export type RegisterRequest = z.infer<typeof RegisterRequest>;
+
+export const EnrollmentClaim = z.string().min(16).max(200);
+
+export const EnrollmentCodeRequest = z
+  .object({
+    serverId: z.uuid().optional(),
+    institutionName: line(100).optional(),
+    institutionCode: line(100).optional(),
+    productType: ProductType.optional(),
+  })
+  .superRefine((value, ctx) => {
+    for (const field of ['institutionName', 'institutionCode', 'productType'] as const) {
+      if (value.serverId === undefined && value[field] === undefined) {
+        ctx.addIssue({ code: 'custom', path: [field], message: 'required for a new server' });
+      }
+    }
+  });
+export type EnrollmentCodeRequest = z.infer<typeof EnrollmentCodeRequest>;
+
 export const NotificationListQuery = z.object({
   serverId: z.uuid().optional(),
   status: NotificationStatus.optional(),

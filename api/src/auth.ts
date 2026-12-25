@@ -119,17 +119,28 @@ export function scheduleSessionCleanup(repository: OperationsRepository): NodeJS
   return setInterval(run, ONE_HOUR_MS);
 }
 
-export function requireApiKey(repository: OperationsRepository) {
+// `failures` — обмеження невдалих спроб з однієї адреси для порту закладів.
+// Чинний ключ проходить завжди: сусід за тією ж адресою не має зупинити
+// справний сервер.
+export function requireApiKey(repository: OperationsRepository, failures?: RequestRateLimiter) {
+  const reject = (req: Request, res: Response): void => {
+    const waitMs = failures?.hit(clientAddress(req)) ?? 0;
+    if (waitMs > 0) {
+      tooManyRequests(res, waitMs);
+      return;
+    }
+    res.status(401).json({ error: 'unauthorized' });
+  };
   return (req: Request, res: Response, next: NextFunction): void => {
     const apiKey = req.header('X-Api-Key');
     if (!apiKey) {
-      res.status(401).json({ error: 'unauthorized' });
+      reject(req, res);
       return;
     }
     const apiKeyHash = hashSecret(apiKey);
     const server = repository.findApprovedServerByApiKeyHash(apiKeyHash);
     if (!server) {
-      res.status(401).json({ error: 'unauthorized' });
+      reject(req, res);
       return;
     }
     if (server.key_issue_until !== null) {
@@ -328,6 +339,27 @@ export function tooManyRequests(res: Response, waitMs: number): void {
   res.status(429).json({ error: 'too_many_requests' });
 }
 
+// Адреса для обмежень. Одному клієнтові IPv6 належить щонайменше /64, тож
+// решту адреси він міняв би без кінця.
+export function clientAddress(req: Pick<Request, 'ip'>): string {
+  const ip = (req.ip ?? '').replace(/^::ffff:(?=\d+\.)/i, '');
+  if (!ip.includes(':')) {
+    return ip;
+  }
+  const [head, tail] = ip.split('::');
+  const groups = head.split(':');
+  if (tail !== undefined) {
+    const rest = tail.split(':').filter((group) => group !== '');
+    groups.push(...Array<string>(Math.max(0, 8 - groups.length - rest.length)).fill('0'), ...rest);
+  }
+  return groups.slice(0, 4).map((group) => Number.parseInt(group || '0', 16)).join(':');
+}
+
+export const AUTH_FAILURES_PER_10_MIN = 30;
+
+// Стільки різних адрес лічильник пам'ятає щонайбільше.
+const MAX_LIMITER_KEYS = 100_000;
+
 // Не більше max запитів за вікно з однієї адреси.
 export class RequestRateLimiter {
   private windowStart = 0;
@@ -336,19 +368,25 @@ export class RequestRateLimiter {
   constructor(
     private readonly max: number,
     private readonly windowMs: number,
-    private readonly clock: () => number = Date.now,
+    private readonly clock: () => number = () => Date.now(),
   ) {}
 
   // Повертає 0, якщо запит дозволено, інакше — скільки мс чекати. Вікно
   // спільне для всіх адрес, тож пам'ять звільняється з кожним новим вікном.
-  hit(key: string): number {
+  hit(key: string, weight = 1): number {
     const now = this.clock();
-    if (now - this.windowStart >= this.windowMs) {
+    if (now - this.windowStart >= this.windowMs || (this.counts.size >= MAX_LIMITER_KEYS && !this.counts.has(key))) {
       this.windowStart = now;
       this.counts.clear();
     }
-    const count = (this.counts.get(key) ?? 0) + 1;
+    const count = (this.counts.get(key) ?? 0) + weight;
     this.counts.set(key, count);
     return count <= this.max ? 0 : this.windowStart + this.windowMs - now;
+  }
+
+  // Те саме без зарахування: скільки чекати тому, хто вже вичерпав межу.
+  msUntilAllowed(key: string): number {
+    const left = this.windowStart + this.windowMs - this.clock();
+    return left > 0 && (this.counts.get(key) ?? 0) >= this.max ? left : 0;
   }
 }
