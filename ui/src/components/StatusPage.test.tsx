@@ -8,7 +8,9 @@ import type { FleetStatus, StatusCell, StatusState } from '../types';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const AT = '2026-01-13T22:00:00.000Z';
 const cell = (state: StatusState, patch: Partial<StatusCell> = {}): StatusCell => ({ state, text: state === 'none' ? 'Немає даних' : 'Гаразд', at: state === 'none' ? null : AT, ...patch });
-const columns = [{ key: 'backup', title: 'Резервна копія' }, { key: 'sftp', title: 'Хмара' }, { key: 'repair', title: 'Ремонт бази' }];
+const columns = [
+  { key: 'backup', title: 'Резервна копія', hint: 'чи є свіжа копія' }, { key: 'sftp', title: 'Хмара', hint: 'чи передано копію поза сервер' }, { key: 'repair', title: 'Ремонт бази', hint: 'чи ремонтували базу' },
+];
 const servers = [
   server({ id: 'ok', institution_code: '90000001', institution_name: 'Клініка «Обрій»' }),
   server({ id: 'warn', institution_code: '90000002', institution_name: 'Клініка «Нива»', hostname: 'DEMO-SRV-02', product_type: 'VETOFFICE' }),
@@ -54,7 +56,12 @@ describe('стан серверів', () => {
   it('стовпці з API, кружечок зі станом і знаком, підсумок; спершу збої', async () => {
     render(<App />);
     const table = await screen.findByRole('table');
-    expect(within(table).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Сервер', 'Резервна копія', 'Хмара', 'Ремонт бази', 'Останній зв’язок']);
+    const heads = within(table).getAllByRole('columnheader');
+    // У шапці іконки, але назву стовпця читач екрана має.
+    for (const [i, name] of ['Сервер', 'Резервна копія', 'Хмара', 'Ремонт бази', 'Останній зв’язок'].entries()) {
+      expect(heads[i]).toHaveAccessibleName(name);
+    }
+    expect(heads.map((th) => th.querySelector('svg') !== null)).toEqual([false, true, true, true, false]);
     expect(names()).toEqual(['Лікарня «Ясен»', 'Клініка «Нива»', 'Клініка «Обрій»', 'Лікарня «Абрикос»']);
     expect(count(/^Збій/)).toHaveTextContent('Збій: 1');
     expect(count(/^Попередження/)).toHaveTextContent('Попередження: 1');
@@ -90,10 +97,51 @@ describe('стан серверів', () => {
     expect(within(screen.getAllByRole('row')[1]).getByRole('button', { name: /^Ремонт бази/ })).toHaveFocus();
   });
 
-  it('проблема без стовпця — біля назви', async () => {
+  it('проблема без стовпця — біля назви, доступна мишею, Tab і стрілками', async () => {
+    const user = userEvent.setup();
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Інше: збій. Збій надсилання повідомлення' }));
+    const other = await screen.findByRole('button', { name: 'Інше: збій. Збій надсилання повідомлення' });
+    await user.click(other);
     expect(screen.getByRole('dialog', { name: 'Інше' })).toHaveTextContent('Лікарня «Ясен»');
+    await user.click(screen.getByRole('button', { name: 'Закрити' }));
+    within(other.closest('tr')!).getByRole('link').focus();
+    await user.tab();
+    expect(other).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(within(other.closest('tr')!).getByRole('button', { name: /^Резервна копія/ })).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(other).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('dialog', { name: 'Інше' })).toBeInTheDocument();
+  });
+
+  it('підказка іконки: наведення, фокус, дотик; Esc ховає', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const icon = await screen.findByRole('button', { name: 'Хмара' });
+    expect(icon).not.toHaveAttribute('title');
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    await user.hover(icon);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Хмарачи передано копію поза сервер');
+    expect(icon).toHaveAccessibleDescription('чи передано копію поза сервер');
+    // Миша переходить на саму підказку: вона не зникає.
+    await user.hover(screen.getByRole('tooltip'));
+    await new Promise((done) => setTimeout(done, 160));
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    await user.pointer([{ keys: '[TouchA>]', target: icon }, { keys: '[/TouchA]' }]);
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await user.pointer({ keys: '[TouchA]', target: document.body });
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    // Клавіатура: одна зупинка Tab на шапку, далі стрілки — й униз до кружечків.
+    screen.getByRole('button', { name: 'Резервна копія' }).focus();
+    await user.keyboard('{ArrowRight}');
+    expect(icon).toHaveFocus();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Хмара');
+    await user.keyboard('{ArrowDown}');
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(within(screen.getAllByRole('row')[1]).getByRole('button', { name: /^Хмара/ })).toHaveFocus();
   });
 
   it('пошук, продукт, теги й сортування звужують таблицю та підсумок, екран лишається', async () => {

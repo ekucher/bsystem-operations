@@ -276,15 +276,26 @@ button.tag { cursor: pointer; }
 .status-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 13px; }
 .status-legend li, .status-result { display: flex; align-items: center; gap: 6px; }
 .status-result { margin: 8px 0; }
+.head-icon { position: relative; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--accent); cursor: help; }
+.head-icon .icon { width: 22px; height: 22px; }
+.head-icon:hover { background: var(--border); }
+.head-icon:focus-visible { outline-offset: -2px; }
+.head-tip { position: fixed; z-index: 25; display: grid; gap: 2px; width: max-content; max-width: min(260px, calc(100vw - 16px)); padding: 8px 12px; border-radius: 8px; background: var(--text); color: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / 28%); font-size: 13px; font-weight: 400; line-height: 18px; text-align: left; white-space: normal; animation: tip-in 0.12s ease-out; }
+.head-tip strong { font-size: 14px; }
+.head-tip::before { content: ''; position: absolute; left: var(--arrow, 50%); top: -5px; width: 10px; height: 10px; margin-left: -5px; background: inherit; transform: rotate(45deg); }
+@keyframes tip-in { from { opacity: 0; transform: translateY(-4px); } }
 .status-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; line-height: 18px; }
 .status-table th, .status-table td { height: 29px; padding: 0 4px; border-top: 1px solid var(--border); text-align: center; white-space: nowrap; }
 .status-table tbody tr:first-child > * { border-top: 0; }
 .status-table tbody tr:hover > * { background: var(--surface-2); }
 /* Шапка сторінки теж прилипає: заголовок таблиці стоїть під нею. */
-.status-table thead th { position: sticky; top: 56px; z-index: 2; width: 70px; height: 42px; padding: 3px 4px; background: var(--surface-2); border-top: 0; border-bottom: 1px solid var(--border-strong); font-size: 12px; line-height: 16px; white-space: normal; }
+.status-table thead th { position: sticky; top: 56px; z-index: 2; width: 46px; height: 42px; padding: 3px 0; background: var(--surface-2); border-top: 0; border-bottom: 1px solid var(--border-strong); font-size: 12px; line-height: 16px; white-space: normal; }
 .status-table th:first-child { position: sticky; left: 0; z-index: 1; padding: 0 8px 0 12px; background: var(--surface); text-align: left; }
 .status-table thead th:first-child { z-index: 3; width: auto; background: var(--surface-2); }
 .status-table thead th:last-child { width: 96px; }
+.status-table td { padding: 0; }
+/* Рух стрілками: кружечок не ховається під закріпленими шапками. */
+.status-table tbody .dot-btn { scroll-margin-top: 106px; }
 .status-table tbody th { font-weight: 400; }
 .status-name { display: flex; align-items: center; gap: 8px; }
 .status-name a { overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }
@@ -617,9 +628,11 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .row-actions:empty { display: none; }
 }
 /* Вужче — прокручується лише таблиця, назва сервера стоїть на місці. */
-@media (max-width: 1199px) {
-  .status-scroll { scroll-margin-top: 64px; max-height: calc(100dvh - 72px); overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
-  .status-table { width: max(100%, 1106px); border: 0; }
+@media (max-width: 899px) {
+  /* Під таблицею ще підвал: коли сторінку прокручено до кінця, шапка таблиці
+     має лишатися під шапкою сторінки, а не за нею. */
+  .status-scroll { scroll-margin-top: 64px; scroll-padding: 48px 8px 8px 250px; max-height: max(240px, calc(100dvh - 180px)); overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .status-table { width: max(100%, 850px); border: 0; }
   .status-table thead th { top: 0; }
 }
 /* Чотири пункти меню: тісніша шапка, щоб полю пошуку лишалося місце. */
@@ -678,7 +691,8 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .filters { justify-content: flex-start; gap: 6px; }
   .status-hint { display: none !important; }
   .status-table th, .status-table td { height: 44px; }
-  .status-table { width: 1016px; }
+  .status-scroll { scroll-padding-left: 158px; }
+  .status-table { width: 734px; }
   .status-table thead th:first-child { width: 150px; }
   .status-table th:first-child { padding: 0 4px 0 8px; }
   .status-name { gap: 2px; }

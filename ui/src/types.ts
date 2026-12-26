@@ -385,7 +385,8 @@ export interface ServerStatusRow {
   other: StatusCell | null;
 }
 export interface FleetStatus {
-  columns: { key: string; title: string }[];
+  // hint — коротке пояснення стовпця.
+  columns: { key: string; title: string; hint: string }[];
   servers: ServerStatusRow[];
 }
 

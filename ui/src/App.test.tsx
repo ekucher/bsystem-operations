@@ -82,6 +82,8 @@ describe('App', () => {
       expect(screen.getByRole('link', { name: 'Лабораторія «Тест»' })).toBeInTheDocument();
     });
     expect(screen.getByText('admin (адміністратор)')).toBeInTheDocument();
+    // На вузькому екрані лишається сама іконка: назва не залежить від тексту.
+    expect(document.querySelector('.add-btn')).toHaveAttribute('aria-label', 'Додати сервер');
   });
 
   it('відкриває картку сервера, вкладки живуть в адресі, «Огляд» повертає', async () => {

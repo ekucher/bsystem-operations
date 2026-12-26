@@ -1,12 +1,14 @@
-import { memo, useState, type KeyboardEvent } from 'react';
+import { memo, useState, type ComponentType, type KeyboardEvent } from 'react';
 import { getFleetStatus } from '../api';
 import { matches, nameOf } from '../fleet';
 import { age, stamp } from '../fmt';
+import { IconArchive, IconBaseRepair, IconCloudUp, IconDisk, IconFiles, IconFolder, IconGear, IconLog, IconNumber, IconRuler, IconSignal } from '../icons';
 import { useStore } from '../store';
 import { matchesTags, NO_TAGS } from '../tags';
 import type { FleetStatus, MonitorServer, ServerStatusRow, StatusCell, StatusState } from '../types';
 import { useLoad } from '../useLoad';
 import { Advice, TechDetails } from './Advice';
+import HeadIcon from './HeadIcon';
 import LoadState from './Load';
 import Modal from './Modal';
 import type { Filters } from './OverviewPage';
@@ -21,8 +23,14 @@ const Dot = ({ state }: { state: StatusState }) => (
   <span className={`dot dot-${state}`} aria-hidden="true">{GLYPH[state] && <svg viewBox="0 0 12 12"><path d={GLYPH[state]} /></svg>}</span>
 );
 
+// Стовпець, якого тут немає, лишається текстом.
+const COLUMN_ICON: Partial<Record<string, ComponentType>> = {
+  backup: IconArchive, sftp: IconCloudUp, smb: IconFolder, baza: IconFiles, services: IconGear, disk: IconDisk,
+  repair: IconBaseRepair, fileSize: IconRuler, ids: IconNumber, logs: IconLog, connection: IconSignal,
+};
+
 const OTHER = { key: 'other', title: 'Інше' };
-type Column = FleetStatus['columns'][number];
+type Column = Pick<FleetStatus['columns'][number], 'key' | 'title'>;
 const cellOf = (row: ServerStatusRow, key: string): StatusCell | null | undefined => (key === OTHER.key ? row.other : row.cells[key]);
 
 function Mark({ cell, column, row, first, onOpen }: { cell: StatusCell; column: Column; row: ServerStatusRow; first?: boolean; onOpen: (serverId: string, key: string) => void }) {
@@ -44,7 +52,7 @@ const Row = memo(function Row({ server, row, columns, several, onOpen }: RowProp
         <span className="status-name">
           <a href={`#/server/${server.id}`} data-row={server.id} title={`${nameOf(server)} · ${server.hostname}`}>{nameOf(server)}</a>
           {several && <span className="muted">{server.hostname}</span>}
-          {row.other && <Mark cell={row.other} column={OTHER} row={row} onOpen={onOpen} />}
+          {row.other && <Mark cell={row.other} column={OTHER} row={row} first onOpen={onOpen} />}
         </span>
       </th>
       {columns.map((column, i) => <td key={column.key}><Mark cell={row.cells[column.key]} column={column} row={row} first={i === 0} onOpen={onOpen} /></td>)}
@@ -67,16 +75,28 @@ function CellDialog({ server, cell, column, onClose }: { server: MonitorServer; 
   );
 }
 
-// Стрілки ходять між кружечками: Tab зупиняється лише на першому в рядку.
+// Стрілки ходять між іконками шапки й кружечками, зокрема тим, що біля назви:
+// Tab зупиняється лише на ньому й на першому в рядку.
 function onArrows(e: KeyboardEvent<HTMLTableElement>) {
   const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
-  const from = (e.target as HTMLElement).closest<HTMLElement>('td [data-dot]');
-  if (!step || !from) return;
+  const cell = (e.target as HTMLElement).closest('[data-dot]')?.closest<HTMLTableCellElement>('td, th');
+  if (!step || !cell) return;
   e.preventDefault();
-  const cell = from.closest('td')!;
-  const rows = [...e.currentTarget.tBodies[0].rows];
-  const row = rows[rows.indexOf(cell.parentElement as HTMLTableRowElement) + step[0]];
-  row?.cells[cell.cellIndex + step[1]]?.querySelector<HTMLElement>('td > [data-dot]')?.focus();
+  const { rows } = e.currentTarget;
+  let row = (cell.parentElement as HTMLTableRowElement).rowIndex + step[0];
+  let column = cell.cellIndex + step[1];
+  // Кружечок біля назви є не в кожному рядку: клітинку без нього минаємо.
+  while (rows[row]?.cells[column]) {
+    const next = rows[row].cells[column].querySelector<HTMLElement>('[data-dot]');
+    if (next) {
+      // Сам фокус лишає кружечок частково під закріпленою назвою.
+      next.focus({ preventScroll: true });
+      next.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+    row += step[0];
+    column += step[1];
+  }
 }
 
 export default function StatusPage({ query, onQuery, filters, onFilters }: { query: string; onQuery: (q: string) => void; filters: Filters; onFilters: (f: Filters) => void }) {
@@ -143,7 +163,10 @@ export default function StatusPage({ query, onQuery, filters, onFilters }: { que
           <table className="status-table" onKeyDown={onArrows}>
             <caption className="visually-hidden">Останній результат кожного етапу. Між кружечками ходять стрілки, Enter відкриває пояснення.</caption>
             <thead>
-              <tr><th scope="col">Сервер</th>{load.data.columns.map(({ key, title }) => <th key={key} scope="col">{title}</th>)}<th scope="col">Останній зв’язок</th></tr>
+              <tr><th scope="col">Сервер</th>{load.data.columns.map(({ key, title, hint }, i) => {
+                const Icon = COLUMN_ICON[key];
+                return <th key={key} scope="col">{Icon ? <HeadIcon Icon={Icon} title={title} hint={hint} tabIndex={i === 0 ? 0 : -1} /> : title}</th>;
+              })}<th scope="col">Останній зв’язок</th></tr>
             </thead>
             <tbody>
               {shown.map(({ row, server }) => <Row key={row.serverId} row={row} server={server} columns={load.data!.columns} several={total.get(server.institution_code)! > 1} onOpen={onOpen} />)}

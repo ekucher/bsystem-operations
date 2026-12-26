@@ -189,7 +189,7 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
               }} />
           </div>
           <button type="button" className="top-btn search-toggle" aria-expanded={searchOpen} aria-label="Пошук" onClick={() => { setSearchOpen(!searchOpen); requestAnimationFrame(() => search.current?.focus()); }}><IconSearch /></button>
-          {admin && <a className="top-btn add-btn" href="#/add"><IconPlus /> <span>Додати сервер</span></a>}
+          {admin && <a className="top-btn add-btn" href="#/add" aria-label="Додати сервер" title="Додати сервер"><IconPlus /> <span>Додати сервер</span></a>}
           <UserMenu user={user} theme={theme} onToggleTheme={onToggleTheme} onLogout={() => void onLogout().catch(() => setToast('Вийти не вдалося: монітор не відповідає. Ви досі в системі.'))} />
         </div>
       </header>

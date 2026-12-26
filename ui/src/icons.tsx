@@ -187,4 +187,11 @@ export const IconSend = path('M21 3L3 10.500l7 3 3 7zM10 13.500L21 3');
 export const IconCopy = path('M9 9h11v11H9zM5 15H4V4h11v1');
 export const IconEdit = path('M4 20h4L19 9l-4-4L4 16zM13 7l4 4');
 export const IconLink = path('M4 12h16M14 6l6 6-6 6');
+// Стовпці екрана «Стан серверів».
+export const IconFiles = path('M8 3h7l5 5v9H8zM15 3v5h5M8 7H4v14h12v-4');
+export const IconBaseRepair = path('M4 6c0-1.700 3.100-3 7-3s7 1.300 7 3-3.100 3-7 3-7-1.300-7-3zM4 6v11c0 1.500 2.300 2.700 5.500 3M4 11.500c0 1.600 2.900 2.900 6.500 3M18 6v3.500M20 12a2.700 2.700 0 0 0-3.500 3.500l-3.100 3.100a1.250 1.250 0 0 0 1.800 1.800l3.100-3.100a2.700 2.700 0 0 0 3.500-3.500l-1.800 1.800-1.500-.3-.3-1.500z');
+export const IconRuler = path('M2 8h20v8H2zM6 8v3M10 8v4.500M14 8v3M18 8v4.500');
+export const IconNumber = path('M4 18V6l8 12V6M18 7a2.500 3 0 1 0 .01 0M15.500 17h5');
+export const IconLog = path('M6 3h8l5 5v13H6zM14 3v5h5M9 12h7M9 15h7M9 18h4');
+export const IconSignal = path('M2 9a15 15 0 0 1 20 0M5 12.500a10 10 0 0 1 14 0M8.500 16a5 5 0 0 1 7 0M12 19.500h.01');
 export const IconTag = path('M3 11V4h7l11 11-6 6zM7.5 7.5h.01');
