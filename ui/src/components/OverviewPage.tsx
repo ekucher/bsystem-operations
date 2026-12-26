@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { activeAck, byUrgency, matches, nameOf } from '../fleet';
+import { activeAck, byUrgency, KINDS, mainProblem, matches, nameOf } from '../fleet';
 import { form } from '../fmt';
-import { IconCritical, IconEye, IconPlus, IconSkipped, IconSuccess } from '../icons';
+import { IconCritical, IconEye, IconList, IconPlus, IconSkipped, IconSuccess } from '../icons';
 import { periodLabel, periodQuery } from '../period';
 import { matchesPick, pickLabel, type Pick } from '../progress';
 import { go } from '../router';
@@ -22,10 +22,12 @@ import { TagFilterMenu, TagSelection } from './Tags';
 export interface Filters { tab: Group | 'all'; product: string; profile: string; version: string; maint: string; sort: string; pick: Pick | null; institution: string; code: string }
 export const NO_FILTERS: Filters = { tab: 'all', product: 'all', profile: 'all', version: 'all', maint: 'all', sort: 'urgency', pick: null, institution: '', code: '' };
 
-const ICONS = { action: IconCritical, review: IconEye, ok: IconSuccess, revoked: IconSkipped };
+const ICONS = { action: IconCritical, review: IconEye, ok: IconSuccess, revoked: IconSkipped, all: IconList };
 const TITLES: Record<Group, string> = { action: 'Потрібна дія', review: 'Переглянути', ok: 'Гаразд', revoked: 'Відкликані' };
 
-const NOTES: Partial<Record<Group, string>> = { action: 'щось не працює, відкрийте сервер', review: 'не збій, але варто глянути', ok: 'робити нічого не треба' };
+const NOTES: Partial<Record<Group | 'all', string>> = { action: 'щось не працює', review: 'не терміново', ok: 'робити нічого не треба', all: 'показати весь список' };
+
+interface Section { g: Group; key: string; title: string; note?: string; list: MonitorServer[] }
 
 const maintenanceFailed = (s: MonitorServer): boolean => ['ERROR', 'CRITICAL'].includes(s.latestByCategory.maintenance?.severity ?? '');
 const maintenanceStale = (s: MonitorServer): boolean => s.attention.some((a) => a.key === 'stale:maintenance');
@@ -33,7 +35,9 @@ const maintenanceStale = (s: MonitorServer): boolean => s.attention.some((a) => 
 export default function OverviewPage({ query, onQuery, filters, onFilters }: { query: string; onQuery: (q: string) => void; filters: Filters; onFilters: (f: Filters) => void }) {
   const { overview, nights, failed, offline, admin, tagFilter, setTagFilter, period, setPeriod } = useStore();
   const [okOpen, setOkOpen] = useState(false);
-  const [panel, setPanel] = useState(false);
+  const [panel, setPanel] = useState(() => [filters.product, filters.profile, filters.version, filters.maint].some((v) => v !== 'all'));
+  // Обраний період чи ніч діють лише в статистиці: її тоді видно одразу.
+  const [stats, setStats] = useState(period.kind !== 'night' || !!filters.pick);
   const loaded = !!overview;
 
   // Повернення з картки: фокус на той самий рядок.
@@ -87,8 +91,14 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
   const inCards = shown.filter((s) => s.group === 'action' && grouped.has(s.id)).length;
   const groups = (['action', 'review', 'ok', 'revoked'] as const)
     .filter((g) => filters.tab === 'all' || filters.tab === g)
-    .map((g) => ({ g, list: shown.filter((s) => s.group === g && !(g === 'action' && grouped.has(s.id))).sort(order) }))
+    .flatMap((g): Section[] => {
+      const list = shown.filter((s) => s.group === g && !(g === 'action' && grouped.has(s.id))).sort(order);
+      return g === 'action'
+        ? KINDS.map(({ key, title, note }) => ({ g, key: `${g}-${key}`, title, note, list: list.filter((s) => mainProblem(s).kind === key) }))
+        : [{ g, key: g, title: TITLES[g], note: NOTES[g], list }];
+    })
     .filter((x) => x.list.length > 0);
+  const inWork = selected.filter((s) => s.group === 'action' && activeAck(s)?.kind === 'work').length;
   const count = (g: Group) => (tagged ? selected.filter((s) => s.group === g).length : summary.groups[g]);
   const tabs = [
     ['action', 'Потрібна дія', count('action')],
@@ -109,27 +119,23 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
   return (
     <>
       <MorningSummary servers={selected} selected={tagged} />
-      <div className="period-bar">
-        <SinceYesterday servers={selected} onPick={(pick) => set({ pick, tab: 'all' })} />
-        {rows && (
-          <PeriodPicker period={period} latest={rows.latest} from={own?.from ?? rows.latest} to={own?.to ?? rows.latest}
-            onChange={(p) => { setPeriod(p); set({ pick: null }); }} />
-        )}
-      </div>
-      <TagSelection outside={outside} />
-      <FleetProgress selected={tagged} servers={selected} onPick={(pick) => set({ pick, tab: 'all' })} />
-      <div className="filters">
-        <div className="tabs" role="group" aria-label="Групи серверів">
-          {tabs.map(([key, label, n]) => (
-            <button key={key} type="button" className="tab" aria-pressed={filters.tab === key} onClick={() => set({ tab: key })}>
-              {label} <b>{n}</b>
+      <div className="tiles" role="group" aria-label="Групи серверів">
+        {tabs.map(([key, label, n]) => {
+          const TileIcon = ICONS[key];
+          return (
+            <button key={key} type="button" className={`tile tile-${key}${n ? '' : ' tile-zero'}`} aria-pressed={filters.tab === key} onClick={() => set({ tab: filters.tab === key ? 'all' : key })}>
+              <TileIcon /><b className="num">{n}</b>
+              <span className="tile-text"><strong>{label}</strong><span>{key === 'action' && inWork > 0 ? `у роботі вже ${inWork}` : NOTES[key]}</span></span>
             </button>
-          ))}
-        </div>
-        <button type="button" className="btn conditions" aria-expanded={panel} onClick={() => setPanel(!panel)}>
-          Умови{active > 0 && ` (${active})`}
-        </button>
-        <div className={panel ? 'selects open' : 'selects'}>
+          );
+        })}
+      </div>
+      <div className="tools">
+        <button type="button" className="btn" aria-expanded={panel} onClick={() => setPanel(!panel)}>Фільтри{active > 0 && ` (${active})`}</button>
+        <button type="button" className="btn" aria-expanded={stats} onClick={() => setStats(!stats)}>Статистика за ночі</button>
+      </div>
+      {panel && (
+        <div className="selects open tools-panel">
           <TagFilterMenu />
           {select('Продукт', 'product', [['all', 'усі'], ['LIMS', 'LIMS'], ['VETOFFICE', 'VetOffice']])}
           {select('Режим', 'profile', [['all', 'усі'], ['always-on', 'цілодобові'], ['working-hours', 'робочого часу']])}
@@ -137,7 +143,21 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
           {select('Обслуговування', 'maint', [['all', 'усі'], ['error', 'збій'], ['stale', 'давно не було']])}
           {select('Сортування', 'sort', [['urgency', 'спершу термінові'], ['name', 'за назвою'], ['code', 'за кодом']])}
         </div>
-      </div>
+      )}
+      <TagSelection outside={outside} />
+      {stats && (
+        <section className="stats" aria-label="Статистика за ночі">
+          <div className="period-bar">
+            <SinceYesterday servers={selected} onPick={(pick) => set({ pick, tab: 'all' })} />
+            {rows && (
+              <PeriodPicker period={period} latest={rows.latest} from={own?.from ?? rows.latest} to={own?.to ?? rows.latest}
+                onChange={(p) => { setPeriod(p); set({ pick: null }); }} />
+            )}
+          </div>
+          <FleetProgress selected={tagged} servers={selected} onPick={(pick) => set({ pick, tab: 'all' })} />
+          <Legend />
+        </section>
+      )}
 
       <SilentCard silent={summary.silent} />
       {grouping && causes.map((c) => <CauseCard key={`${c.title}:${c.serverIds[0]}`} cause={c} servers={shown} />)}
@@ -154,16 +174,15 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
           <button type="button" className="btn" onClick={() => { onQuery(''); onFilters({ ...NO_FILTERS, institution: filters.institution, code: filters.code }); setTagFilter(NO_TAGS); }}>Скинути умови</button>
         </div>
       )}
-      {groups.map(({ g, list }) => {
+      {groups.map(({ g, key, title, note, list }) => {
         const collapsible = g === 'ok' && filters.tab === 'all' && !query && !filters.pick && !tagged && list.length > 12;
         const open = !collapsible || okOpen;
-        const GroupIcon = ICONS[g];
-        const inWork = list.filter((s) => activeAck(s)?.kind === 'work').length;
+        const GroupIcon = g === 'action' ? null : ICONS[g];
         return (
-          <section key={g} className={`group group-${g}`} aria-labelledby={`g-${g}`}>
-            <h2 id={`g-${g}`}>
-              <GroupIcon className={`icon group-icon-${g}`} /> {TITLES[g]} <span className="muted">{list.length}{g === 'action' && inWork > 0 && ` · у роботі ${inWork}`}{g === 'action' && inCards > 0 && ` · ще ${inCards} у картці спільної причини`}</span>
-              {NOTES[g] && <span className="group-note">· {NOTES[g]}</span>}
+          <section key={key} className={`group group-${g}`} aria-labelledby={`g-${key}`}>
+            <h2 id={`g-${key}`}>
+              {GroupIcon && <GroupIcon className={`icon group-icon-${g}`} />} {title} <span className="muted">{list.length}</span>
+              {note && <span className="group-note">· {note}</span>}
             </h2>
             {collapsible && (
               <button type="button" className="btn" aria-expanded={open} onClick={() => setOkOpen(!open)}>
@@ -178,7 +197,6 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
           </section>
         );
       })}
-      <Legend />
     </>
   );
 }

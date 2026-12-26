@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { acceptParts, approveServer, getCard } from '../api';
-import { activeAck, lastRunFailed, nameOf, rerunFailed, RERUN_TEXT, shownReasons } from '../fleet';
-import { age, stamp, time } from '../fmt';
+import { activeAck, lastRunFailed, mainProblem, nameOf, rerunFailed, RERUN_TEXT } from '../fleet';
+import { age, form, stamp, time } from '../fmt';
 import { IconChevronRight, IconCritical, IconServer, IconSuccess, IconWarning } from '../icons';
 import { lastCopyNight, nightsOfServer } from '../progress';
 import { useStore } from '../store';
@@ -27,17 +27,12 @@ function StateIcon({ state, label, text }: { state: State | null; label: string;
   return <span className={`run-state run-${state}`}><Icon /><span className="visually-hidden">{label}: {text ?? RESULT_TEXT[state]}. </span></span>;
 }
 
-// Два стислі рядки: остання успішна копія й останнє обслуговування.
-export function RunLines({ server }: { server: MonitorServer }) {
+// Остання успішна копія — у рядку, останнє обслуговування — у подробицях.
+function CopyLine({ server }: { server: MonitorServer }) {
   const { nights } = useStore();
   if (server.status === 'pending') return <span className="muted">—</span>;
   const rows = nights[ROWS_QUERY];
   const good = server.copies.localOkAt;
-  const run = server.latestByCategory.maintenance;
-  // Підсумок обслуговування з відповіді, якщо API його вже дає: там є час початку й немає пропущених запусків.
-  const done = server.maintenance !== undefined
-    ? server.maintenance && { state: server.maintenance.outcome, at: server.maintenance.startedAt ?? server.maintenance.finishedAt }
-    : run && { state: stateOf(run.severity), at: run.occurredAt };
   // Невдалий останній запуск, стара копія й відмова хмари в повторному запуску не виглядають як «готово».
   const failed = server.attention.some((a) => a.key.startsWith('backup:failed'));
   const missing = !server.copies.fresh && (!!good || server.attention.some((a) => a.key === 'backup:first' && a.level === 'critical'));
@@ -54,11 +49,21 @@ export function RunLines({ server }: { server: MonitorServer }) {
         <span>{good ? <>Копія <span className="num">{stamp(good)} · {age(good)}</span></> : 'Копії ще не було'}</span>
       </span>
       {lastRunFailed(server) && <span className="run-note">{rerunFailed(server) ? RERUN_TEXT : 'Останній запуск копії не вдався'}</span>}
-      <span className="run-line">
-        <StateIcon state={done ? done.state : null} label="обслуговування" />
-        <span>Обслуговування <span className="num">{done ? stamp(done.at) : 'ще не було'}</span></span>
-      </span>
     </>
+  );
+}
+
+function MaintenanceLine({ server }: { server: MonitorServer }) {
+  const run = server.latestByCategory.maintenance;
+  // Підсумок обслуговування з відповіді, якщо API його вже дає: там є час початку й немає пропущених запусків.
+  const done = server.maintenance !== undefined
+    ? server.maintenance && { state: server.maintenance.outcome, at: server.maintenance.startedAt ?? server.maintenance.finishedAt }
+    : run && { state: stateOf(run.severity), at: run.occurredAt };
+  return (
+    <span className="run-line">
+      <StateIcon state={done ? done.state : null} label="обслуговування" />
+      <span>Обслуговування <span className="num">{done ? stamp(done.at) : 'ще не було'}</span></span>
+    </span>
   );
 }
 
@@ -74,7 +79,8 @@ function RunSection({ title, run, none }: { title: string; run: Run | null; none
 }
 
 // Етапи тягнуться з картки сервера лише коли рядок розгорнули.
-function RowDetail({ server }: { server: MonitorServer }) {
+function RowDetail({ server, latest }: { server: MonitorServer; latest: string | null }) {
+  const { nights } = useStore();
   const [data, setData] = useState<ServerCard | null>(null);
   const [error, setError] = useState(false);
   const stamps = `${server.latestByCategory.backup?.occurredAt} ${server.latestByCategory.maintenance?.occurredAt}`;
@@ -86,8 +92,15 @@ function RowDetail({ server }: { server: MonitorServer }) {
     );
     return () => { stale = true; };
   }, [server.id, stamps]);
+  const strip = nights[ROWS_QUERY] ? nightsOfServer(nights[ROWS_QUERY], server.id).slice(-14) : [];
+  const old = !!latest && server.bravo_version !== null && server.bravo_version !== latest;
   return (
     <div className="row-detail" id={`d-${server.id}`}>
+      <div className="row-facts">
+        <span className="muted">{server.hostname} · {server.product_type === 'LIMS' ? 'LIMS' : 'VetOffice'}{server.bravo_version && ` · ${old ? 'стара версія ' : ''}${server.bravo_version}`}</span>
+        <MaintenanceLine server={server} />
+        {strip.length > 0 && <span className="row-strip"><span className="muted">Останні {strip.length} ночей:</span> <NightMatrix nights={strip} height={20} /></span>}
+      </div>
       {error && <p className="error" role="alert">{data ? 'Не вдалося оновити кроки: показано попередні.' : 'Не вдалося отримати кроки.'}</p>}
       {!data && !error && <p className="muted" role="status">Завантажуємо кроки…</p>}
       {data && (
@@ -156,13 +169,10 @@ export function AcceptParts({ server, onDone }: { server: MonitorServer; onDone?
 
 // Рядок (широкий екран) і картка (телефон) — одна розмітка, різна сітка в CSS.
 export default function ServerRow({ server, latest }: { server: MonitorServer; latest: string | null }) {
-  const { admin, offline, nights } = useStore();
+  const { admin, offline } = useStore();
   const { busy, run } = useAction();
   const [open, setOpen] = useState(false);
   const { group } = server;
-  const rows = nights[ROWS_QUERY];
-  const strip = rows ? nightsOfServer(rows, server.id).slice(-14) : [];
-  const old = !!latest && server.bravo_version !== null && server.bravo_version !== latest;
   const href = `#/server/${server.id}`;
   const link = (
     <a className="row-name" href={href} data-row={server.id} onClick={remember(server.id)} title={nameOf(server)}>
@@ -170,59 +180,49 @@ export default function ServerRow({ server, latest }: { server: MonitorServer; l
     </a>
   );
   const more11 = server.status === 'pending' ? <span className="row-more" /> : (
-    <button type="button" className="row-more" aria-expanded={open} aria-controls={`d-${server.id}`} aria-label={`Кроки копії й обслуговування: ${nameOf(server)}`} onClick={() => setOpen(!open)}>
+    <button type="button" className="row-more" aria-expanded={open} aria-controls={`d-${server.id}`} aria-label={`Подробиці: ${nameOf(server)}`} onClick={() => setOpen(!open)}>
       <IconChevronRight />
     </button>
   );
-  const detail = open && <RowDetail server={server} />;
+  const facts = <span className="row-facts-line">{server.institution_name && <span className="muted num">{server.institution_code}</span>}<RowTags tags={server.tags} /></span>;
+  const detail = open && <RowDetail server={server} latest={latest} />;
   if (group === 'ok') {
     return (
       <li className="row row-quiet">
         <ProductMark server={server} />
-        <div className="row-id">{link}<RowTags tags={server.tags} /></div>
+        <div className="row-id">{link}{facts}</div>
         <span className="row-host muted">
           {server.copies.localOnly && <span className="only-here"><IconServer />Копія лише на цьому сервері</span>}
-          {server.hostname}
-          {old && ` · стара версія ${server.bravo_version}`}
-          {server.connection === 'off-hours' && ' · вимкнено: сервер робочого часу'}
+          {server.connection === 'off-hours' && 'вимкнено: сервер робочого часу'}
         </span>
-        <div className="row-copy"><RunLines server={server} /></div>
-        <div className="row-nights">{strip.length > 0 && <NightMatrix nights={strip} height={20} />}</div>
+        <div className="row-copy"><CopyLine server={server} /></div>
         {more11}
         {detail}
       </li>
     );
   }
-  const all = shownReasons(server);
-  // Довга перша причина займає два рядки: другу тоді ховаємо під «ще N», щоб рядок не ріс.
-  const reasons = all.slice(0, (all[0]?.text.length ?? 0) > 42 ? 1 : 2);
-  const more = all.length - reasons.length;
+  const { reason, more } = mainProblem(server);
   return (
     <li className={`row row-${group}`}>
       <ProductMark server={server} />
       <div className="row-id">
-        <span className={server.since === 'new' ? 'row-title has-new' : 'row-title'}>{link}{server.since === 'new' && <span className="new-mark">нова</span>}</span>
-        <span className="muted">
-          {server.hostname} · {server.institution_code} · {server.product_type === 'LIMS' ? 'LIMS' : 'VetOffice'}
-          {old && <> <span className="old-mark" title={`Стара версія ${server.bravo_version}`}><span className="visually-hidden">стара версія </span><span aria-hidden="true">стара </span>{server.bravo_version}</span></>}
-        </span>
-        <RowTags tags={server.tags} />
+        <span className={server.since === 'new' ? 'row-title has-new' : 'row-title'}>{link}{server.since === 'new' && <span className="new-mark">нова проблема</span>}</span>
+        {facts}
       </div>
       <ul className="row-reasons">
-        {reasons.map((a) => (
-          <li key={a.key} className={a.level}>
-            <ReasonIcon reason={a} />
-            <span>{a.text}
-              {a.key === 'parts:less' && admin && <> <AcceptParts server={server} /></>}
+        {reason && (
+          <li className={reason.level}>
+            <ReasonIcon reason={reason} />
+            <span>{reason.text}
+              {reason.key === 'parts:less' && admin && <> <AcceptParts server={server} /></>}
             </span>
           </li>
-        ))}
-        {more > 0 && <li className="muted"><a href={href} onClick={remember(server.id)}>ще {more}</a></li>}
+        )}
+        {more > 0 && <li className="muted"><a href={href} onClick={remember(server.id)}>і ще {more} {form(more, 'зауваження', 'зауваження', 'зауважень')}</a></li>}
       </ul>
       <div className="row-copy">
-        <RunLines server={server} />
+        <CopyLine server={server} />
       </div>
-      <div className="row-nights">{server.status === 'approved' && strip.length > 0 && <NightMatrix nights={strip} />}</div>
       <div className="row-actions">
         {server.status === 'pending' ? (
           admin && (

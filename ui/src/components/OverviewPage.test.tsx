@@ -40,10 +40,42 @@ describe('огляд 1.1', () => {
   it('бере відповідь, групи й причини з API', async () => {
     install(overview([good, problem]));
     render(<App />);
-    expect(await screen.findByRole('heading', { level: 1, name: /Свіжа копія є на всіх 2 серверах/ })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /Потрібна дія 1/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: /Потрібна дія на 1 із 2 серверів/ })).toBeInTheDocument();
+    expect(screen.getByText(/Свіжа копія є на всіх 2 серверах\./)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /Копія не потрапила в Хмару чи на інший диск 1/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /Гаразд 1/ })).toBeInTheDocument();
     expect(screen.getByText('Копія лише на сервері: хмара її не прийняла')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Взяти в роботу' })).toBeEnabled();
+  });
+
+  it('збої зібрано за змістом: один рядок на сервер, немає зв’язку — перше', async () => {
+    const at = '2026-12-24T10:00:00.000Z';
+    const crit = (key: string, text: string) => ({ key, level: 'critical' as const, text, at });
+    const bad = (id: string, attention: ReturnType<typeof crit>[]) => server({ id, institution_name: id, group: 'action', attention, copies: { ...server().copies, fresh: false } });
+    install(overview([
+      bad('Служба', [crit('service:BRAVO', 'Служба BRAVO: зупинена')]),
+      bad('Копія', [crit('backup:failed:x', 'Копію бази не створено'), crit('health:x', 'Перевірка стану: бракує копії')]),
+      bad('Мовчун', [crit('backup:overdue', 'Копію прострочено'), crit('offline', "Немає зв'язку з 24.12, 12:00")]),
+      bad('База', [crit('maintenance:Перевірка розмірів .md', 'Файл бази завеликий')]),
+    ]));
+    const user = userEvent.setup();
+    render(<App />);
+    const silent = () => document.querySelector('[data-row="Мовчун"]');
+    await vi.waitFor(() => expect(silent()).toBeInTheDocument());
+    const sections = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.closest('section')!);
+    expect(sections().map((s) => [within(s).getByRole('heading').textContent!.split(' · ')[0].trim(), within(s).getAllByRole('listitem').filter((li) => li.matches('.row')).length])).toEqual([
+      ["Немає зв'язку 1· сервер не надсилає даних: чи ввімкнений він і чи є там інтернет", 1], ['Проблема з резервною копією 1· свіжої повної копії немає або останній запуск не вдався', 1],
+      ['Зупинено службу 1· програма в закладі може не працювати', 1], ['Інші збої 1· відкрийте сервер, там написано, що робити', 1],
+    ]);
+    // Прострочення мовчазного сервера — наслідок, окремим зауваженням не рахується.
+    expect(within(sections()[0]).queryByText(/і ще/)).not.toBeInTheDocument();
+    expect(within(sections()[1]).getByText('і ще 1 зауваження')).toBeInTheDocument();
+    const tile = screen.getByRole('button', { name: /Потрібна дія/ });
+    await user.click(screen.getByRole('button', { name: /Гаразд/ }));
+    expect(silent()).toBeNull();
+    await user.click(tile);
+    expect(tile).toHaveAttribute('aria-pressed', 'true');
+    expect(silent()).toBeInTheDocument();
   });
 
   it('viewer бачить, але кнопок зміни не має', async () => {
@@ -68,6 +100,8 @@ describe('огляд 1.1', () => {
     const fetch = install(overview([good, problem]));
     const user = userEvent.setup();
     render(<App />);
+    expect(screen.queryByRole('group', { name: 'Період' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Статистика за ночі' }));
     await user.click(await screen.findByRole('button', { name: '7 ночей' }));
     expect(window.location.hash).toBe('#/?period=7');
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/v1/admin/fleet/nights?days=7', expect.anything()));
@@ -129,6 +163,7 @@ describe('огляд 1.1', () => {
     none.stages.backup = { total: 1, counts: { ok: 0, warning: 0, error: 0, none: 1, off: 0 }, servers: { ok: [], warning: [], error: [], none: [good.id], off: [] } };
     install(overview([good]), 'admin', (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(none)) : undefined));
     render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Статистика за ночі' }));
     expect(await screen.findByRole('button', { name: '1 без результату' })).toBeInTheDocument();
   });
 
@@ -142,6 +177,7 @@ describe('огляд 1.1', () => {
     await screen.findByText('Сервер підтверджено, чекаємо від нього першого сигналу');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Свіжа копія є на 0 із 1 сервера');
     expect(screen.getByText('остання ніч: невідомо.')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: /^Подробиці: / }));
     expect(screen.getByText('обслуговування: невідомо.')).toBeInTheDocument();
   });
 });

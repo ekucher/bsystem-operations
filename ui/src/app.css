@@ -259,7 +259,24 @@ button.tag { cursor: pointer; }
 .select { display: flex; flex-direction: column; gap: 2px; min-width: 130px; font-size: 13px; color: var(--text-muted); }
 .select select, .select input { color: var(--text); font-size: 13px; }
 .select.grow { flex: 1; min-width: 200px; }
-.conditions { display: none; }
+
+/* Огляд: чотири числа, що водночас і відбір */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.tile { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 0 12px; padding: 14px 16px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); text-align: left; cursor: pointer; }
+.tile:hover { background: var(--surface-2); }
+.tile[aria-pressed='true'] { border-color: var(--accent); background: var(--surface-2); }
+.tile .icon { width: 26px; height: 26px; color: var(--text-muted); }
+.tile b { font-size: 34px; line-height: 38px; }
+.tile-text { display: flex; flex-direction: column; min-width: 0; font-size: 13px; line-height: 18px; }
+.tile-text strong { font-size: 15px; line-height: 20px; }
+.tile-text > span { color: var(--text-muted); }
+.tile-action .icon, .tile-action b { color: var(--dot-bad); }
+.tile-review .icon, .tile-review b { color: var(--warning-text); }
+.tile-ok .icon, .tile-ok b { color: var(--dot-ok); }
+.tile-zero .icon, .tile-zero b { color: var(--text-muted); }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.tools-panel { margin-bottom: 12px; }
+.stats { margin-bottom: 20px; }
 
 /* Стан серверів: таблиця «сервер × етап» */
 .dot { flex: none; display: inline-grid; place-items: center; width: 19px; height: 19px; border: 2px solid transparent; border-radius: 50%; }
@@ -318,8 +335,8 @@ button.tag { cursor: pointer; }
 .group > .btn { margin-bottom: 8px; }
 .rows { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
 .row { display: grid; align-items: center; gap: 4px 16px; padding: 12px 16px; border-top: 1px solid var(--border); min-width: 0;
-  grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.25fr) 232px 137px 152px 32px;
-  grid-template-areas: 'icon id reasons copy nights actions more'; }
+  grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.3fr) 230px 152px 32px;
+  grid-template-areas: 'icon id reasons copy actions more'; }
 .row:first-child { border-top: 0; }
 .row > * { min-width: 0; }
 .row > .mark { align-self: center; }
@@ -337,11 +354,13 @@ button.tag { cursor: pointer; }
 .row-reasons .warning { color: var(--warning-text); }
 .row-copy { grid-area: copy; display: flex; flex-direction: column; font-size: 13px; line-height: 18px; }
 .copy-label { display: none; }
-.row-nights { grid-area: nights; }
 .row-actions { grid-area: actions; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.row-quiet { padding-block: 6px; min-height: 48px; grid-template-areas: 'icon id host copy nights actions more'; }
-.row-quiet .row-host { grid-area: host; }
-.row-quiet .row-nights { grid-column: nights-start / actions-end; grid-row: 1; }
+.row-quiet { padding-block: 6px; min-height: 48px; }
+.row-quiet .row-host { grid-area: reasons; }
+.row-facts-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 13px; }
+.row-facts-line .row-tags { margin-top: 0; }
+.row-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; margin-bottom: 8px; font-size: 13px; }
+.row-strip { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Два рядки копії й обслуговування, розгортання рядка, картки прогонів */
 .run-line { display: flex; gap: 6px; align-items: flex-start; }
@@ -629,11 +648,10 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
 
 /* Ширини */
 @media (max-width: 1279px) {
-  .row { grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.2fr) 137px 32px;
-    grid-template-areas: 'icon id reasons nights more' 'icon copy copy actions actions'; align-items: start; }
+  .row { grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.2fr) 152px 32px;
+    grid-template-areas: 'icon id reasons actions more' 'icon id copy actions more'; }
   .row-copy { align-self: center; }
-  .row-quiet { grid-template-areas: 'icon id host nights more' 'icon copy copy nights more'; align-items: center; }
-  .row-quiet .row-nights { grid-area: nights; }
+  .row-quiet { grid-template-areas: 'icon id copy reasons more'; }
   .row-actions:empty { display: none; }
 }
 /* Вужче — прокручується лише таблиця, назва сервера стоїть на місці. */
@@ -693,7 +711,6 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .banner { padding-inline: 16px; }
   .summary h1 { font-size: 26px; line-height: 32px; }
   .updated { width: 100%; justify-content: space-between; }
-  .conditions { display: inline-flex; }
   .tonight li { grid-template-columns: minmax(0, 1fr); }
   .tonight button, .chart-text button, .link { min-height: 32px; }
   .wall .tonight { grid-template-columns: minmax(0, 1fr); }
@@ -724,13 +741,15 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .select { min-width: 0; }
   .rows { background: none; border: 0; display: flex; flex-direction: column; gap: 8px; }
   .row, .row:first-child { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; gap: 6px 10px;
-    grid-template-columns: 36px minmax(0, 1fr) 40px; grid-template-areas: 'icon id more' 'reasons reasons reasons' 'copy copy copy' 'nights nights nights' 'actions actions actions'; }
+    grid-template-columns: 36px minmax(0, 1fr) 40px; grid-template-areas: 'icon id more' 'reasons reasons reasons' 'copy copy copy' 'actions actions actions'; }
   .row-actions { justify-content: stretch; }
   .row-actions .btn { flex: 1 1 130px; }
-  .row-quiet, .row-quiet:first-child { grid-template-areas: 'icon id more' 'icon host host' 'copy copy copy' 'nights nights nights'; }
+  .row-quiet, .row-quiet:first-child { grid-template-areas: 'icon id more' 'reasons reasons reasons' 'copy copy copy'; }
   .row-detail { grid-template-columns: minmax(0, 1fr); }
   .older li { grid-template-columns: minmax(0, 1fr); }
-  .row-quiet .row-nights { grid-area: nights; }
+  .row-host:empty { display: none; }
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .tile { padding: 10px 12px; gap: 0 8px; }
   .events > li > details > summary, .panel.flush .events > li > details > summary { grid-template-columns: 92px 30px minmax(0, 1fr); }
   .event-kind { grid-column: 3; }
   .event-server { grid-column: 3; grid-row: 1; white-space: normal; }

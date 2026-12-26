@@ -57,6 +57,26 @@ export function shownReasons(s: MonitorServer): AttentionReason[] {
   return failedRun(s) ? all.filter((a) => a.key !== 'backup:overdue') : all;
 }
 
+// Огляд збирає сервери за тим, що з ними сталося. Немає зв'язку — перше: решта
+// тоді часто лише наслідок.
+export const KINDS = [
+  { key: 'offline', title: "Немає зв'язку", note: 'сервер не надсилає даних: чи ввімкнений він і чи є там інтернет' },
+  { key: 'backup', title: 'Проблема з резервною копією', note: 'свіжої повної копії немає або останній запуск не вдався' },
+  { key: 'service', title: 'Зупинено службу', note: 'програма в закладі може не працювати' },
+  { key: 'offsite', title: 'Копія не потрапила в Хмару чи на інший диск', note: 'на самому сервері вона є' },
+  { key: 'other', title: 'Інші збої', note: 'відкрийте сервер, там написано, що робити' },
+] as const;
+export type Kind = (typeof KINDS)[number]['key'];
+
+export function mainProblem(s: MonitorServer): { kind: Kind; reason: AttentionReason | undefined; more: number } {
+  const all = shownReasons(s);
+  const reason = all.find((a) => critical(a) && a.key === 'offline') ?? all[0];
+  const prefix = reason?.key.split(':')[0];
+  // Вік копії рядок показує поруч: як окрему проблему її не рахуємо.
+  const more = all.filter((a) => a !== reason && !(reason?.key === 'offline' && ['backup:overdue', 'backup:first'].includes(a.key))).length;
+  return { kind: KINDS.find(({ key }) => key === (prefix === 'baza' ? 'offsite' : prefix))?.key ?? 'other', reason, more };
+}
+
 const plain = (text: string): string => text.toLocaleLowerCase('uk').replace(/[’ʼ`]/g, "'");
 
 // Слова назви можна писати в будь-якому порядку й не повністю.

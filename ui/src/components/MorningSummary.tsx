@@ -36,7 +36,8 @@ export default function MorningSummary({ servers, selected }: { servers: Monitor
   const worst = (late.length ? late : approved.filter((s) => !s.copies.localOkAt)).sort((a, b) => (a.copies.localOkAt ?? '').localeCompare(b.copies.localOkAt ?? ''))[0];
   const answer = answerText(total, fresh);
   const empty = selected && servers.length === 0;
-  const heading = empty ? 'Серверів за відбором немає' : selected ? `Серед відібраних: ${answer.charAt(0).toLocaleLowerCase('uk')}${answer.slice(1)}` : answer;
+  const main = action > 0 ? `Потрібна дія на ${action} із ${total} ${form(total, 'сервера', 'серверів', 'серверів')}` : answer;
+  const heading = empty ? 'Серверів за відбором немає' : selected ? `Серед відібраних: ${main.charAt(0).toLocaleLowerCase('uk')}${main.slice(1)}` : main;
   // Спокійний вигляд — лише коли дані свіжі й діяти справді нічого.
   const calm = action === 0 && total > 0 && fresh === total && !selected && !offline;
   return (
@@ -60,7 +61,7 @@ export default function MorningSummary({ servers, selected }: { servers: Monitor
           <>{selected ? 'Серед відібраних діяти не треба.' : calm ? 'Усе гаразд, діяти не треба.' : 'Серверів із критичними проблемами немає.'}</>
         ) : (
           <>
-            <strong>Потрібна дія: {action}.</strong>
+            {answer}.
             {worst && (
               <>
                 {' '}Найдовше без копії: <a href={`#/server/${worst.id}`}>{nameOf(worst)}</a>

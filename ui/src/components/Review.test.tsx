@@ -98,6 +98,7 @@ describe('зауваження рев’ю P2', () => {
     install(overview([one]), (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(fleetNights(['a'], 'OX'))) : undefined));
     render(<App />);
     await screen.findByText(/остання ніч/);
+    await userEvent.click(await screen.findByRole('button', { name: /^Подробиці: / }));
     expect(document.querySelector('.run-line')).toHaveTextContent('остання ніч: невідомо');
     expect(document.querySelector('.matrix')!.getAttribute('aria-label')).toContain('немає даних');
   });
@@ -155,6 +156,7 @@ describe('зауваження рев’ю P3', () => {
     data.stages.backup = { total: 1, counts: { ok: 0, warning: 0, error: 0, none: 1, off: 0 }, servers: { ok: [], warning: [], error: [], none: ['a'], off: [] } };
     install(overview([one]), (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(data)) : undefined));
     render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Статистика за ночі' }));
     expect(await screen.findByRole('button', { name: '1 немає даних' })).toBeInTheDocument();
   });
 
@@ -179,6 +181,7 @@ describe('зауваження рев’ю P3', () => {
     const maintenance = { outcome: 'ok' as const, startedAt: '2026-12-25T23:00:00.000Z', finishedAt: '2026-12-25T23:24:00.000Z', durationMs: 1_440_000 };
     install(overview([server({ id: 'a', maintenance })]));
     render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: /^Подробиці: / }));
     expect(await screen.findByText('26.12, 01:00')).toBeInTheDocument();
   });
 });
