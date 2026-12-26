@@ -217,13 +217,14 @@ export class NightStore {
   constructor(private readonly db: Db) {}
 
   // Один прохід таблицею замість пошуку для кожного сервера.
+  // Дата SFTP і мережевої папки лише з повних копій (isCompleteCopy): передана частина не є свіжою копією.
   totals(before: string, serverId: string | null = null): Map<string, CopyTotals> {
     const rows = this.db
       .prepare(
         `SELECT n.server_id, MAX(local_ok_at) AS local_ok_at,
            MAX(CASE WHEN finished_at <= ? THEN local_ok_at END) AS local_ok_before,
-           MAX(CASE WHEN sftp IN ('ok', 'warning') THEN finished_at END) AS sftp_at,
-           MAX(CASE WHEN smb IN ('ok', 'warning') THEN finished_at END) AS smb_at,
+           MAX(CASE WHEN sftp IN ('ok', 'warning') AND outcome IN ('ok', 'warning', 'local_only') THEN finished_at END) AS sftp_at,
+           MAX(CASE WHEN smb IN ('ok', 'warning') AND outcome IN ('ok', 'warning', 'local_only') THEN finished_at END) AS smb_at,
            MIN(night) AS first_night,
            MAX(CASE WHEN local_ok_at IS NOT NULL AND night >= COALESCE(s.parts_baseline_from, '') THEN enabled_count END) AS max_enabled
          FROM backup_nights n JOIN servers s ON s.id = n.server_id
