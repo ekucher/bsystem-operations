@@ -54,7 +54,7 @@ describe('describeProblems: форми details, які надсилає BRAVO-To
     expect(describeProblems({
       message: 'x',
       details: { components: { BAZA_APP: { success: false, status: 'MUTATION_VIOLATION', error: '' }, BAZA_WWW: { success: true } } },
-    })).toEqual(['Резервну копію BAZA не передано на SFTP']);
+    })).toEqual(['Передачу резервної копії BAZA зупинено: файли відрізняються від уже переданих']);
     expect(describeProblems({ message: 'x', details: { failedPath: 'D:\\LOGS', isPrivilegeFailure: true } }))
       .toEqual(['Немає прав на каталог']);
   });
@@ -241,7 +241,7 @@ describe('монітор 1.1', () => {
     const stages = [stage('SFTP: резервні копії', 'OK'), stage('SFTP: BAZA_APP', 'ERROR'), stage('Копіювання архівів на NAS/SMB', 'ERROR')];
     const both = { latestByCategory: backup({ status: 'COMPLETE', exitCode: 50, stages }) };
     expect(keys(both)).toEqual(['offsite:smb critical', 'backup:SFTP: BAZA_APP critical']);
-    expect(text(both)[1]).toBe('Резервну копію BAZA не передано на SFTP');
+    expect(text(both)[1]).toBe('Проблема з резервною копією BAZA на SFTP');
   });
 
   it('ключ називає етап, компонент або код і не залежить від чисел у тексті', () => {

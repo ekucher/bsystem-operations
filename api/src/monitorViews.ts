@@ -124,7 +124,7 @@ export interface HealthSummary {
   total: number;
   // null — сервер не назвав.
   logWarnings: number | null;
-  // Найменше за попередні перевірки; null — порівняти ні з чим.
+  // Звичне число (attention.ts, healthLog); null — порівняти ні з чим.
   usualLogWarnings: number | null;
 }
 

@@ -50,8 +50,34 @@ describe('словник кроків', () => {
 
   it('попередження не названо збоєм: частина копії є', () => {
     const cause = failure('Архівація MODEL', null, 'WARNING');
-    expect(cause.text).toBe('Резервна копія бази (MODEL): є зауваження');
+    expect(cause.text).toBe('Резервна копія бази (MODEL): незвичний розмір');
     expect(cause.meaning).not.toContain('немає');
+  });
+
+  it('служби: проблема, а не «не працює»', () => {
+    expect(failure('Керовані служби')).toMatchObject({ text: 'Проблема зі службами BRAVO', action: 'Відкрийте вкладку „Служби BRAVO“. Якщо всі працюють, з’ясуйте, чому обірвалася робота BRAVO.' });
+  });
+
+  it('код завершення уточнює крок, ключ лишається за кроком', () => {
+    const [copy, hash, disk, cleanup, services] = (
+      [['Архівація BLOG', 41], ['Архівація BLOG', 42], ['Архівація BLOG', 40], ['Очистка старих даних/логів', 41], ['Відновлення стану служб', 43]] as const
+    ).map(([name, exitCode]) => {
+      const [cause] = problemCauses({ message: 'm', details: { exitCode, stages: [stage(name, 'ERROR')] } });
+      expect(cause.code).toBe(name);
+      return cause;
+    });
+    for (const broken of [copy, hash]) {
+      expect(broken).toMatchObject({ text: 'Резервна копія BLOG не пройшла перевірку', meaning: 'Покладатися на неї не можна.', action: expect.stringContaining('Старих копій не видаляйте') });
+    }
+    expect(disk).toMatchObject({ text: 'Резервну копію BLOG не створено', action: expect.stringContaining('місце на диску') });
+    expect(cleanup).toMatchObject({ text: 'Архів бази, зроблений перед ремонтом, не пройшов перевірку', action: expect.not.stringContaining('місце на диску') });
+    expect(services.action).toContain('Служб самі не запускайте');
+  });
+
+  it.each(['SourceFileLocked', 'SourceAccessDenied', 'SourcePathTooLong', 'CloudFilesProviderUnavailable'])('%s: місце на диску ні до чого', (code) => {
+    for (const details of [{ stages: [stage('Архівація MODEL', 'ERROR', code)] }, { componentReasons: [{ component: 'MODEL', reasonCode: code, reason: 'x' }] }]) {
+      expect(problemCauses({ message: 'm', details: { exitCode: 40, ...details } })[0]).toMatchObject({ meaning: expect.stringMatching(/файл/), action: expect.not.stringContaining('місце') });
+    }
   });
 
   it('невідомий крок і невідомий код кажуть, що вони невідомі', () => {
@@ -77,6 +103,92 @@ describe('словник кроків', () => {
       stage('Керовані служби', 'OK', 'проблем: 1'),
     ] })!.map(({ note }) => note);
     expect(notes).toEqual(['журналів старших за строк зберігання немає', undefined, undefined, undefined]);
+  });
+});
+
+describe('передача BAZA: статуси BRAVO.BazaSync', () => {
+  const STOPPED = 'Передачу резервної копії BAZA зупинено: файли відрізняються від уже переданих';
+  const NOT_SENT = 'Резервну копію BAZA не передано на SFTP';
+  const NOT_PROVEN = 'Резервну копію BAZA на SFTP не підтверджено';
+  const BAD_NAME = 'Назва файла не підходить для SFTP';
+  // Статус, пояснення, текст, чи до місця порада про інтернет.
+  const cases: [string, string, string, boolean][] = [
+    ['MUTATION_VIOLATION', 'змінено вже підтверджені файли: 2 (напр.: a.dat) — перезапис заборонено MutationPolicy', STOPPED, false],
+    ['MUTATION_VIOLATION', '', STOPPED, false],
+    ['REMOTE_CONFLICT', '1 кандидат(ів) конфліктують з уже наявними remote-файлами іншого розміру', STOPPED, false],
+    ['AUDIT_DRIFT', "1 шлях(ів) з нерозв'язаним Full Audit drift-вердиктом", STOPPED, false],
+    ['INCOMPLETE', 'змінено вже підтверджені файли: 2 (напр.: a.dat); не передано файлів: 1 (напр.: b: timeout)', STOPPED, false],
+    ['INCOMPLETE', 'не передано файлів: 1 (напр.: b: timeout); також шляхи з розбіжністю Full Audit: 1', STOPPED, false],
+    ['INCOMPATIBLE_NAME', '1 кандидат(ів) не передано через несумісні з SFTP імена; також конфлікти з файлами іншого розміру на SFTP: 1', STOPPED, false],
+    ['INCOMPATIBLE_NAME', '1 кандидат(ів) не передано через несумісні з SFTP імена', BAD_NAME, false],
+    ['INCOMPLETE', 'не передано файлів: 1 (напр.: b: timeout)', NOT_SENT, true],
+    ['ERROR', 'не вдалося відкрити SFTP-сесію або виконати синхронізацію BAZA_APP: timeout', NOT_SENT, true],
+    ['ERROR', 'не вдалося отримати lock синхронізації для BAZA_APP', NOT_SENT, false],
+    ['STATE_INVALID', 'стан BAZA пошкоджено або несумісний', NOT_PROVEN, false],
+    ['STATE_NOT_INITIALIZED', '', NOT_PROVEN, false],
+    ['RECONCILIATION_REQUIRED', '', NOT_PROVEN, false],
+    ['LEGACY_FAILED', '', NOT_SENT, false],
+    ['НОВИЙ_СТАТУС', '', NOT_SENT, false],
+    ['', '', NOT_SENT, false],
+  ];
+
+  it.each(cases)('%s: %s', (status, error, text, network) => {
+    // Окреме завдання SyncBAZA і нічна копія: той самий статус у різних місцях.
+    const [own] = problemCauses({ message: 'm', details: { syncBaza: true, exitCode: 50, components: { BAZA_APP: { success: false, status, error } } } });
+    expect(own.text).toBe(text);
+    expect(own.action!.includes('інтернет')).toBe(network);
+    expect(own.action).toContain('адміністраторові BRAVO');
+    expect(own.code).toBe(status ? `BAZA_APP:${status}` : 'BAZA_APP');
+    if (status) {
+      const night = failure('SFTP: BAZA_APP', `${status}: ${error}`);
+      expect(night).toMatchObject({ code: 'SFTP: BAZA_APP', text, action: own.action });
+    }
+    if (text === STOPPED) {
+      expect(own.action).toMatch(/^Терміново: нічого не видаляйте й не перезаписуйте\. Натисніть/);
+    }
+  });
+
+  it('перевірка стану причини не називає — порада не відкидає жодної', () => {
+    expect(failure('SFTP: BAZA_WWW', 'проблем: 1')).toMatchObject({
+      text: 'Проблема з резервною копією BAZA WWW на SFTP',
+      meaning: 'Причини не названо: це може бути і зв’язок, і змінені файли.',
+      action: expect.stringMatching(/^Нічого не видаляйте й не перезаписуйте\. Перевірте інтернет/),
+    });
+  });
+
+  it('нічна копія: попередження', () => {
+    expect(failure('SFTP: BAZA_APP', "сумісні об'єкти синхронізовано; несумісних імен: 2", 'WARNING').text).toBe(BAD_NAME);
+    expect(failure('SFTP: BAZA_APP', "об'єкти знімка синхронізовано; нові під час синхронізації буде передано наступним запуском", 'WARNING').action).toBe('Нічого не робіть.');
+  });
+});
+
+describe('обірваний ремонт бази', () => {
+  // Maintenance 5.3: крок пропущено, код 10.
+  const SKIPPED = stage('Реставрація моделі', 'SKIPPED', 'не розпочато: попередню реставрацію обірвано, MODEL не підтверджено (OPERATIONS.md, код 43)');
+  const words = {
+    text: 'Попередній ремонт бази обірвався',
+    meaning: 'Чи справна база, не підтверджено. Нового ремонту BRAVO не починає.',
+    action: expect.stringMatching(/^Терміново! Ремонту повторно не запускайте, копій не видаляйте\. Натисніть/),
+  };
+  const causes = (stages: object[], exitCode = 10) => problemCauses({ message: 'm', component: 'Maintenance', details: { exitCode, stages } });
+
+  it('це причина, і вона перша', () => {
+    expect(causes([SKIPPED])).toEqual([{ code: 'код 10', ...words, tech: expect.stringContaining('MODEL не підтверджено') }]);
+    const withOthers = causes([SKIPPED, stage('Попередження поза кроками', 'WARN', 'попереджень: 2')]);
+    expect(withOthers.map(({ text }) => text)).toEqual([words.text, 'Є попередження (2)']);
+    expect(withOthers[0]).toMatchObject(words);
+    expect(causes([{ ...SKIPPED, status: 'FAIL' }], 43)[0]).toMatchObject({ code: 'Реставрація моделі', ...words });
+  });
+
+  it('крок має пораду, тож на екрані розгорнутий', () => {
+    expect(viewStages({ stages: [SKIPPED] })![0]).toMatchObject({ status: 'skipped', title: 'Ремонт бази', meaning: words.meaning, action: words.action });
+  });
+
+  it('звичайний пропуск причиною не є', () => {
+    const planned = stage('Реставрація моделі', 'SKIPPED', 'не заплановано на цей запуск');
+    expect(causes([planned])).toMatchObject([{ code: 'код 10', text: 'Виконано, є попередження' }]);
+    expect(viewStages({ stages: [planned] })![0]).toMatchObject({ note: 'не заплановано на цей запуск' });
+    expect(viewStages({ stages: [planned] })![0].action).toBeUndefined();
   });
 });
 

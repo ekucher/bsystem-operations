@@ -51,15 +51,18 @@ type StateKey = keyof typeof NAMES;
 const outcomeOf = (key: StateKey, { severity, payload }: LatestCategoryStatus): RunOutcome =>
   streamOutcome(key === 'bazaSync' ? 'baza_sync' : key, severity, payload);
 
-// Скільки попередніх перевірок стану (близько тижня) показують, що звично.
-export const USUAL_LOG_CHECKS = 50;
+// Скільки попередніх перевірок стану показують, що звично: по шість на добу —
+// близько 17 діб.
+export const USUAL_LOG_CHECKS = 100;
 
 // logged — записи в журналі останніх перевірок, найновіша перша. Одна перевірка
-// з більшим числом ще нічого не каже, дві поспіль — причина глянути. Постійна
-// причина за тиждень сама стає звичною: змісту записів Toolkit не надсилає.
+// з більшим числом ще нічого не каже, дві поспіль — причина глянути. Звичне —
+// нижня медіана: поодинока чиста перевірка його не змінює, а нову постійну
+// причину видно, доки вона не займе більшість, тобто близько 8 діб. Змісту
+// записів Toolkit не надсилає.
 export function healthLog(logged: number[]): { usual: number | null; growing: boolean } {
   const [last, previous, ...before] = logged;
-  const usual = before.length > 0 ? Math.min(...before) : null;
+  const usual = before.length > 0 ? before.sort((a, b) => a - b)[(before.length - 1) >> 1] : null;
   return { usual, growing: usual !== null && last > usual && previous > usual };
 }
 
@@ -98,7 +101,7 @@ function serviceReasons(services: AttentionInput['services']): AttentionReason[]
 
 // Причина, що сама називає резервну копію, назви не потребує.
 const summary = (name: string, [first, ...rest]: ProblemCause[]): string =>
-  `${first.text.startsWith('Резервн') && name.startsWith('Резервн') ? first.text : `${name}: ${lowerFirst(first.text)}`}${rest.length > 0 ? ` (і ще ${rest.length})` : ''}`;
+  `${/резервн\S+ копі/i.test(first.text) && name.startsWith('Резервн') ? first.text : `${name}: ${lowerFirst(first.text)}`}${rest.length > 0 ? ` (і ще ${rest.length})` : ''}`;
 
 const explained = (causes: ProblemCause[]): Pick<AttentionReason, 'meaning' | 'action' | 'tech'> => {
   const [{ meaning, action }] = causes;
@@ -133,10 +136,12 @@ function backupReasons(entry: LatestCategoryStatus, failedNights: number): Atten
   if (run?.outcome === 'local_only') {
     const kept = (state: CopyState): boolean => state === 'ok' || state === 'warning';
     const reasons: AttentionReason[] = [];
-    const failedStages = (rawStages(toLoosePayload(payload).details) ?? []).filter(({ status: result }) => result === 'error');
+    const { details } = toLoosePayload(payload);
+    const { exitCode } = details;
+    const failedStages = (rawStages(details) ?? []).filter(({ status: result }) => result === 'error');
     const placeTech = (place: 'SFTP' | 'SMB'): Pick<AttentionReason, 'tech'> => {
       const stage = failedStages.find(({ name }) => isOffsiteCopyStage(name) && name.startsWith('SFTP') === (place === 'SFTP'));
-      return stage ? { tech: stageCause(stage).tech } : {};
+      return stage ? { tech: stageCause(stage, exitCode).tech } : {};
     };
     if (run.sftp === 'failed') {
       const text = kept(run.smb) ? 'SFTP не прийняв копію, у мережевій папці вона є' : 'Копія лише на сервері: SFTP її не прийняв';
@@ -149,7 +154,7 @@ function backupReasons(entry: LatestCategoryStatus, failedNights: number): Atten
       reasons.push({ key: 'offsite:smb', level: 'critical', text, action: CHECK_SMB, ...placeTech('SMB'), at });
     }
     // Решта помилок того самого прогону.
-    const others = failedStages.filter(({ name }) => !isOffsiteCopyStage(name)).map(stageCause);
+    const others = failedStages.filter(({ name }) => !isOffsiteCopyStage(name)).map((stage) => stageCause(stage, exitCode));
     return [...reasons, ...causeReasons('backup', NAMES.backup, entry, others)];
   }
   // Невдала копія критична, навіть якщо подію позначено лише попередженням.

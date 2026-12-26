@@ -148,7 +148,7 @@ components:
         passed: { type: integer }
         total: { type: integer }
         logWarnings: { type: integer, nullable: true, description: "Попереджень у журналі сервера; null — невідомо" }
-        usualLogWarnings: { type: integer, nullable: true, description: "Найменше за попередні 50 перевірок" }
+        usualLogWarnings: { type: integer, nullable: true, description: "Нижня медіана попередніх 100 перевірок; null — порівняти ні з чим" }
     CopyState:
       type: string
       enum: [ok, warning, failed, 'off', unknown]

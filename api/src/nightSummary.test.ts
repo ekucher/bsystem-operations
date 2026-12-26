@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
-import { healthLog } from './attention.js';
+import { healthLog, USUAL_LOG_CHECKS } from './attention.js';
 import { classifyEvent } from './eventStream.js';
 import { addDays, isNightAwaited, kyivWall, kyivWallToMs, latestNight, nightOf, nightStartMs } from './kyivTime.js';
 import { isQuietHealth, QUIET_HEALTH_SQL, summarizeBackup } from './nightSummary.js';
@@ -296,15 +296,31 @@ describe('спокійна перевірка стану', () => {
     expect(db.prepare(`SELECT ${QUIET_HEALTH_SQL} FROM events`).pluck().all()).toEqual([0]);
   });
 
-  it('записів побільшало: раз — ще ні, двічі поспіль — так; за тиждень стає звичним', () => {
-    const usual = Array<number>(50).fill(3);
+  it('записів побільшало: раз — ще ні, двічі поспіль — так', () => {
+    const usual = Array<number>(100).fill(3);
     expect(healthLog([3, ...usual])).toEqual({ usual: 3, growing: false });
     expect(healthLog([4, ...usual])).toEqual({ usual: 3, growing: false });
     expect(healthLog([4, 4, ...usual])).toEqual({ usual: 3, growing: true });
     expect(healthLog([3, 4, ...usual])).toEqual({ usual: 3, growing: false });
     expect(healthLog([1, 1, 0])).toEqual({ usual: 0, growing: true });
-    expect(healthLog([4, 4, ...Array<number>(50).fill(4)])).toEqual({ usual: 4, growing: false });
+    expect(healthLog([4, 4, 5, 3])).toEqual({ usual: 3, growing: true });
     expect(healthLog([4])).toEqual({ usual: null, growing: false });
     expect(healthLog([4, 4])).toEqual({ usual: null, growing: false });
+  });
+
+  it('одна чиста перевірка серед сталих трьох не дає «побільшало»', () => {
+    for (const place of [2, 50, 101]) {
+      expect(healthLog(Array.from({ length: 102 }, (_, i) => (i === place ? 0 : 3)))).toEqual({ usual: 3, growing: false });
+    }
+  });
+
+  it('нову сталу причину видно близько 8 діб, далі вона звична', () => {
+    // По шість перевірок на добу; n — скільки з них уже з новою причиною.
+    const growing = (n: number) => healthLog(Array.from({ length: USUAL_LOG_CHECKS + 2 }, (_, i) => (i < n ? 4 : 3))).growing;
+    const visible = Array.from({ length: USUAL_LOG_CHECKS + 2 }, (_, i) => i + 1).filter(growing);
+    expect(visible[0]).toBe(2);
+    expect(visible.at(-1)! / 6).toBeGreaterThan(8);
+    expect(visible.at(-1)! / 6).toBeLessThan(9);
+    expect(visible).toHaveLength(visible.at(-1)! - 1);
   });
 });

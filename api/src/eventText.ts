@@ -13,8 +13,9 @@ interface Words {
 const askAdmin = 'натисніть „Скопіювати опис проблеми“ і передайте адміністраторові BRAVO.';
 const ASK_ADMIN = `Н${askAdmin.slice(1)}`;
 const SERVER_LOG = 'Перегляньте журнал на сервері.';
-export const CHECK_SFTP = 'Перевірте інтернет і доступ до SFTP.';
-export const CHECK_SMB = 'Перевірте, чи папка доступна й чи є в ній місце.';
+// Зв'язок — найчастіша причина, але не єдина: порада має лишати й іншу.
+export const CHECK_SFTP = `Перевірте інтернет і доступ до SFTP. Якщо доступ є: ${askAdmin}`;
+export const CHECK_SMB = `Перевірте, чи папка доступна й чи є в ній місце. Якщо так: ${askAdmin}`;
 const RUN_SKIPPED = 'Не запускалося: ще тривала інша робота BRAVO';
 export const CHECK_SERVICES = 'Зараз перевірте вкладку „Служби BRAVO“.';
 
@@ -111,7 +112,6 @@ const STEPS = new Map<string, Step>([
   ['Створення необхідних директорій', { title: 'Каталоги BRAVO', text: 'Каталог BRAVO не створено', action: 'Перевірте права й диск.' }],
   ['Міграція старих журналів', { title: 'Перенесення старих журналів', text: 'Частину старих журналів не перенесено', action: NOT_URGENT, warns: true }],
   ['Зупинка служб', { title: 'Зупинка BRAVO', text: 'BRAVO не зупинилася', meaning: 'Решту кроків могло бути пропущено.', action: ASK_ADMIN }],
-  ['Реставрація моделі', { title: 'Ремонт бази', text: 'Ремонт бази не завершено', action: `Терміново! Повторно не запускайте. ${ASK_ADMIN}` }],
   [
     'Перевірка розмірів .md',
     {
@@ -124,12 +124,12 @@ const STEPS = new Map<string, Step>([
   ],
   ['Обробка trace і логів', { title: 'Журнали програми', text: 'Журнали програми не оброблено', action: NOT_URGENT, warns: true }],
   ['Trace: добовий архів і SFTP', { title: 'Архів журналів', text: 'Архів журналів не створено або не передано', action: NOT_URGENT, warns: true }],
-  ['Відновлення стану служб', { title: 'Запуск BRAVO', text: 'BRAVO могла не запуститися', action: CHECK_SERVICES, warns: true }],
-  ['Очистка старих даних/логів', { title: 'Прибирання старих даних', text: 'Старі дані не прибрано', ...CLEANUP }],
+  ['Повторна зупинка служб перед архівацією', { title: 'Повторна зупинка BRAVO', text: 'Хтось запустив BRAVO під час обслуговування, її зупинено знову', action: 'Не запускайте служб, доки триває обслуговування.', warns: true }],
   ['Архівація після maintenance', { title: 'Копія після обслуговування', text: 'Копію після обслуговування не створено', action: 'Перевірте останню копію.' }],
   ['Автоматичне вимкнення сервера', { title: 'Вимкнення сервера', text: 'Сервер не вимкнувся', action: 'Вимкніть вручну, якщо треба.' }],
   // Перевірка стану
-  ['Керовані служби', { title: 'Служби BRAVO', text: 'Служба BRAVO не працює', action: 'Відкрийте вкладку „Служби BRAVO“.' }],
+  // Служби вже може бути відновлено після обриву роботи BRAVO.
+  ['Керовані служби', { title: 'Служби BRAVO', text: 'Проблема зі службами BRAVO', action: 'Відкрийте вкладку „Служби BRAVO“. Якщо всі працюють, з’ясуйте, чому обірвалася робота BRAVO.' }],
   ['Локальні резервні копії', { title: 'Копії на сервері', text: 'На сервері бракує свіжої або справної копії', action: `Сьогодні ж: ${askAdmin}` }],
   ['Відновлюваність (restore drill)', { title: 'Пробне відновлення', text: 'Пробне відновлення не вдалося або давно не було', action: ASK_ADMIN }],
   ['NAS/SMB', NETWORK_COPY],
@@ -173,12 +173,131 @@ function otherWarnings(details: string): Step {
   };
 }
 
+type StageFacts = Pick<StageView, 'name' | 'status' | 'details'>;
+
+// Пояснення без змісту для людини: лишається тільки в подробицях.
+const TECHNICAL_NOTE = /у журнал|LOG|^проблем: \d+/;
+
 // BAZA — окрема резервна копія: її назва завжди з BAZA, щоб успіх не читався як
 // успіх нічної копії.
 const bazaPart = (part: string): string => (part === 'WWW' ? 'BAZA WWW' : 'BAZA');
 
+// Ремонт бази обірвано посеред зміни файлів: доки базу не перевірять, BRAVO
+// нового ремонту не починає, а служби лишає зупиненими.
+const INTERRUPTED = /обірвано|не підтверджено/;
+
+function repairStep(details: string): Step {
+  const title = 'Ремонт бази';
+  return INTERRUPTED.test(details)
+    ? {
+        title,
+        text: 'Попередній ремонт бази обірвався',
+        meaning: 'Чи справна база, не підтверджено. Нового ремонту BRAVO не починає.',
+        action: `Терміново! Ремонту повторно не запускайте, копій не видаляйте. ${ASK_ADMIN}`,
+        warns: true,
+      }
+    : { title, text: 'Ремонт бази не завершено', action: `Терміново! Повторно не запускайте. ${ASK_ADMIN}` };
+}
+
+// Прибирання обслуговування перевіряє й архіви бази, зроблені перед ремонтом:
+// сам крок цього не каже, лише код завершення.
+const cleanupStep = (exitCode: unknown): Step =>
+  exitCode === 41
+    ? {
+        title: 'Прибирання старих даних',
+        text: 'Архів бази, зроблений перед ремонтом, не пройшов перевірку',
+        meaning: 'Повернути базу з нього може не вийти.',
+        action: `Старих копій не видаляйте. ${ASK_ADMIN}`,
+      }
+    : { title: 'Прибирання старих даних', text: 'Старі дані не прибрано', ...CLEANUP };
+
+const servicesStep = (exitCode: unknown): Step => ({
+  title: 'Запуск BRAVO',
+  text: 'BRAVO могла не запуститися',
+  ...(exitCode === 43
+    ? { meaning: 'Базу після ремонту не підтверджено: служби могли лишити зупиненими навмисно.', action: `Терміново! Служб самі не запускайте. ${ASK_ADMIN}` }
+    : { action: CHECK_SERVICES }),
+  warns: true,
+});
+
+// Причини, які назвав 7-Zip: місце на диску тут ні до чого.
+const COPY_FAILURES = new Map<string, string>([
+  ['CloudPlaceholdersInSource', 'Частина файлів лежить лише в хмарі, тому BRAVO їх не копіює.'],
+  ['CloudFilesProviderUnavailable', 'Частина файлів лежить лише в хмарі, тому BRAVO їх не копіює.'],
+  ['SourcePathTooLong', 'Шлях до одного з файлів задовгий, тому BRAVO його не копіює.'],
+  ['SourceFileLocked', 'Один із файлів зайнятий іншою програмою, тому BRAVO його не копіює.'],
+  ['SourceAccessDenied', 'BRAVO не має доступу до одного з файлів.'],
+]);
+
+function copyStep(component: string, details: string, exitCode: unknown, warned: boolean): Step {
+  const what = component === 'MODEL' ? 'бази (MODEL)' : component;
+  const title = `Резервна копія ${what}`;
+  if (warned) {
+    // Єдине попередження цього кроку в Toolkit 5.3.
+    return { title, text: `Резервна копія ${what}: незвичний розмір`, meaning: 'Копію створено, але її розмір помітно відрізняється від попередніх.', action: `Перевірте, чи дані на місці. ${ASK_ADMIN}`, warns: true };
+  }
+  const failure = COPY_FAILURES.get(/^\w+/.exec(details)?.[0] ?? '');
+  if (failure) {
+    return { title, text: `Резервну копію ${what} не створено`, meaning: failure, action: ASK_ADMIN };
+  }
+  // 41 і 42 — лише коли сам файл копії створено.
+  if (exitCode === 41 || exitCode === 42) {
+    return { ...EXIT_CODES.get(exitCode)!, title, text: `Резервна копія ${what} не пройшла перевірку`, meaning: 'Покладатися на неї не можна.' };
+  }
+  return {
+    title,
+    text: `Резервну копію ${what} не створено`,
+    meaning: 'Цієї частини в новій копії немає.',
+    action: `Перевірте місце на диску. Якщо його досить: ${askAdmin}`,
+  };
+}
+
+// Передача BAZA на SFTP. details — «СТАТУС: пояснення» від BRAVO.BazaSync. У
+// циклі буває кілька бід, а статус один, тож змінені файли шукаємо й у
+// поясненні: зупинка через них — захист копії, а не збій зв'язку.
+const FILES_DIFFER = /MUTATION_VIOLATION|REMOTE_CONFLICT|AUDIT_DRIFT|змінено вже підтверджені файли|розбіжністю Full Audit|конфлікти з файлами/;
+const BAD_NAMES = /INCOMPATIBLE_NAME|несумісн\S+ (?:з SFTP )?імен/;
+
+function bazaTransferStep(part: string, details: string): Step {
+  const what = bazaPart(part);
+  const title = `Резервна копія ${what} на SFTP`;
+  if (FILES_DIFFER.test(details)) {
+    return {
+      title,
+      text: `Передачу резервної копії ${what} зупинено: файли відрізняються від уже переданих`,
+      meaning: 'BRAVO береже передану копію від перезапису. Файли могли змінити навмисно, пошкодити або зашифрувати.',
+      action: `Терміново: нічого не видаляйте й не перезаписуйте. ${ASK_ADMIN}`,
+      warns: true,
+    };
+  }
+  if (BAD_NAMES.test(details)) {
+    return { title, text: 'Назва файла не підходить для SFTP', meaning: `Такі файли до резервної копії ${what} на SFTP не потрапляють.`, action: ASK_ADMIN, warns: true };
+  }
+  if (details.includes('буде передано наступним запуском')) {
+    return { title, text: `Найновіші файли ${what} буде передано наступного разу`, action: 'Нічого не робіть.', warns: true };
+  }
+  if (/STATE_INVALID|STATE_NOT_INITIALIZED|RECONCILIATION_REQUIRED/.test(details)) {
+    return { title, text: `Резервну копію ${what} на SFTP не підтверджено`, meaning: 'BRAVO не може довести, що на SFTP передано все.', action: `Нічого не видаляйте. ${ASK_ADMIN}` };
+  }
+  const text = `Резервну копію ${what} не передано на SFTP`;
+  const meaning = 'Нові файли могли не потрапити за межі сервера.';
+  if (/^INCOMPLETE\b|не вдалося відкрити SFTP-сесію/.test(details)) {
+    return { title, text, meaning, action: CHECK_SFTP };
+  }
+  // Перевірка стану причини не називає: «проблем: N».
+  if (details === '' || TECHNICAL_NOTE.test(details)) {
+    return {
+      title,
+      text: `Проблема з резервною копією ${what} на SFTP`,
+      meaning: 'Причини не названо: це може бути і зв’язок, і змінені файли.',
+      action: `Нічого не видаляйте й не перезаписуйте. ${CHECK_SFTP}`,
+    };
+  }
+  return { title, text, meaning, action: ASK_ADMIN };
+}
+
 // null — крок, якого ця версія не знає.
-function stepOf(name: string, details: string | null): Step | null {
+function stepOf({ name, status, details }: StageFacts, exitCode: unknown): Step | null {
   const known = STEPS.get(name);
   if (known) {
     return known;
@@ -190,16 +309,16 @@ function stepOf(name: string, details: string | null): Step | null {
       return rangeStep(details ?? '');
     case 'Попередження поза кроками':
       return otherWarnings(details ?? '');
+    case 'Реставрація моделі':
+      return repairStep(details ?? '');
+    case 'Очистка старих даних/логів':
+      return cleanupStep(exitCode);
+    case 'Відновлення стану служб':
+      return servicesStep(exitCode);
   }
   const archived = /^Архівація (\S+)$/.exec(name)?.[1];
   if (archived) {
-    const what = archived === 'MODEL' ? 'бази (MODEL)' : archived;
-    return {
-      title: `Резервна копія ${what}`,
-      text: `Резервну копію ${what} не створено`,
-      meaning: 'Цієї частини в новій копії немає.',
-      action: `Перевірте місце на диску. Якщо його досить: ${askAdmin}`,
-    };
+    return copyStep(archived, details ?? '', exitCode, status === 'warning');
   }
   const local = /^Локальна синхронізація BAZA_(APP|WWW)$|^BAZA_(APP|WWW) \(локальна копія\)$/.exec(name);
   if (local) {
@@ -208,19 +327,13 @@ function stepOf(name: string, details: string | null): Step | null {
       title: `Резервна копія ${what} на сервері`,
       text: `Резервна копія ${what} на сервері неповна`,
       meaning: 'Нових файлів може в ній не бути.',
-      action: 'Перевірте диск.',
+      action: `Перевірте диск і чи файли на місці. Якщо так: ${askAdmin}`,
       warns: true,
     };
   }
   const sent = /^SFTP: BAZA_(APP|WWW)(?:\/BAZA_WWW)?$/.exec(name);
   if (sent) {
-    const what = bazaPart(sent[1]);
-    return {
-      title: `Резервна копія ${what} на SFTP`,
-      text: `Резервну копію ${what} не передано на SFTP`,
-      meaning: 'Нові файли могли не потрапити за межі сервера.',
-      action: CHECK_SFTP,
-    };
+    return bazaTransferStep(sent[1], details ?? '');
   }
   return null;
 }
@@ -328,9 +441,16 @@ export function rawStages(details: Record<string, unknown>): StageView[] | null 
   });
 }
 
-// Про крок, який не вдався або має зауваження.
-function stageWords({ name, status, details }: Pick<StageView, 'name' | 'status' | 'details'>): Words {
-  const step = stepOf(name, details);
+// Крок, про який людина має знати: збій, зауваження або пропуск через обрив.
+const isBad = ({ status, details }: StageFacts): boolean => status === 'error' || status === 'warning' || isBlocked({ status, details });
+const isBlocked = ({ status, details }: Pick<StageFacts, 'status' | 'details'>): boolean => status === 'skipped' && INTERRUPTED.test(details ?? '');
+
+function stageWords(stage: StageFacts, exitCode: unknown): Words {
+  const { name, status, details } = stage;
+  const step = stepOf(stage, exitCode);
+  if (isBlocked(stage) && !step?.warns) {
+    return { text: `${step?.title ?? `Крок „${humanTerms(name)}“`}: не виконано`, meaning: `Причина: ${humanTerms(details!)}.`, action: ASK_ADMIN };
+  }
   if (!step) {
     return {
       text: `Крок „${humanTerms(name)}“: ${status === 'error' ? 'збій' : 'є зауваження'}`,
@@ -345,19 +465,16 @@ function stageWords({ name, status, details }: Pick<StageView, 'name' | 'status'
   return { text: step.text, ...(step.meaning && { meaning: step.meaning }), ...(step.action && { action: step.action }) };
 }
 
-// Пояснення без змісту для людини: лишається тільки в подробицях.
-const TECHNICAL_NOTE = /у журнал|LOG|^проблем: \d+/;
-
 export const viewStages = (details: Record<string, unknown>): StageView[] | null =>
   rawStages(details)?.map((stage) => {
     const view: StageView = {
       ...stage,
       name: humanTerms(stage.name),
       details: stage.details && humanTerms(stage.details),
-      title: stepOf(stage.name, stage.details)?.title ?? humanTerms(stage.name),
+      title: stepOf(stage, details.exitCode)?.title ?? humanTerms(stage.name),
     };
-    if (stage.status === 'error' || stage.status === 'warning') {
-      const { meaning, action } = stageWords(stage);
+    if (isBad(stage)) {
+      const { meaning, action } = stageWords(stage, details.exitCode);
       return { ...view, meaning, action };
     }
     return view.details && !TECHNICAL_NOTE.test(view.details) ? { ...view, note: view.details } : view;
@@ -383,9 +500,9 @@ const causeCode = (...parts: string[]): string =>
 const stageTech = ({ name, status, details }: StageView): string =>
   `крок «${name}», ${STAGE_TEXT[status]}${details ? `: ${details}` : ''}`;
 
-export const stageCause = (stage: StageView): ProblemCause => ({
+export const stageCause = (stage: StageView, exitCode: unknown): ProblemCause => ({
   code: causeCode(stage.name) || 'stage',
-  ...stageWords(stage),
+  ...stageWords(stage, exitCode),
   tech: stageTech(stage),
 });
 
@@ -416,7 +533,7 @@ function generalCause(loose: LoosePayload): ProblemCause {
   }
   return {
     code: cause.code,
-    text: `Не перевірено: ${lowerFirst(stepOf(skipped.name, skipped.details)?.title ?? humanTerms(skipped.name))}`,
+    text: `Не перевірено: ${lowerFirst(stepOf(skipped, code)?.title ?? humanTerms(skipped.name))}`,
     ...(skipped.details && { meaning: `Причина: ${humanTerms(skipped.details)}.` }),
     action: `Нічого не робіть: BRAVO перевірить наступного разу. Якщо повториться завтра: ${askAdmin}`,
     tech: `${cause.tech}; ${stageTech(skipped)}`,
@@ -446,12 +563,8 @@ export function problemCauses(payload: unknown): ProblemCause[] {
       add({
         code: causeCode(component, reasonCode) || 'component',
         ...(component
-          ? stageWords({ name: `Архівація ${component}`, status: 'error', details: null })
+          ? stageWords({ name: `Архівація ${component}`, status: 'error', details: reasonCode }, details.exitCode)
           : { text: 'Частину копії не створено', action: ASK_ADMIN }),
-        ...(reasonCode === 'CloudPlaceholdersInSource' && {
-          meaning: 'Частина файлів лежить лише в хмарі, тому BRAVO їх не копіює.',
-          action: ASK_ADMIN,
-        }),
         tech: component ? `${component}: ${why}` : why,
       });
     }
@@ -465,10 +578,11 @@ export function problemCauses(payload: unknown): ProblemCause[] {
     for (const [name, component] of Object.entries(details.components).slice(0, MAX_ITEMS)) {
       if (isRecord(component) && component.success === false) {
         const status = text(component.status);
+        const why = [status, text(component.error)].filter(Boolean).join(': ');
         add({
           code: causeCode(name, status),
-          ...stageWords({ name: `SFTP: ${name}`, status: 'error', details: null }),
-          tech: `${name}: ${[status, text(component.error)].filter(Boolean).join(', ') || 'помилка'}`,
+          ...stageWords({ name: `SFTP: ${name}`, status: 'error', details: why || 'без причини' }, details.exitCode),
+          tech: `${name}: ${why || 'помилка'}`,
         });
       }
     }
@@ -489,9 +603,16 @@ export function problemCauses(payload: unknown): ProblemCause[] {
   const named = reasons.map((reason) => text(reason.component)).filter(Boolean);
   for (const stage of failed.length > 0 ? failed : stages.filter(({ status }) => status === 'warning')) {
     if (!named.some((component) => stage.name.endsWith(component))) {
-      add(stageCause(stage));
+      add(stageCause(stage, details.exitCode));
     }
   }
+  const blocked = stages.filter(isBlocked).map((stage) => stageCause(stage, details.exitCode));
+  if (blocked.length > 0 && found.length === 0) {
+    // Ключ лишається за кодом завершення: інакше взяте в роботу стало б новим.
+    return [{ ...blocked[0], code: generalCause(loose).code }, ...blocked.slice(1)];
+  }
+  // Обрив терміновіший за решту зауважень.
+  found.unshift(...blocked);
   return found.length > 0 ? found : [generalCause(loose)];
 }
 
@@ -502,7 +623,7 @@ export function techLines(payload: unknown): string[] {
   const stages = rawStages(toLoosePayload(payload).details) ?? [];
   const lines = [
     ...problemCauses(payload).map(({ tech }) => tech ?? ''),
-    ...stages.filter(({ status }) => status === 'error' || status === 'warning').map(stageTech),
+    ...stages.filter(isBad).map(stageTech),
   ];
   return [...new Set(lines.filter(Boolean))];
 }
