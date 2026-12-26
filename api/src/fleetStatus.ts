@@ -208,15 +208,18 @@ function lastResults(
 
 const DISK = 'Перевірка вільного місця';
 const REPAIR = 'Реставрація моделі';
-const MAINTENANCE = [DISK, REPAIR, 'Перевірка розмірів .md', 'Контроль діапазонів ID', 'Обробка trace і логів', 'Trace: добовий архів і SFTP'];
+// Той самий крок, але разом із «запланований ремонт не відбувся».
+const REPAIR_OR_DELAY = 'ремонт або його пропуск';
+const MAINTENANCE = [DISK, REPAIR, REPAIR_OR_DELAY, 'Перевірка розмірів .md', 'Контроль діапазонів ID', 'Обробка trace і логів', 'Trace: добовий архів і SFTP'];
 
 function maintenanceResult(run: Run, name: string): StatusCell | undefined {
   const { entry, details, stages } = run;
-  const stage = stages.find((one) => one.name === name);
-  const delayed = stage && name === REPAIR ? delayedRepair(stage) : null;
-  if (delayed) {
-    return causeCell(delayed, false, entry.occurredAt);
+  if (name === REPAIR_OR_DELAY) {
+    const repair = stages.find((one) => one.name === REPAIR);
+    const delayed = repair && delayedRepair(repair);
+    return delayed ? causeCell(delayed, false, entry.occurredAt) : maintenanceResult(run, REPAIR);
   }
+  const stage = stages.find((one) => one.name === name);
   // Завершене обслуговування називає всі свої кроки; лише ремонту Toolkit 5.2
   // не згадував, коли той не був запланований.
   const absent = !stage && name !== REPAIR && stages.length > 0 && details.truncated !== true && !isBadEvent(entry.severity);
@@ -357,7 +360,9 @@ export function serverStatus(input: StatusInput): ServerStatusRow {
   const limit = staleAfterHours(server.server_profile, MAINTENANCE_STALE_HOURS) * HOUR_MS;
   const daily = (cell: StatusCell | undefined): StatusCell | undefined =>
     cell && stale(cell, cell.state === 'ok' && now.getTime() - Date.parse(cell.at!) > limit, STATUS_WORDS.stale, now);
-  const repair = upkeep.get(REPAIR);
+  // Пропущений ремонт не скасовує збою попереднього.
+  const lastRepair = upkeep.get(REPAIR);
+  const repair = lastRepair?.state === 'error' ? lastRepair : upkeep.get(REPAIR_OR_DELAY);
 
   const results: Record<StatusColumn, (StatusCell | undefined)[]> = {
     // Прострочену копію вже названо серед проблем.

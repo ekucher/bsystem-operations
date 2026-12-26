@@ -145,6 +145,14 @@ describe('стан серверів: ремонт бази', () => {
     expect((await row(id)).cells.repair).toMatchObject({ state: 'error', text: 'Ремонт бази не завершено', at: '2026-01-12T23:30:00.000Z', action: expect.stringContaining('Терміново') });
   });
 
+  it('пропущений запланований ремонт не затуляє попереднього збою', async () => {
+    const { add, upkeep, row } = await setup();
+    const id = add();
+    upkeep(id, '2026-01-12T23:30:00.000Z', replace(UPKEEP, [REPAIR, 'FAIL', 'mdrepair завершився з кодом 2']));
+    upkeep(id, '2026-01-13T23:30:00.000Z', replace(UPKEEP, [REPAIR, 'SKIPPED', 'вікно закрилося під час очікування lock/підготовки']));
+    expect((await row(id)).cells.repair).toMatchObject({ state: 'error', text: 'Ремонт бази не завершено', at: '2026-01-12T23:30:00.000Z' });
+  });
+
   it.each([
     ['вікно закрилося під час очікування lock/підготовки', 'warning'],
     ['скасовано після lock: ліміт поспіль-невдалих спроб', 'warning'],
