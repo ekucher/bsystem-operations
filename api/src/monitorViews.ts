@@ -7,6 +7,11 @@ export interface AttentionReason {
   key: string;
   level: 'critical' | 'warning';
   text: string;
+  // Що це означає і що робити; немає — сказати нічого.
+  meaning?: string;
+  action?: string;
+  // Коди, назви кроків Toolkit і шляхи: лише для техпідтримки.
+  tech?: string;
   at: string | null;
 }
 
@@ -102,6 +107,25 @@ export interface StageView {
   status: 'ok' | 'warning' | 'error' | 'skipped' | 'unknown';
   details: string | null;
   durationMs: number | null;
+  // name і details — від Toolkit, для техпідтримки; решта — для оператора.
+  title?: string;
+  // Пояснення кроку, що вдався або пропущений.
+  note?: string;
+  // Для кроку зі збоєм або зауваженням.
+  meaning?: string;
+  action?: string;
+}
+
+// Остання перевірка стану, крім пропущених.
+export interface HealthSummary {
+  at: string;
+  outcome: RunOutcome;
+  passed: number;
+  total: number;
+  // null — сервер не назвав.
+  logWarnings: number | null;
+  // Найменше за попередні перевірки; null — порівняти ні з чим.
+  usualLogWarnings: number | null;
 }
 
 export interface RunView {
@@ -177,6 +201,11 @@ export interface EventView {
   kind: 'backup' | 'baza' | 'maintenance' | 'health' | 'other';
   category: string;
   severity: string;
+  // Рядок стрічки: успіх — що зроблено, решта — назва причини.
+  title?: string;
+  // Результат для людини: перевірка стану, у якій усе пройдено, — ok, хоч
+  // severity і WARNING.
+  outcome?: RunOutcome | 'skipped';
   message: string;
   reasons: string[];
   stages: StageView[] | null;

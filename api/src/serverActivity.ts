@@ -1,6 +1,6 @@
 import { serviceState, staleAfterHours, HEALTH_STALE_HOURS } from './attention.js';
 import type { Db } from './db.js';
-import { describeProblems, humanMessage, toLoosePayload, viewStages } from './eventText.js';
+import { describeProblems, eventTitle, humanMessage, toLoosePayload, viewStages } from './eventText.js';
 import { addDays, nightStartMs } from './kyivTime.js';
 import type {
   BackupRunView,
@@ -14,7 +14,7 @@ import type {
   TaskRunView,
 } from './monitorViews.js';
 import type { BackupNightRow } from './nightStore.js';
-import { isCompleteCopy, isSkippedRun, runDuration, streamOutcome, summarizeBackup } from './nightSummary.js';
+import { eventOutcome, isCompleteCopy, QUIET_HEALTH_SQL, runDuration, streamOutcome, summarizeBackup } from './nightSummary.js';
 import type { EventRow } from './repository.js';
 import type { EventKind, EventPageQuery } from './schemas.js';
 import { parseEventPayload, type LatestCategoryStatus } from './serverStatus.js';
@@ -45,16 +45,20 @@ const cursorOf = (row: EventRow): string => `${eventAt(row)}_${row.id}`;
 function toEventView(row: EventRow): EventView {
   const payload = toLoosePayload(parseEventPayload(row.payload));
   const { stages: _stages, ...details } = payload.details;
+  const kind = KIND.get(row.stream) ?? 'other';
+  const outcome = eventOutcome({ stream: row.stream, severity: row.severity, payload, at: eventAt(row) });
   return {
     id: row.id,
     serverId: row.server_id,
     at: eventAt(row),
     receivedAt: row.created_at,
-    kind: KIND.get(row.stream) ?? 'other',
+    kind,
     category: row.category,
     severity: row.severity,
+    title: eventTitle(kind, outcome, payload),
+    outcome,
     message: humanMessage(payload.message),
-    reasons: row.severity === 'SUCCESS' ? [] : describeProblems(payload),
+    reasons: row.severity === 'SUCCESS' || outcome === 'ok' ? [] : describeProblems(payload),
     stages: viewStages(payload.details),
     details,
   };
@@ -65,7 +69,7 @@ const startOf = (at: string, durationMs: number | null): string | null =>
 
 export function summarizeMaintenance({ severity, payload, occurredAt }: Pick<LatestCategoryStatus, 'severity' | 'payload' | 'occurredAt'>): MaintenanceSummary {
   const durationMs = runDuration(toLoosePayload(payload).details);
-  return { outcome: streamOutcome(severity, payload), startedAt: startOf(occurredAt, durationMs), finishedAt: occurredAt, durationMs };
+  return { outcome: streamOutcome('maintenance', severity, payload), startedAt: startOf(occurredAt, durationMs), finishedAt: occurredAt, durationMs };
 }
 
 function toMaintenanceRun(row: EventRow): MaintenanceRunView {
@@ -148,7 +152,8 @@ export class ServerActivity {
       add(`stream IN (${STREAMS[query.kind].map(() => '?').join(', ')})`, ...STREAMS[query.kind]);
     }
     if (query.result === 'bad') {
-      add("severity <> 'SUCCESS'");
+      // Спершу колонки індексу: тіло читається лише в рядках, що їх пройшли.
+      add(`severity <> 'SUCCESS' AND NOT ${QUIET_HEALTH_SQL}`);
     }
     const index = servers.length === 1 ? 'idx_events_server_time' : 'idx_events_time';
     const rows = this.db
@@ -235,6 +240,7 @@ export class ServerActivity {
         return [];
       }
       const durationMs = runDuration(payload.details);
+      const result = eventOutcome({ stream: row.stream, severity: row.severity, payload, at });
       return [
         {
           eventId: row.id,
@@ -242,8 +248,8 @@ export class ServerActivity {
           startedAt: run?.startedAt ?? startOf(at, durationMs),
           finishedAt: at,
           durationMs,
-          result: isSkippedRun(payload) ? 'skipped' : streamOutcome(row.severity, payload),
-          text: row.severity === 'SUCCESS' ? humanMessage(payload.message) : describeProblems(payload)[0],
+          result,
+          text: eventTitle(KIND.get(row.stream)!, result, payload),
         },
       ];
     });

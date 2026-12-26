@@ -20,7 +20,7 @@ export function scheduleNightCleanup(nights: NightStore, writer: NightWriter): N
       const recounted = writer.recount(new Date().toISOString(), { retryFailed: hourly });
       if (recounted > 0) {
         // eslint-disable-next-line no-console
-        console.log(`nights: recounted ${recounted} night(s) after a failed summary`);
+        console.log(`nights: recounted ${recounted} night(s)`);
       }
       if (!hourly) {
         return;

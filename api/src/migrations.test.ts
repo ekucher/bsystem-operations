@@ -2,10 +2,10 @@ import Database from 'better-sqlite3';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openDb } from './db.js';
 import { MIGRATIONS, runMigrations, type Migration } from './migrations.js';
-import { NightStore } from './nightStore.js';
+import { NightStore, NightWriter } from './nightStore.js';
 import { OperationsRepository } from './repository.js';
 
 const SERVER_ID = '55555555-5555-4555-8555-555555555555';
@@ -414,5 +414,76 @@ describe('міграція 18', () => {
     const repository = new OperationsRepository(db);
     expect(repository.listAdminActions('s1')).toMatchObject([{ id: 1, action: 'approve', reason: 'перше', institution_code: null }]);
     repository.recordAdminAction({ action: 'contact_update', institutionCode: '90000001', adminUserId: 'u1', now: START });
+  });
+});
+
+describe('міграція 19', () => {
+  it('з версії 18 із даними: ночі з подіями перераховано, решту не зачеплено', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 18));
+    const START = '2025-12-01T00:00:00.000Z';
+    db.exec(`
+      INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at, approved_at)
+        VALUES ('s1', '90000001', 'LIMS', 'SRV-01', 'approved', '${START}', '${START}'), ('s2', '90000002', 'LIMS', 'SRV-02', 'approved', '${START}', '${START}');
+    `);
+    const stream = db.prepare('INSERT INTO stream_nights (server_id, night, stream, outcome, at) VALUES (?, ?, ?, ?, ?)');
+    const backup = db.prepare(
+      "INSERT INTO backup_nights (server_id, night, outcome, finished_at, reason, attempts, updated_at) VALUES ('s1', ?, 'failed', ?, 'архів не пройшов перевірку цілісності (код 41)', 1, ?)",
+    );
+    const insert = db.prepare('INSERT INTO events (server_id, category, severity, payload, created_at, occurred_at, stream) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const event = (kind: string, severity: string, at: string, details: object) =>
+      insert.run('s1', kind, severity, JSON.stringify({ message: 'm', component: kind === 'health' ? 'Health' : 'Archive', details }), at, at, kind);
+    const stages = [{ name: 'Керовані служби', status: 'OK' }];
+    const quiet = { stages, exitCode: 10, warnCount: 0, errorCount: 0, logWarningCount: 3, toolIntegrityShouldBlock: false };
+    // Подій ночі 01-05 уже немає, найдавніша збережена — вдень 01-06.
+    for (const night of ['2026-01-05', '2026-01-06', '2026-01-07', '2026-01-08']) {
+      stream.run('s1', night, 'health', 'warning', `${night}T20:00:00.000Z`);
+    }
+    stream.run('s2', '2026-01-08', 'health', 'warning', '2026-01-08T20:00:00.000Z');
+    backup.run('2026-01-05', '2026-01-05T22:00:00.000Z', START);
+    backup.run('2026-01-07', '2026-01-07T22:00:00.000Z', START);
+    event('health', 'WARNING', '2026-01-06T20:00:00.000Z', quiet);
+    event('health', 'WARNING', '2026-01-07T20:00:00.000Z', quiet);
+    event('backup', 'ERROR', '2026-01-07T22:00:00.000Z', { status: 'FAILED', exitCode: 41 });
+    event('health', 'WARNING', '2026-01-08T20:00:00.000Z', { ...quiet, warnCount: 1 });
+    const events = db.prepare('SELECT * FROM events').all();
+
+    runMigrations(db);
+    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.prepare('SELECT server_id, night, attempts FROM night_recounts').all()).toEqual([
+      { server_id: 's1', night: '2026-01-07', attempts: 0 },
+      { server_id: 's1', night: '2026-01-08', attempts: 0 },
+    ]);
+    // Сама міграція ночей не змінює: доти їх видно, як були.
+    const store = new NightStore(db);
+    expect(store.streamNights('s1', '2026-01-07', '2026-01-07')[0].outcome).toBe('warning');
+    expect(new NightWriter(db).recount('2026-01-10T10:00:00.000Z')).toBe(2);
+    expect(store.streamNights('s1', '2026-01-01', '2026-02-01').map(({ night, outcome }) => [night, outcome])).toEqual([
+      ['2026-01-05', 'warning'], ['2026-01-06', 'warning'], ['2026-01-07', 'ok'], ['2026-01-08', 'warning'],
+    ]);
+    expect(store.streamNights('s2', '2026-01-08', '2026-01-08')[0].outcome).toBe('warning');
+    expect(store.backupNights('s1', '2026-01-01', '2026-02-01').map(({ night, outcome, reason, attempts }) => [night, outcome, reason, attempts])).toEqual([
+      ['2026-01-05', 'failed', 'архів не пройшов перевірку цілісності (код 41)', 1],
+      ['2026-01-07', 'failed', 'Копія не пройшла перевірку', 1],
+    ]);
+    expect(db.prepare('SELECT * FROM events').all()).toEqual(events);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  });
+
+  it('числа попереджень читаються за індексом без сортування, пошкоджене тіло не заважає', () => {
+    const db = openDb(':memory:');
+    db.exec(`
+      INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at) VALUES ('s1', '90000001', 'LIMS', 'SRV-01', 'approved', '2026-01-01T00:00:00.000Z');
+      INSERT INTO events (server_id, category, severity, payload, created_at, stream) VALUES
+        ('s1', 'health', 'WARNING', '{"details":{"logWarningCount":3}}', '2026-01-02T00:00:00.000Z', 'health'),
+        ('s1', 'health', 'WARNING', '{обірв', '2026-01-03T00:00:00.000Z', 'health'),
+        ('s1', 'health', 'WARNING', '{"details":{"logWarningCount":"9"}}', '2026-01-04T00:00:00.000Z', 'health'),
+        ('s1', 'health', 'WARNING', '{"details":{"logWarningCount":4}}', '2026-01-05T00:00:00.000Z', 'health');
+    `);
+    const prepare = vi.spyOn(db, 'prepare');
+    expect(new OperationsRepository(db).listHealthLogWarnings('s1', 52)).toEqual([4, 3]);
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${prepare.mock.calls[0][0]}`).all('s1', 52) as { detail: string }[];
+    expect(plan.map(({ detail }) => detail).join(' | ')).toMatch(/^SEARCH events USING INDEX idx_events_health_log \(server_id=\?\)$/);
   });
 });

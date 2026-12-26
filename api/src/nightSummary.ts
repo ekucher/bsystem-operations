@@ -151,9 +151,52 @@ export function summarizeBackup(event: {
 // попереднього результату не змінює.
 export const isSkippedRun = (payload: unknown): boolean => toLoosePayload(payload).details.exitCode === 20;
 
+// Перевірка стану, у якій усе пройдено, а WARNING і код 10 дали лише записи в
+// журналі сервера. Toolkit 5.3 надсилає так і постійні дрібниці, і справжню
+// причину (ремонту бази давно не було), тож за зростанням записів стежить
+// attention.ts. Бракує числа чи частини даних — подія не спокійна.
+export function isQuietHealth({ stream, severity, payload }: { stream: string; severity: string; payload: unknown }): boolean {
+  const { details } = toLoosePayload(payload);
+  const { stages, logWarningCount } = details;
+  return (
+    stream === 'health' &&
+    severity === 'WARNING' &&
+    details.exitCode === 10 &&
+    details.warnCount === 0 &&
+    details.errorCount === 0 &&
+    Number.isInteger(logWarningCount) &&
+    (logWarningCount as number) > 0 &&
+    details.toolIntegrityShouldBlock === false &&
+    details.truncated !== true &&
+    Array.isArray(stages) &&
+    stages.length > 0 &&
+    stages.every((stage) => (stage as { status?: unknown } | null)?.status === 'OK')
+  );
+}
+
+// Те саме правило для відбору подій у SQL. Збіг обох перевіряє
+// nightSummary.test.ts.
+export const QUIET_HEALTH_SQL = `(stream = 'health' AND severity = 'WARNING' AND CASE WHEN json_valid(payload) THEN
+  json_extract(payload, '$.details.exitCode') IS 10
+  AND json_extract(payload, '$.details.warnCount') IS 0
+  AND json_extract(payload, '$.details.errorCount') IS 0
+  AND json_type(payload, '$.details.logWarningCount') IS 'integer'
+  AND json_extract(payload, '$.details.logWarningCount') > 0
+  AND json_type(payload, '$.details.toolIntegrityShouldBlock') IS 'false'
+  AND json_type(payload, '$.details.truncated') IS NOT 'true'
+  AND json_type(payload, '$.details.stages') IS 'array'
+  AND json_array_length(payload, '$.details.stages') > 0
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(payload, '$.details.stages') AS stage
+    WHERE CASE WHEN stage.type = 'object' THEN json_extract(stage.value, '$.status') END IS NOT 'OK')
+  ELSE 0 END)`;
+
 // Результат обслуговування й перевірки стану визначає severity, яку Toolkit
 // виводить із коду завершення. Успіх із помилковим етапом успіхом не є.
-export function streamOutcome(severity: string, payload: unknown): RunOutcome {
+export function streamOutcome(stream: string, severity: string, payload: unknown): RunOutcome {
+  if (isQuietHealth({ stream, severity, payload })) {
+    return 'ok';
+  }
   if (severity !== 'SUCCESS') {
     return severity === 'WARNING' ? 'warning' : 'error';
   }
@@ -161,8 +204,16 @@ export function streamOutcome(severity: string, payload: unknown): RunOutcome {
   return stages.some(({ status }) => status === 'error') ? 'warning' : 'ok';
 }
 
+// Результат будь-якої події для людини.
+export function eventOutcome(event: { stream: EventStream; severity: string; payload: unknown; at: string }): RunOutcome | 'skipped' {
+  if (isSkippedRun(event.payload)) {
+    return 'skipped';
+  }
+  return isFailedCopy(summarizeBackup(event)?.outcome) ? 'error' : streamOutcome(event.stream, event.severity, event.payload);
+}
+
 // null — запуск пропущено.
-export function summarizeStreamNight(event: { severity: string; payload: unknown; at: string }): {
+export function summarizeStreamNight(event: { stream: string; severity: string; payload: unknown; at: string }): {
   night: string;
   outcome: RunOutcome;
   durationMs: number | null;
@@ -171,5 +222,5 @@ export function summarizeStreamNight(event: { severity: string; payload: unknown
     return null;
   }
   const durationMs = runDuration(toLoosePayload(event.payload).details);
-  return { night: nightOf(Date.parse(event.at) - (durationMs ?? 0)), outcome: streamOutcome(event.severity, event.payload), durationMs };
+  return { night: nightOf(Date.parse(event.at) - (durationMs ?? 0)), outcome: streamOutcome(event.stream, event.severity, event.payload), durationMs };
 }

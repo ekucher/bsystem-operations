@@ -2,6 +2,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Severity } from '../schemas.js';
 import { addApprovedServer, buildTestApp, createTestUser } from '../testUtils.js';
+import { QUIET_HEALTH_SQL } from '../nightSummary.js';
 
 // 14.01.2026, 09:00 за Києвом: остання ніч — 13→14.
 const NOW = '2026-01-14T07:00:00.000Z';
@@ -137,7 +138,7 @@ describe('огляд', () => {
     const { servers, summary } = await overview();
     const find = (id: string) => servers.find((s: { id: string }) => s.id === id);
     expect(find(bad)).toMatchObject({ failedNightsInRow: 3, since: 'ongoing', copies: { fresh: false } });
-    expect(find(bad).attention.map((r: { text: string }) => r.text)).toContain('3 ночі поспіль без копії: архів не пройшов перевірку цілісності (код 41)');
+    expect(find(bad).attention.map((r: { text: string }) => r.text)).toContain('3 ночі поспіль без копії: копія не пройшла перевірку');
     expect(find(back)).toMatchObject({ failedNightsInRow: 0, since: 'resolved', group: 'ok' });
     expect(summary.since).toEqual({ new: 0, ongoing: 1, resolved: 1 });
   });
@@ -269,7 +270,7 @@ describe('ночі', () => {
     expect([ok, bad, silent, office, fresh].map((id) => row(id).cells)).toEqual(['LO', 'PN', 'NN', 'NN', '-N']);
     expect(row(ok).results).toEqual({ backup: 'ok', offsite: 'error', maintenance: 'error', health: 'none' });
     // Прогін, пропущений через зайняте блокування, копії не дав.
-    expect((await get(`/servers/${bad}/nights`)).body.nights[0]).toMatchObject({ state: 'nodata', attempts: 0, reason: 'пропущено: уже працює інший екземпляр (код 20)' });
+    expect((await get(`/servers/${bad}/nights`)).body.nights[0]).toMatchObject({ state: 'nodata', attempts: 0, reason: 'Не запускалося: ще тривала інша робота BRAVO' });
     expect(row(office).results.backup).toBe('off');
     expect(body.stages.backup).toMatchObject({ total: 4, counts: { ok: 1, warning: 0, error: 1, none: 2, off: 1 }, servers: { ok: [ok], error: [bad], off: [office] } });
     expect(body.columns.map((c: { total: number }) => c.total)).toEqual([4, 5]);
@@ -365,8 +366,8 @@ describe('картка сервера', () => {
     expect(body).toMatchObject({
       passport: null, latestNight: '2026-01-13', eventsNext: null,
       lastBackup: { outcome: 'ok', generationId: '20260112_230000', startedAt: '2026-01-12T21:00:00.000Z', sftp: 'ok', smb: 'off', stages: [{ status: 'ok' }, { status: 'ok' }, { name: 'SFTP: резервні копії' }] },
-      lastAttempt: { outcome: 'failed', reasons: ['архів не пройшов перевірку цілісності (код 41)'] },
-      lastMaintenance: { outcome: 'error', reasons: ['Реставрація моделі: код 2'] },
+      lastAttempt: { outcome: 'failed', reasons: ['Копія не пройшла перевірку'] },
+      lastMaintenance: { outcome: 'error', reasons: ['Ремонт бази не завершено'] },
       lastMaintenanceOk: { outcome: 'ok', finishedAt: '2026-01-12T23:30:00.000Z' },
     });
     expect(body.nights).toHaveLength(30);
@@ -412,6 +413,79 @@ describe('картка сервера', () => {
     expect(await total('from=2026-01-13&to=2026-01-13')).toBe(8);
     expect(await total('from=2026-01-01&to=2026-01-12')).toBe(0);
     expect((await get("/events?before=2026-01-13' OR 1=1_1")).status).toBe(400);
+  });
+
+  describe('спокійна перевірка стану', () => {
+    const quiet = (logWarningCount: number) => ({
+      stages: [stage('Керовані служби', 'OK'), stage('NAS/SMB', 'OK')], exitCode: 10, okCount: 2, warnCount: 0, errorCount: 0, logWarningCount, toolIntegrityShouldBlock: false,
+    });
+    // Кожні 4 години, остання — за годину до NOW.
+    const checks = (id: string, counts: number[], send: Awaited<ReturnType<typeof setup>>['event']) =>
+      counts.forEach((n, i) => send(id, 'health', 'WARNING', new Date(Date.parse(NOW) - (1 + 4 * (counts.length - 1 - i)) * 3_600_000).toISOString(), quiet(n)));
+
+    it('сервер — «Гаразд», зі словами для картки, огляду, розкладу й подій', async () => {
+      const { add, backup, healthy, event, get, overview } = await setup();
+      const id = add();
+      healthy(id);
+      backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, SFTP_OK]);
+      checks(id, [3, 3, 3], event);
+      const [server] = (await overview()).servers;
+      expect(server).toMatchObject({ group: 'ok', attention: [], lastHealth: { outcome: 'ok', passed: 2, total: 2, logWarnings: 3, usualLogWarnings: 3 } });
+      expect((await get(`/servers/${id}`)).body.nights.at(-1)).toMatchObject({ health: 'ok' });
+      expect((await get(`/servers/${id}/runs?days=1`)).body.runs[0]).toMatchObject({ task: 'HEALTH', result: 'ok', text: 'Пройдено 2 з 2. У журналі попереджень: 3' });
+      const { events } = (await get(`/servers/${id}/events?kind=health&limit=1`)).body;
+      expect(events[0]).toMatchObject({ severity: 'WARNING', outcome: 'ok', title: 'Пройдено 2 з 2. У журналі попереджень: 3', reasons: [] });
+    });
+
+    it('записів побільшало двічі поспіль — «Переглянути»', async () => {
+      const { add, backup, healthy, event, overview } = await setup();
+      const id = add();
+      healthy(id);
+      backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, SFTP_OK]);
+      checks(id, [3, 3, 3, 4], event);
+      expect((await overview()).servers[0]).toMatchObject({ group: 'ok', lastHealth: { logWarnings: 4, usualLogWarnings: 3 } });
+      event(id, 'health', 'WARNING', '2026-01-14T06:30:00.000Z', quiet(4));
+      expect((await overview()).servers[0]).toMatchObject({ group: 'review', attention: [{ key: 'health:log', level: 'warning', text: 'У журналі сервера стало більше попереджень: 4, зазвичай 3' }] });
+    });
+
+    it('відбір «з проблемами»: без спокійних, сторінки повні', async () => {
+      const { add, event, get } = await setup();
+      const id = add();
+      for (let i = 0; i < 12; i += 1) {
+        const at = new Date(Date.parse('2026-01-13T10:00:00.000Z') + i * 60_000).toISOString();
+        event(id, 'health', 'WARNING', at, i % 4 === 0 ? { ...quiet(3), warnCount: 1 } : quiet(3));
+      }
+      for (const path of [`/servers/${id}/events`, '/events']) {
+        const first = (await get(`${path}?result=bad&limit=2`)).body;
+        expect(first.events.map((e: { id: number }) => e.id)).toEqual([9, 5]);
+        expect((await get(`${path}?result=bad&limit=2&before=${first.next}`)).body).toMatchObject({ events: [{ id: 1 }], next: null });
+      }
+      expect((await get('/events')).body.events).toHaveLength(12);
+    });
+
+    it('відбір іде індексом за часом і не сортує', async () => {
+      const { db } = await setup();
+      for (const [index, where] of [['idx_events_time', 'server_id IN (SELECT value FROM json_each(?))'], ['idx_events_server_time', 'server_id = ?']]) {
+        const plan = (db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM events INDEXED BY ${index} WHERE ${where} AND severity <> 'SUCCESS' AND NOT ${QUIET_HEALTH_SQL}
+          ORDER BY COALESCE(occurred_at, created_at) DESC, id DESC LIMIT 51`).all('x') as { detail: string }[]).map(({ detail }) => detail).join(' | ');
+        expect(plan).toContain(index);
+        expect(plan).not.toContain('TEMP B-TREE');
+      }
+    });
+  });
+
+  it('«Взяти в роботу» зі старої версії діє й за нових текстів', async () => {
+    const { add, backup, healthy, event, send, overview } = await setup();
+    const id = add();
+    healthy(id);
+    backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, SFTP_OK]);
+    event(id, 'maintenance', 'ERROR', '2026-01-14T00:30:00.000Z', { exitCode: 60, stages: [stage('Перевірка розмірів .md', 'FAIL')] });
+    // Ключ, який бачила людина у версії 1.1.0-dev.1.
+    await send('put', `/servers/${id}/acknowledgement`, { problemKeys: ['maintenance:Перевірка розмірів .md'], until: '2026-01-15T06:00:00.000Z' });
+    expect((await overview()).servers[0]).toMatchObject({
+      attention: [{ key: 'maintenance:Перевірка розмірів .md', text: 'Обслуговування: файл бази завеликий', action: expect.stringContaining('Файл не видаляйте'), tech: expect.stringContaining('.md') }],
+      acknowledgement: { active: true, newProblemKeys: [] },
+    });
   });
 
   it('служби: зміни стану, вимкнена навмисно, старі дані — невідомо', async () => {
@@ -485,7 +559,7 @@ describe('картка сервера', () => {
     fail('13');
     const { body } = await get(`/servers/${id}/history`);
     expect(body.entries.map((e: { kind: string }) => e.kind)).toEqual(['problem_started', 'problem_ended', 'note', 'problem_started']);
-    expect(body.pastCase).toEqual({ from: '2026-01-05', to: '2026-01-06', nights: 2, reason: 'архів не пройшов перевірку цілісності (код 41)', note: 'Замінили диск' });
+    expect(body.pastCase).toEqual({ from: '2026-01-05', to: '2026-01-06', nights: 2, reason: 'Копія не пройшла перевірку', note: 'Замінили диск' });
     expect((await send('post', `/servers/${id}/notes`, { text: ' ' })).status).toBe(400);
   });
 });

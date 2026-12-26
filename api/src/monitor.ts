@@ -1,7 +1,8 @@
-import { acknowledgementState, attentionReasons, criticalKeys, groupOf, type AttentionInput } from './attention.js';
+import { acknowledgementState, attentionReasons, criticalKeys, groupOf, healthLog, USUAL_LOG_CHECKS, type AttentionInput } from './attention.js';
 import { CaseStore, type AcknowledgementRecord } from './cases.js';
 import type { AppConfig } from './config.js';
 import type { Db } from './db.js';
+import { healthCount, lowerFirst } from './eventText.js';
 import { firstExpectedNight, fleetNights, nightsOf, resolvePeriod, type Period } from './fleetNights.js';
 import { InstitutionStore } from './institutions.js';
 import { addDays, isNightAwaited, latestNight } from './kyivTime.js';
@@ -16,6 +17,7 @@ import type {
   FleetNightsView,
   FleetSummary,
   Group,
+  HealthSummary,
   MaintenanceSummary,
   NightCell,
   RecoveryView,
@@ -23,7 +25,7 @@ import type {
   TagView,
 } from './monitorViews.js';
 import { NightStore, type BackupNightRow, type CopyTotals } from './nightStore.js';
-import { isCompleteCopy, isFailedCopy, isSkippedRun, summarizeBackup, type BackupRun } from './nightSummary.js';
+import { isCompleteCopy, isFailedCopy, isQuietHealth, isSkippedRun, streamOutcome, summarizeBackup, type BackupRun } from './nightSummary.js';
 import { toPublicServer, type OperationsRepository, type PublicServer, type ServerRow } from './repository.js';
 import { NIGHTS_LIMIT, type AcknowledgementRequest, type EventPageQuery, type FleetEventsQuery, type PeriodQuery } from './schemas.js';
 import { periodRange, ServerActivity, summarizeMaintenance, type TimeRange } from './serverActivity.js';
@@ -69,6 +71,7 @@ export interface MonitoredServer extends PublicServer {
   copies: CopiesView;
   failedNightsInRow: number;
   maintenance: MaintenanceSummary | null;
+  lastHealth: HealthSummary | null;
   contact: ContactView | null;
   tags: TagView[];
   // Диски, Windows, IP, конфігурація, розклад: BRAVO-Toolkit їх ще не надсилає.
@@ -165,6 +168,31 @@ export class Monitor {
       : null;
   }
 
+  // growing — записів у журналі побільшало. Рахується лише для спокійної
+  // перевірки: решту й так видно.
+  private healthOf(serverId: string, entry: LatestCategoryStatus | undefined): { summary: HealthSummary | null; growing: AttentionInput['growingLog'] } {
+    const count = entry && healthCount(entry.payload);
+    if (!entry || !count) {
+      return { summary: null, growing: null };
+    }
+    const quiet = isQuietHealth({ stream: 'health', ...entry });
+    const { usual, growing } = quiet
+      ? healthLog(this.repository.listHealthLogWarnings(serverId, USUAL_LOG_CHECKS + 2))
+      : { usual: null, growing: false };
+    const { passed, total, logWarnings } = count;
+    return {
+      summary: {
+        at: entry.occurredAt,
+        outcome: streamOutcome('health', entry.severity, entry.payload),
+        passed,
+        total,
+        logWarnings,
+        usualLogWarnings: usual,
+      },
+      growing: growing ? { passed, now: logWarnings!, usual: usual! } : null,
+    };
+  }
+
   // Критичні проблеми добу тому. Те саме правило, але на тодішніх даних;
   // невідоме (наприклад, короткий обрив зв'язку) проблемою не вважається.
   private criticalBefore(server: ServerRow, latest: Latest, totals: CopyTotals | undefined, then: Date): string[] {
@@ -224,6 +252,7 @@ export class Monitor {
       const failedNightsInRow = failedInRow(nights, now);
       const services = this.servicesOf(server.id, latest.health);
       const { state, unrecognizedBackup } = this.recognized(server.id, latest);
+      const health = this.healthOf(server.id, state.health);
       const attention = attentionReasons(
         {
           ...local,
@@ -235,6 +264,7 @@ export class Monitor {
           unrecognizedBackup,
           failedNightsInRow,
           fewerParts: fewerParts(nights, total),
+          growingLog: health.growing,
         },
         now,
       );
@@ -261,6 +291,7 @@ export class Monitor {
         },
         failedNightsInRow,
         maintenance: state.maintenance ? summarizeMaintenance(state.maintenance) : null,
+        lastHealth: health.summary,
         contact: contacts.get(server.institution_code) ?? null,
         tags: tags.get(server.institution_code) ?? [],
         passport: null,
@@ -545,13 +576,16 @@ function commonCauses(approved: MonitoredServer[], now: Date): CommonCause[] {
     const base = reporting.filter(({ copies }) => copies[place].state !== 'off');
     return { ...cause, base, found: base.filter(has(cause.key)) };
   });
-  const byReason = new Map<string, MonitoredServer[]>();
+  // За ключем, а не за текстом: у тексті буває кількість ночей.
+  const byReason = new Map<string, { text: string; found: MonitoredServer[] }>();
   for (const server of reporting.filter(has('backup:failed'))) {
-    const reason = server.attention.find(({ key }) => key.startsWith('backup:failed'))!.text.replace(/^[^:]*: /, '');
-    byReason.set(reason, [...(byReason.get(reason) ?? []), server]);
+    const { key, text } = server.attention.find((reason) => reason.key.startsWith('backup:failed'))!;
+    const same = byReason.get(key) ?? { text: lowerFirst(text.replace(/^(Резервна копія|\d+ \S+ поспіль без копії): /, '')), found: [] };
+    same.found.push(server);
+    byReason.set(key, same);
   }
-  for (const [reason, found] of byReason) {
-    candidates.push({ key: 'backup:failed', title: `Копію не створено (${reason})`, base: reporting, found, sameHealth: 'health:Локальні резервні копії' });
+  for (const { text, found } of byReason.values()) {
+    candidates.push({ key: 'backup:failed', title: `Копію не створено (${text})`, base: reporting, found, sameHealth: 'health:Локальні резервні копії' });
   }
   return candidates
     .filter(({ base, found }) => found.length >= CAUSE_MIN && found.length >= CAUSE_SHARE * base.length)

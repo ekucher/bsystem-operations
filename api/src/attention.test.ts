@@ -3,8 +3,6 @@ import { acknowledgementState, attentionReasons, compareByAttention, criticalKey
 import { describeProblems } from './eventText.js';
 import type { LatestCategoryStatus } from './serverStatus.js';
 
-// Очікування перенесено з ui/src/problems.test.ts без змін; ключ і час —
-// нові поля, їх перевірено окремо нижче.
 type ServerSummary = AttentionInput & { hostname: string };
 type ServiceStatusEntry = { name: string; status: string; startMode?: string };
 const reasonsOf = (s: AttentionInput) => attentionReasons(s).map(({ level, text }) => ({ level, text }));
@@ -36,29 +34,29 @@ describe('describeProblems: форми details, які надсилає BRAVO-To
           { name: 'Очищення', status: 'WARNING', details: 'дрібниця' },
         ],
       },
-    })).toEqual(['DATA: на диску немає місця', 'SFTP: немає з’єднання']);
+    })).toEqual(['Резервну копію DATA не створено', 'Крок „SFTP“: збій']);
   });
 
   it('Maintenance: власний словник статусів FAIL/WARN', () => {
     expect(describeProblems({
       message: 'Обслуговування завершено: ERROR',
       details: { stages: [{ name: 'Реставрація моделі', status: 'FAIL', details: null }, { name: 'Trace', status: 'OK' }] },
-    })).toEqual(['Реставрація моделі: помилка']);
+    })).toEqual(['Ремонт бази не завершено']);
   });
 
   it('рання зупинка: зрозуміла назва коду завершення', () => {
     expect(describeProblems({ message: 'x', details: { earlyTermination: true, exitCode: 31 } }))
-      .toEqual(['недоступні облікові дані (код 31)']);
+      .toEqual(['Немає збереженого пароля']);
   });
 
   it('вільне місце, синхронізація BAZA, недоступний шлях', () => {
-    expect(describeProblems({ message: 'x', details: { problems: ['диск D: 3 ГБ'] } })).toEqual(['диск D: 3 ГБ']);
+    expect(describeProblems({ message: 'x', details: { problems: ['диск D: 3 ГБ'] } })).toEqual(['Замало місця на диску']);
     expect(describeProblems({
       message: 'x',
       details: { components: { BAZA_APP: { success: false, status: 'MUTATION_VIOLATION', error: '' }, BAZA_WWW: { success: true } } },
-    })).toEqual(['BAZA_APP: MUTATION_VIOLATION']);
+    })).toEqual(['Резервну копію BAZA не передано на SFTP']);
     expect(describeProblems({ message: 'x', details: { failedPath: 'D:\\LOGS', isPrivilegeFailure: true } }))
-      .toEqual(['Немає прав на D:\\LOGS']);
+      .toEqual(['Немає прав на каталог']);
   });
 
   it('без деталей — текст події без англійських слів', () => {
@@ -83,7 +81,7 @@ describe('словник на екрані', () => {
 
   it('тексти деталей події показуються без службових слів, сирі дані не змінюються', () => {
     const payload = { message: 'x', details: { stages: [{ name: 'Post-backup Health', status: 'ERROR', details: null }] } };
-    expect(describeProblems(payload)).toEqual(['Перевірка стану після копіювання: помилка']);
+    expect(describeProblems(payload)).toEqual(['Готову копію не підтверджено']);
     expect(payload.details.stages[0].name).toBe('Post-backup Health');
   });
 });
@@ -116,7 +114,7 @@ describe('порядок серверів', () => {
 
   it('щойно підтверджений сервер без жодного сигналу не виглядає справним', () => {
     const reasons = reasonsOf(server({ last_seen_at: null, last_backup_ok_at: null }));
-    expect(reasons).toEqual([{ level: 'warning', text: 'Підтверджено, чекаємо на перший сигнал агента' }]);
+    expect(reasons).toEqual([{ level: 'warning', text: 'Сервер підтверджено, чекаємо від нього першого сигналу' }]);
   });
 
   it('зупинена служба — тривога, навмисно вимкнена — ні, без типу запуску — попередження', () => {
@@ -134,9 +132,9 @@ describe('порядок серверів', () => {
   it('ключ, який агент не забрав: у межах вікна чекаємо, далі потрібна перевидача', () => {
     const waiting = reasonsOf(server({ last_seen_at: null, key_issue_until: '2999-01-01T00:00:00.000Z' }));
     expect(waiting).toHaveLength(1);
-    expect(waiting[0].text).toContain('Чекаємо, поки агент забере ключ');
+    expect(waiting[0].text).toContain('Сервер ще не отримав новий ключ');
     expect(reasonsOf(server({ key_issue_until: AT }))).toEqual([
-      { level: 'critical', text: 'Агент не забрав ключ вчасно: перевидайте ключ' },
+      { level: 'critical', text: 'Сервер вчасно не забрав новий ключ: перевидайте ключ' },
     ]);
   });
 
@@ -227,8 +225,8 @@ describe('монітор 1.1', () => {
 
   it('кілька ночей поспіль без копії', () => {
     const failed = { latestByCategory: backup({ status: 'FAILED', exitCode: 41 }) };
-    expect(text({ ...failed, failedNightsInRow: 1 })).toEqual(['Резервна копія: архів не пройшов перевірку цілісності (код 41)']);
-    expect(text({ ...failed, failedNightsInRow: 3 })).toEqual(['3 ночі поспіль без копії: архів не пройшов перевірку цілісності (код 41)']);
+    expect(text({ ...failed, failedNightsInRow: 1 })).toEqual(['Резервна копія: копія не пройшла перевірку']);
+    expect(text({ ...failed, failedNightsInRow: 3 })).toEqual(['3 ночі поспіль без копії: копія не пройшла перевірку']);
     expect(keys({ ...failed, failedNightsInRow: 3 })).toEqual(['backup:failed:код 41 critical']);
   });
 
@@ -243,7 +241,7 @@ describe('монітор 1.1', () => {
     const stages = [stage('SFTP: резервні копії', 'OK'), stage('SFTP: BAZA_APP', 'ERROR'), stage('Копіювання архівів на NAS/SMB', 'ERROR')];
     const both = { latestByCategory: backup({ status: 'COMPLETE', exitCode: 50, stages }) };
     expect(keys(both)).toEqual(['offsite:smb critical', 'backup:SFTP: BAZA_APP critical']);
-    expect(text(both)[1]).toBe('Резервна копія: SFTP: BAZA_APP: помилка');
+    expect(text(both)[1]).toBe('Резервну копію BAZA не передано на SFTP');
   });
 
   it('ключ називає етап, компонент або код і не залежить від чисел у тексті', () => {

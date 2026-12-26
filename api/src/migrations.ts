@@ -589,6 +589,33 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 19,
+    description: 'Перерахунок ночей: спокійна перевірка стану — успіх, причини простими словами',
+    up: (db) => {
+      // Лише черга: самі ночі частинами перерахує NightWriter.recount. Без тих,
+      // події яких уже могли видалити: збереженого підсумку не було б з чого
+      // відновити. Подія надходить після початку своєї ночі, тож ночі, пізніші
+      // за день найдавнішої події сервера, мають усі свої події.
+      db.exec(`
+        INSERT OR IGNORE INTO night_recounts (server_id, night)
+        SELECT changed.server_id, changed.night FROM (
+          SELECT server_id, night FROM stream_nights WHERE stream = 'health' AND outcome = 'warning'
+          UNION SELECT server_id, night FROM backup_nights WHERE reason IS NOT NULL
+        ) AS changed
+        JOIN (SELECT id, (SELECT MIN(created_at) FROM events WHERE server_id = servers.id) AS oldest FROM servers) AS kept
+          ON kept.id = changed.server_id
+        WHERE changed.night > substr(kept.oldest, 1, 10);
+
+        -- Записи в журналі останніх перевірок (listHealthLogWarnings) — з самого
+        -- індексу: огляд читає їх для кожного сервера.
+        CREATE INDEX idx_events_health_log ON events (
+          server_id, COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC,
+          CASE WHEN json_valid(payload) THEN json_extract(payload, '$.details.logWarningCount') END
+        ) WHERE stream = 'health';
+      `);
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

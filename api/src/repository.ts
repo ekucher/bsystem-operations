@@ -1,3 +1,4 @@
+import type { Statement } from 'better-sqlite3';
 import type { AlertChannel, Destination } from './alertChannels.js';
 import { assertWritable, type Db } from './db.js';
 import { compactPayload, MAX_PAYLOAD_BYTES } from './eventPayload.js';
@@ -664,6 +665,24 @@ export class OperationsRepository {
          ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC LIMIT ?`,
       )
       .all(serverId, stream, before, limit) as EventRow[];
+  }
+
+  private healthLogWarnings: Statement | undefined;
+
+  // Скільки попереджень лишили в журналі останні перевірки стану, найновіша
+  // перша. Подій без цього числа тут немає.
+  listHealthLogWarnings(serverId: string, limit: number): number[] {
+    // Огляд питає про кожен сервер: запит готується один раз.
+    this.healthLogWarnings ??= this.db
+      .prepare(
+        `SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.details.logWarningCount') END
+         FROM events INDEXED BY idx_events_health_log WHERE server_id = ? AND stream = 'health'
+         ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC LIMIT ?`,
+      )
+      .pluck();
+    return this.healthLogWarnings
+      .all(serverId, limit)
+      .filter((logged): logged is number => Number.isInteger(logged));
   }
 
   // Остання Health-подія зі знімком служб: подія «недоступне середовище»

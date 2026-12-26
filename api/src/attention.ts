@@ -1,6 +1,17 @@
-import { describeProblems, plural, problemCauses, rawStages, stageCause, toLoosePayload, type ProblemCause } from './eventText.js';
+import {
+  CHECK_SERVICES,
+  CHECK_SFTP,
+  CHECK_SMB,
+  lowerFirst,
+  plural,
+  problemCauses,
+  rawStages,
+  stageCause,
+  toLoosePayload,
+  type ProblemCause,
+} from './eventText.js';
 import { shortKyivTime } from './kyivTime.js';
-import type { AcknowledgementView, AttentionReason, CopyState, Group, ServiceState } from './monitorViews.js';
+import type { AcknowledgementView, AttentionReason, CopyState, Group, RunOutcome, ServiceState } from './monitorViews.js';
 import { isFailedCopy, isOffsiteCopyStage, streamOutcome, summarizeBackup } from './nightSummary.js';
 import type { LatestCategoryStatus } from './serverStatus.js';
 
@@ -24,15 +35,33 @@ export interface AttentionInput {
   failedNightsInRow?: number;
   // Частин копії стало менше, ніж було звично.
   fewerParts?: { since: string; now: number; was: number } | null;
+  // Дві останні перевірки стану поспіль лишили в журналі більше попереджень,
+  // ніж звично.
+  growingLog?: { passed: number; now: number; usual: number } | null;
 }
 
 const NAMES = {
   backup: 'Резервна копія',
   maintenance: 'Обслуговування',
   health: 'Перевірка стану',
-  bazaSync: 'Синхронізація BAZA',
+  bazaSync: 'Резервна копія BAZA',
 } as const;
 type StateKey = keyof typeof NAMES;
+
+const outcomeOf = (key: StateKey, { severity, payload }: LatestCategoryStatus): RunOutcome =>
+  streamOutcome(key === 'bazaSync' ? 'baza_sync' : key, severity, payload);
+
+// Скільки попередніх перевірок стану (близько тижня) показують, що звично.
+export const USUAL_LOG_CHECKS = 50;
+
+// logged — записи в журналі останніх перевірок, найновіша перша. Одна перевірка
+// з більшим числом ще нічого не каже, дві поспіль — причина глянути. Постійна
+// причина за тиждень сама стає звичною: змісту записів Toolkit не надсилає.
+export function healthLog(logged: number[]): { usual: number | null; growing: boolean } {
+  const [last, previous, ...before] = logged;
+  const usual = before.length > 0 ? Math.min(...before) : null;
+  return { usual, growing: usual !== null && last > usual && previous > usual };
+}
 
 export function serviceState(service: { status?: unknown; startMode?: unknown }): ServiceState {
   if (service.status === 'running') {
@@ -60,36 +89,43 @@ function serviceReasons(services: AttentionInput['services']): AttentionReason[]
         key: `service:${service.name}`,
         level: known ? 'critical' : 'warning',
         text: `Служба ${service.name}: ${text}`,
+        action: CHECK_SERVICES,
         at: services!.reportedAt,
       },
     ];
   });
 }
 
-const summary = (name: string, problems: string[]): string =>
-  `${name}: ${problems[0]}${problems.length > 1 ? ` (і ще ${problems.length - 1})` : ''}`;
+// Причина, що сама називає резервну копію, назви не потребує.
+const summary = (name: string, [first, ...rest]: ProblemCause[]): string =>
+  `${first.text.startsWith('Резервн') && name.startsWith('Резервн') ? first.text : `${name}: ${lowerFirst(first.text)}`}${rest.length > 0 ? ` (і ще ${rest.length})` : ''}`;
+
+const explained = (causes: ProblemCause[]): Pick<AttentionReason, 'meaning' | 'action' | 'tech'> => {
+  const [{ meaning, action }] = causes;
+  const tech = causes.map((cause) => cause.tech).filter(Boolean).join('; ');
+  return { ...(meaning && { meaning }), ...(action && { action }), ...(tech && { tech }) };
+};
 
 // Окремий рядок і ключ на кожну причину: нова не має ховатися за вже взятою
 // в роботу. headline стоїть перед першою.
 function causeReasons(prefix: string, name: string, entry: LatestCategoryStatus, causes: ProblemCause[], headline = name): AttentionReason[] {
-  const byCode = new Map<string, string[]>();
-  for (const { code, text } of causes) {
-    byCode.set(code, [...(byCode.get(code) ?? []), text]);
+  const byCode = new Map<string, ProblemCause[]>();
+  for (const cause of causes) {
+    byCode.set(cause.code, [...(byCode.get(cause.code) ?? []), cause]);
   }
-  return [...byCode].map(([code, texts], i) => ({
+  return [...byCode].map(([code, same], i) => ({
     key: `${prefix}:${code}`,
     level: 'critical',
-    text: summary(i === 0 ? headline : name, texts),
+    text: summary(i === 0 ? headline : name, same),
+    ...explained(same),
     at: entry.occurredAt,
   }));
 }
 
-const warningReason = (prefix: string, name: string, entry: LatestCategoryStatus): AttentionReason => ({
-  key: `${prefix}:last`,
-  level: 'warning',
-  text: summary(name, describeProblems(entry.payload)),
-  at: entry.occurredAt,
-});
+function warningReason(prefix: string, name: string, entry: LatestCategoryStatus): AttentionReason {
+  const causes = problemCauses(entry.payload);
+  return { key: `${prefix}:last`, level: 'warning', text: summary(name, causes), ...explained(causes), at: entry.occurredAt };
+}
 
 function backupReasons(entry: LatestCategoryStatus, failedNights: number): AttentionReason[] {
   const { severity, payload, occurredAt: at } = entry;
@@ -97,20 +133,23 @@ function backupReasons(entry: LatestCategoryStatus, failedNights: number): Atten
   if (run?.outcome === 'local_only') {
     const kept = (state: CopyState): boolean => state === 'ok' || state === 'warning';
     const reasons: AttentionReason[] = [];
+    const failedStages = (rawStages(toLoosePayload(payload).details) ?? []).filter(({ status: result }) => result === 'error');
+    const placeTech = (place: 'SFTP' | 'SMB'): Pick<AttentionReason, 'tech'> => {
+      const stage = failedStages.find(({ name }) => isOffsiteCopyStage(name) && name.startsWith('SFTP') === (place === 'SFTP'));
+      return stage ? { tech: stageCause(stage).tech } : {};
+    };
     if (run.sftp === 'failed') {
       const text = kept(run.smb) ? 'SFTP не прийняв копію, у мережевій папці вона є' : 'Копія лише на сервері: SFTP її не прийняв';
-      reasons.push({ key: 'offsite:sftp', level: 'critical', text, at });
+      reasons.push({ key: 'offsite:sftp', level: 'critical', text, action: CHECK_SFTP, ...placeTech('SFTP'), at });
     }
     if (run.smb === 'failed') {
       const text = kept(run.sftp)
         ? 'Мережева папка не прийняла копію, на SFTP вона є'
         : 'Копія лише на сервері: мережева папка її не прийняла';
-      reasons.push({ key: 'offsite:smb', level: 'critical', text, at });
+      reasons.push({ key: 'offsite:smb', level: 'critical', text, action: CHECK_SMB, ...placeTech('SMB'), at });
     }
     // Решта помилок того самого прогону.
-    const others = (rawStages(toLoosePayload(payload).details) ?? [])
-      .filter(({ name, status }) => status === 'error' && !isOffsiteCopyStage(name))
-      .map(stageCause);
+    const others = failedStages.filter(({ name }) => !isOffsiteCopyStage(name)).map(stageCause);
     return [...reasons, ...causeReasons('backup', NAMES.backup, entry, others)];
   }
   // Невдала копія критична, навіть якщо подію позначено лише попередженням.
@@ -175,18 +214,18 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
     reasons.push({
       key: 'offline',
       level: 'critical',
-      text: server.last_seen_at ? `Немає зв'язку з ${time(server.last_seen_at)}` : "Агент ще жодного разу не вийшов на зв'язок",
+      text: server.last_seen_at ? `Немає зв'язку з ${time(server.last_seen_at)}` : "Сервер ще жодного разу не вийшов на зв'язок",
       at: server.last_seen_at,
     });
   } else if (!server.last_seen_at && !server.key_issue_until) {
-    reasons.push({ key: 'first-signal', level: 'warning', text: 'Підтверджено, чекаємо на перший сигнал агента', at: null });
+    reasons.push({ key: 'first-signal', level: 'warning', text: 'Сервер підтверджено, чекаємо від нього першого сигналу', at: null });
   }
   if (server.key_issue_until) {
     const until = server.key_issue_until;
     reasons.push(
       Date.parse(until) > now.getTime()
-        ? { key: 'key:waiting', level: 'warning', text: `Чекаємо, поки агент забере ключ (до ${time(until)})`, at: until }
-        : { key: 'key:expired', level: 'critical', text: 'Агент не забрав ключ вчасно: перевидайте ключ', at: until },
+        ? { key: 'key:waiting', level: 'warning', text: `Сервер ще не отримав новий ключ. Він забере його сам до ${time(until)}, робити нічого не треба`, at: until }
+        : { key: 'key:expired', level: 'critical', text: 'Сервер вчасно не забрав новий ключ: перевидайте ключ', at: until },
     );
   }
   if (server.backupOverdue) {
@@ -205,7 +244,7 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
   reasons.push(...services);
   const problem = (key: StateKey): LatestCategoryStatus | null => {
     const entry = server.latestByCategory[key];
-    if (!entry || entry.severity !== 'SUCCESS') {
+    if (!entry || (entry.severity !== 'SUCCESS' && outcomeOf(key, entry) !== 'ok')) {
       return entry ?? null;
     }
     // Копії немає, хоч подію й названо успішною.
@@ -213,7 +252,7 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
       return entry;
     }
     // Успіх із помилковим етапом.
-    return key !== 'backup' && streamOutcome(entry.severity, entry.payload) === 'warning' ? { ...entry, severity: 'WARNING' } : null;
+    return key !== 'backup' && outcomeOf(key, entry) === 'warning' ? { ...entry, severity: 'WARNING' } : null;
   };
   const backup = problem('backup');
   if (backup) {
@@ -231,6 +270,17 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
     // Зупинену службу вже названо поіменно.
     const named = services.some(({ level }) => level === 'critical');
     reasons.push(...streamReasons('health', NAMES.health, health).filter(({ key }) => !(named && key === 'health:Керовані служби')));
+  }
+  if (server.growingLog) {
+    const { passed, now: logged, usual } = server.growingLog;
+    reasons.push({
+      key: 'health:log',
+      level: 'warning',
+      text: `У журналі сервера стало більше попереджень: ${logged}, ${usual === 0 ? 'зазвичай їх немає' : `зазвичай ${usual}`}`,
+      meaning: `Усі ${plural(passed, 'перевірку', 'перевірки', 'перевірок')} пройдено. Що саме записано, Монітор не знає.`,
+      action: 'Сьогодні перегляньте на сервері останній журнал перевірки стану.',
+      at: server.latestByCategory.health?.occurredAt ?? null,
+    });
   }
   const baza = problem('bazaSync');
   if (baza) {

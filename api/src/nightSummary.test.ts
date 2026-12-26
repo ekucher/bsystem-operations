@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
+import { healthLog } from './attention.js';
 import { classifyEvent } from './eventStream.js';
 import { addDays, isNightAwaited, kyivWall, kyivWallToMs, latestNight, nightOf, nightStartMs } from './kyivTime.js';
-import { summarizeBackup } from './nightSummary.js';
+import { isQuietHealth, QUIET_HEALTH_SQL, summarizeBackup } from './nightSummary.js';
 import { NightStore, NightWriter } from './nightStore.js';
 import type { Severity } from './schemas.js';
 import { addApprovedServer, buildTestApp } from './testUtils.js';
@@ -60,12 +61,12 @@ describe('результат копії', () => {
       return summarizeBackup({ stream: classifyEvent(category, severity, payload), severity, payload, at: '2026-01-02T00:30:00.000Z' });
     };
     expect(event('event-backup')).toMatchObject({ night: '2026-01-01', outcome: 'ok', startedAt: '2026-01-01T21:00:00.000Z', published: 3, enabled: 3 });
-    expect(event('event-backup-early-exit')).toMatchObject({ outcome: 'failed', reason: 'недоступні облікові дані (код 31)', sftp: 'unknown' });
+    expect(event('event-backup-early-exit')).toMatchObject({ outcome: 'failed', reason: 'Немає збереженого пароля', sftp: 'unknown' });
     expect(event('event-baza-sync')).toBeNull();
   });
   it('COMPLETE зі збоєм SFTP чи SMB — лише на сервері', () => {
     expect(summary(complete([...BASE, stage('SFTP: резервні копії', 'ERROR', 'немає з’єднання')], { exitCode: 50 }), 'ERROR'))
-      .toMatchObject({ outcome: 'local_only', sftp: 'failed', smb: 'off', reason: 'SFTP: резервні копії: немає з’єднання' });
+      .toMatchObject({ outcome: 'local_only', sftp: 'failed', smb: 'off', reason: 'Збій копії на SFTP' });
     expect(summary(complete([...BASE, stage('SFTP: резервні копії', 'OK'), stage('Копіювання архівів на NAS/SMB', 'ERROR')], { exitCode: 51 }), 'ERROR'))
       .toMatchObject({ outcome: 'local_only', sftp: 'ok', smb: 'failed' });
     expect(summary(complete([], { exitCode: 50 }), 'ERROR')).toMatchObject({ outcome: 'local_only', sftp: 'failed' });
@@ -242,5 +243,68 @@ describe('добова таблиця', () => {
     const { send, db } = setup();
     send(FAILED, 'ERROR', '2026-01-13T21:05:00.000Z');
     expect(db.prepare('SELECT COUNT(*) AS n FROM notifications').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('спокійна перевірка стану', () => {
+  const OK = [stage('Керовані служби', 'OK'), stage('Локальні резервні копії', 'OK')];
+  // Подія Toolkit 5.3.0-rc.7 без знайдених проблем і з записами в журналі.
+  const QUIET = { stages: OK, exitCode: 10, okCount: 2, warnCount: 0, errorCount: 0, logWarningCount: 3, durationMs: 42_000, toolIntegrityShouldBlock: false };
+  const without = (key: string) => Object.fromEntries(Object.entries(QUIET).filter(([name]) => name !== key));
+  const cases: [string, boolean, Severity, unknown][] = [
+    ['усе пройдено, у журналі записи', true, 'WARNING', QUIET],
+    ['крок WARNING', false, 'WARNING', { ...QUIET, stages: [...OK, stage('Сповіщення', 'WARNING')] }],
+    ['крок ERROR', false, 'WARNING', { ...QUIET, stages: [...OK, stage('Сповіщення', 'ERROR')] }],
+    ['крок SKIPPED', false, 'WARNING', { ...QUIET, stages: [...OK, stage('SFTP: резервні копії', 'SKIPPED')] }],
+    ['незнайомий стан кроку', false, 'WARNING', { ...QUIET, stages: [...OK, stage('Сповіщення', 'НОВЕ')] }],
+    ['крок не об’єкт', false, 'WARNING', { ...QUIET, stages: [...OK, null, 5, 'OK'] }],
+    ['кроків немає', false, 'WARNING', { ...QUIET, stages: [] }],
+    ['кроки не перелік', false, 'WARNING', { ...QUIET, stages: { status: 'OK' } }],
+    ...['stages', 'exitCode', 'warnCount', 'errorCount', 'logWarningCount', 'toolIntegrityShouldBlock'].map(
+      (key): [string, boolean, Severity, unknown] => [`без ${key}`, false, 'WARNING', without(key)],
+    ),
+    ['число текстом', false, 'WARNING', { ...QUIET, logWarningCount: '3' }],
+    ['дробове число', false, 'WARNING', { ...QUIET, logWarningCount: 2.5 }],
+    ['записів немає', false, 'WARNING', { ...QUIET, logWarningCount: 0 }],
+    ['лічильник помилок', false, 'WARNING', { ...QUIET, errorCount: 1 }],
+    ['лічильник попереджень', false, 'WARNING', { ...QUIET, warnCount: 1 }],
+    ['подію вкорочено', false, 'WARNING', { ...QUIET, truncated: true }],
+    ['порушено цілісність інструментів', false, 'WARNING', { ...QUIET, toolIntegrityShouldBlock: true }],
+    ['інший код', false, 'WARNING', { ...QUIET, exitCode: 32 }],
+    ['CRITICAL', false, 'CRITICAL', QUIET],
+    ['details не об’єкт', false, 'WARNING', [QUIET]],
+  ];
+
+  it.each(cases)('%s → %s; відбір у SQL каже те саме', (_name, quiet, severity, details) => {
+    const { db, repository } = buildTestApp();
+    const { id } = addApprovedServer(repository);
+    const payload = { message: 'm', component: 'Health', details };
+    expect(isQuietHealth({ stream: 'health', severity, payload })).toBe(quiet);
+    expect(isQuietHealth({ stream: 'maintenance', severity, payload })).toBe(false);
+    repository.insertEvent({ serverId: id, category: 'health', severity, payload: payload as never, now: '2026-01-14T06:00:00.000Z' });
+    repository.insertEvent({ serverId: id, category: 'maintenance', severity, payload: payload as never, now: '2026-01-14T06:00:00.000Z' });
+    expect(db.prepare(`SELECT ${QUIET_HEALTH_SQL} FROM events ORDER BY id`).pluck().all()).toEqual([quiet ? 1 : 0, 0]);
+    expect(new NightStore(db).streamNights(id, '2026-01-13', '2026-01-13').find(({ stream }) => stream === 'health')!.outcome)
+      .toBe(quiet ? 'ok' : severity === 'WARNING' ? 'warning' : 'error');
+  });
+
+  it('пошкоджене тіло відбору не ламає', () => {
+    const { db, repository } = buildTestApp();
+    const { id } = addApprovedServer(repository);
+    repository.insertEvent({ serverId: id, category: 'health', severity: 'WARNING', payload: { message: 'm' }, now: '2026-01-14T06:00:00.000Z' });
+    db.exec(`UPDATE events SET payload = '{"message":"обірв'`);
+    expect(db.prepare(`SELECT ${QUIET_HEALTH_SQL} FROM events`).pluck().all()).toEqual([0]);
+  });
+
+  it('записів побільшало: раз — ще ні, двічі поспіль — так; за тиждень стає звичним', () => {
+    const usual = Array<number>(50).fill(3);
+    expect(healthLog([3, ...usual])).toEqual({ usual: 3, growing: false });
+    expect(healthLog([4, ...usual])).toEqual({ usual: 3, growing: false });
+    expect(healthLog([4, 4, ...usual])).toEqual({ usual: 3, growing: true });
+    expect(healthLog([3, 4, ...usual])).toEqual({ usual: 3, growing: false });
+    expect(healthLog([1, 1, 0])).toEqual({ usual: 0, growing: true });
+    expect(healthLog([4, 4, ...Array<number>(50).fill(4)])).toEqual({ usual: 4, growing: false });
+    expect(healthLog([4])).toEqual({ usual: null, growing: false });
+    expect(healthLog([4, 4])).toEqual({ usual: null, growing: false });
   });
 });
