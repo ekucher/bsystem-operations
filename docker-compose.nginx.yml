@@ -1,0 +1,9 @@
+# Вхід для закладів за вашим nginx, який уже займає зовнішній порт 443
+# (docs/deployment.md, «Вхід для закладів за власним nginx»). У .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.lan.yml:docker-compose.nginx.yml
+services:
+  ingest:
+    environment:
+      INGEST_PROXY_IP: "${INGEST_PROXY_IP:?INGEST_PROXY_IP must be set: the address your nginx connects from}"
+    volumes:
+      - ./deploy/public/Caddyfile.nginx:/etc/caddy/Caddyfile:ro

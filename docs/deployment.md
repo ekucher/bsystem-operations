@@ -274,6 +274,35 @@ Edge і Chrome користуються тим самим сховищем; Fire
 5. Лише після цього зніміть обмеження. Не повертайте його: сертифікат
    поновлюється так само через порт 443.
 
+### Вхід для закладів за власним nginx
+
+Якщо зовнішній порт 443 уже займає ваш nginx, замість кроків вище:
+
+1. Створіть DNS-ім'я із записом `A` на nginx (без `AAAA`) і отримайте для нього
+   сертифікат, як для інших своїх сайтів.
+2. На машині з dashboard додайте в `.env` три рядки з кроку 2 вище, адресу, з
+   якої приходить nginx, і файл `docker-compose.nginx.yml`:
+
+   ```
+   INGEST_PROXY_IP=192.0.2.20
+   COMPOSE_FILE=docker-compose.yml:docker-compose.lan.yml:docker-compose.nginx.yml
+   ```
+
+   Виконайте `docker compose up -d` і збережіть сертифікат для nginx (не секрет):
+
+   ```bash
+   docker compose exec -T ingest cat /data/caddy/pki/authorities/local/root.crt > bravo-ingest-root.crt
+   ```
+3. На nginx покладіть його в `/etc/nginx/`, додайте сайт за зразком
+   [`nginx.conf.example`](../deploy/public/nginx.conf.example) і спершу дозвольте
+   лише свою адресу (`allow`, `deny all`). Обмеження зніміть після
+   [`public-ingest-checklist.md`](public-ingest-checklist.md).
+
+Порт 8443 відповідає лише адресі `INGEST_PROXY_IP`; обмежте його й фаєрволом.
+Перед цим nginx не має стояти ще один проксі чи CDN: усі заклади мали б одну
+адресу. Якщо том `ingest-caddy-data` видалити, сертифікат для nginx треба взяти
+знову.
+
 Вимкнути: `docker compose --profile ingest rm -sf ingest ingest-gate`, далі
 приберіть ці рядки з `.env` і виконайте `docker compose up -d`.
 

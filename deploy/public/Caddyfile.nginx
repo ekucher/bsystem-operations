@@ -1,0 +1,45 @@
+# Вхід для закладів, коли публічний сертифікат тримає ваш nginx
+# (docker-compose.nginx.yml). Тут шифрується лише ділянка nginx → ця машина.
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	# Ключі й коди підключення не мають потрапити в журнал помилок.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Api-Key delete
+				request>headers>X-Bootstrap-Secret delete
+				request>headers>X-Enrollment-Claim delete
+			}
+		}
+	}
+	servers {
+		protocols h1 h2
+		# Адресу закладу беремо із заголовка лише від nginx.
+		trusted_proxies static {$INGEST_PROXY_IP}
+		trusted_proxies_strict
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
+}
+
+{$OPERATIONS_PUBLIC_URL} {
+	tls {
+		# Власний центр сертифікації цього контейнера: nginx довіряє лише йому.
+		issuer internal {
+			lifetime 6d
+		}
+	}
+	# Повз nginx сюди не потрапити, навіть із локальної мережі.
+	@stranger not remote_ip {$INGEST_PROXY_IP}
+	abort @stranger
+	reverse_proxy ingest-gate:8081 {
+		# API довіряє рівно одному проксі, тож отримує одну адресу — закладу.
+		header_up X-Forwarded-For {client_ip}
+	}
+}
