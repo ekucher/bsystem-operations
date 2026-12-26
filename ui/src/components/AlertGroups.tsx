@@ -10,6 +10,8 @@ import GroupDialog, { CONNECTION_WARNING, groupInput, LEVELS, NO_SERVERS_WITH_TA
 import LoadState from './Load';
 import Modal from './Modal';
 
+const NO_MESSENGER = 'Щоб створити групу, спершу треба підключити месенджер. Зверніться до того, хто обслуговує монітор: потрібні значення у файлі .env.';
+
 const servers = (n: number): string => plural(n, 'сервер', 'сервери', 'серверів');
 
 export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
@@ -80,7 +82,9 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
     return `${where} · ${LEVELS[g.level]} · ${which} (${servers(g.serverCount)})${g.connection ? '' : ' · без повідомлень про зв’язок'}`;
   };
   const inactive = offline || busy !== null;
-  const add = (primary: boolean) => (
+  // Без месенджера групу нема куди скерувати: пояснюємо замість кнопки.
+  const possible = !!data && (data.available.telegram || data.available.webhooks.length > 0);
+  const add = (primary: boolean) => possible && (
     <button type="button" className={primary ? 'btn btn-primary' : 'btn'} aria-disabled={offline} onClick={() => { if (!offline) setEditing({ group: null }); }}>Додати групу</button>
   );
 
@@ -94,7 +98,9 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
       <LoadState load={load} />
       {data && data.groups.length === 0 && (
         <div className="panel empty">
-          <p>Груп ще немає. Створіть групу, щоб колеги отримували сповіщення про свої сервери.</p>
+          <p>{possible
+            ? 'Груп ще немає. Створіть групу, щоб колеги отримували сповіщення про свої сервери.'
+            : NO_MESSENGER}</p>
           {add(true)}
         </div>
       )}

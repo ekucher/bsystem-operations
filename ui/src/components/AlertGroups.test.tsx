@@ -296,6 +296,13 @@ describe('групи колег', () => {
     expect(calls[0][2]).toMatchObject({ name: 'Моя назва', updatedAt: '2026-12-26T10:00:00.000Z' });
   });
 
+  it('жодного месенджера: пояснення замість кнопки', async () => {
+    data = { ...data, groups: [], available: { telegram: false, webhooks: [] } };
+    open();
+    expect(await screen.findByText(/спершу треба підключити месенджер/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Додати групу' })).toBeNull();
+  });
+
   it('вмикач застарілої групи: пояснення й перелік перечитано', async () => {
     reply = { status: 409, body: { error: 'changed' } };
     open();
