@@ -1,7 +1,7 @@
 import { serviceState, staleAfterHours, HEALTH_STALE_HOURS } from './attention.js';
 import type { Db } from './db.js';
 import { describeProblems, humanMessage, toLoosePayload, viewStages } from './eventText.js';
-import { nightStartMs } from './kyivTime.js';
+import { addDays, nightStartMs } from './kyivTime.js';
 import type {
   BackupRunView,
   EventPageView,
@@ -35,7 +35,7 @@ export interface TimeRange {
 }
 // Ночі періоду — від полудня до полудня; остання ніч триває досі.
 export function periodRange(period: { from: string; to: string; latest: string }, now: Date): TimeRange {
-  const end = period.to === period.latest ? now.getTime() : nightStartMs(period.to) + 86_400_000;
+  const end = period.to === period.latest ? now.getTime() : nightStartMs(addDays(period.to, 1)) - 1;
   return { from: new Date(nightStartMs(period.from)).toISOString(), to: new Date(Math.min(end, now.getTime())).toISOString() };
 }
 

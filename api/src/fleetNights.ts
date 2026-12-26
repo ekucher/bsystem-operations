@@ -24,8 +24,9 @@ export function nightsOf(from: string, to: string): string[] {
   return Array.from({ length: count }, (_, i) => addDays(from, i));
 }
 
-// Перша ніч, за яку сервер уже міг звітувати.
-export const firstExpectedNight = (approvedAt: string): string => addDays(nightOf(Date.parse(approvedAt)), 1);
+// Перша ніч, за яку сервер уже міг звітувати: підключений удень — уже
+// найближча, підключений пізно ввечері — наступна.
+export const firstExpectedNight = (approvedAt: string): string => addDays(latestNight(new Date(approvedAt)), 1);
 
 export interface FleetServer {
   id: string;

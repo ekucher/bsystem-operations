@@ -7,6 +7,9 @@ import { TAG_COLOR_COUNT, type InstitutionContact, type InstitutionUpdate } from
 // «Північ» і «північ » — один тег. Регістр кирилиці SQLite не порівнює.
 export const tagKey = (name: string): string => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('uk');
 
+// Абетку знає лише JS: у SQLite «ї» стоїть після «я».
+const byName = (a: unknown, b: unknown): number => (a as TagView).name.localeCompare((b as TagView).name, 'uk');
+
 interface TagRow extends TagView {
   institutions: number;
 }
@@ -53,17 +56,19 @@ export class InstitutionStore {
     return this.db
       .prepare(
         `SELECT t.id, t.name, t.color, COUNT(i.institution_code) AS institutions
-         FROM tags t LEFT JOIN institution_tags i ON i.tag_id = t.id GROUP BY t.id ORDER BY t.name_key`,
+         FROM tags t LEFT JOIN institution_tags i ON i.tag_id = t.id GROUP BY t.id`,
       )
-      .all() as TagRow[];
+      .all()
+      .sort(byName) as TagRow[];
   }
 
   tagsByInstitution(): Map<string, TagView[]> {
     const rows = this.db
       .prepare(
-        `SELECT i.institution_code, t.id, t.name, t.color FROM institution_tags i JOIN tags t ON t.id = i.tag_id ORDER BY t.name_key`,
+        `SELECT i.institution_code, t.id, t.name, t.color FROM institution_tags i JOIN tags t ON t.id = i.tag_id`,
       )
-      .all() as (TagView & { institution_code: string })[];
+      .all()
+      .sort(byName) as (TagView & { institution_code: string })[];
     const grouped = new Map<string, TagView[]>();
     for (const { institution_code: code, ...tag } of rows) {
       grouped.set(code, [...(grouped.get(code) ?? []), tag]);
@@ -115,7 +120,8 @@ export class InstitutionStore {
 
   setTags(code: string, names: string[], adminUserId: string, now: string): TagView[] {
     return this.db.transaction(() => {
-      const byKey = new Map(names.map((name) => [tagKey(name), name]));
+      // За повтору лишається перше написання.
+      const byKey = new Map([...names].reverse().map((name) => [tagKey(name), name]));
       this.db.prepare('DELETE FROM institution_tags WHERE institution_code = ?').run(code);
       for (const [key, name] of byKey) {
         let tag = this.db.prepare('SELECT id FROM tags WHERE name_key = ?').get(key) as { id: string } | undefined;
