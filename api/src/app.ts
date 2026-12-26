@@ -5,6 +5,7 @@ import { AUTH_FAILURES_PER_10_MIN, RequestRateLimiter } from './auth.js';
 import { EnrollmentCodeStore } from './enrollmentCodes.js';
 import { handleErrors } from './errorHandler.js';
 import { createHealthRouter } from './health.js';
+import { Monitor } from './monitor.js';
 import { MonitorState } from './monitorState.js';
 import { NotificationStore } from './notificationStore.js';
 import type { OperationsRepository } from './repository.js';
@@ -16,6 +17,7 @@ import { createEnrollRouter } from './routes/enroll.js';
 import { createEventsRouter } from './routes/events.js';
 import { createHeartbeatRouter } from './routes/heartbeat.js';
 import { createAdminNotificationsRouter, createNotificationsRouter } from './routes/notifications.js';
+import { createMonitorRouter } from './routes/monitor.js';
 import { createRegisterRouter } from './routes/register.js';
 
 // Separated from index.ts so tests can build an app against an in-memory
@@ -58,7 +60,9 @@ export function createApp(
   app.use(createHealthRouter(db, config, monitor));
   app.use('/api/v1', createAuthRouter(repository, config));
   app.use('/api/v1', createEnrollRouter(repository, config));
-  app.use('/api/v1', createAdminRouter(repository, config));
+  const fleet = new Monitor(repository, db, config);
+  app.use('/api/v1', createAdminRouter(repository, config, fleet));
+  app.use('/api/v1', createMonitorRouter(repository, fleet));
   app.use('/api/v1', createAlertChannelsRouter(repository, config, monitor));
   app.use('/api/v1', createEnrollmentCodesRouter(repository, codes, config));
   app.use('/api/v1', createAdminNotificationsRouter(repository, notifications));

@@ -1,20 +1,14 @@
 import { Router } from 'express';
 import type { AppConfig } from '../config.js';
+import type { Monitor } from '../monitor.js';
 import { requireRole, requireSameOrigin, requireSession } from '../auth.js';
-import {
-  groupLatestEventsByServer,
-  isBackupOverdue,
-  connectionState,
-  parseEventPayload,
-  type LatestCategoryStatus,
-} from '../serverStatus.js';
-import { toPublicServer, type OperationsRepository, type ServerRow } from '../repository.js';
+import type { OperationsRepository } from '../repository.js';
 import { ReissueRequest, RevokeRequest } from '../schemas.js';
 
 // Etap 3: local accounts + RBAC (see auth.ts) replace the interim v1
 // shared admin key. Viewer role gets read access; approve stays
 // admin-only.
-export function createAdminRouter(repository: OperationsRepository, config: AppConfig): Router {
+export function createAdminRouter(repository: OperationsRepository, config: AppConfig, monitor: Monitor): Router {
   const router = Router();
   // Applied per-route rather than via a blanket router.use(): this router
   // is mounted at the same '/api/v1' prefix as the enroll/events/heartbeat
@@ -24,43 +18,9 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
   const authed = requireSession(repository);
   const adminOnly = requireRole(repository, 'admin');
 
-  // Один і той самий набір полів для огляду й деталей: прострочення
-  // бекапу, зв'язок і служби рахуються тут, а не окремо в кожному з них.
-  const servicesOf = (server: ServerRow, health: LatestCategoryStatus | undefined) => {
-    if (!health) {
-      return null;
-    }
-    const inLatest = (health.payload as { services?: unknown }).services;
-    if (Array.isArray(inLatest)) {
-      return { items: inLatest as unknown[], reportedAt: health.occurredAt };
-    }
-    const row = repository.getLatestServicesEvent(server.id);
-    return row
-      ? {
-          items: (parseEventPayload(row.payload) as { services: unknown[] }).services,
-          reportedAt: row.occurred_at ?? row.created_at,
-        }
-      : null;
-  };
-  const enrich = (server: ServerRow, latest: Record<string, LatestCategoryStatus>, now: Date) => {
-    const connection = connectionState(server, now, config);
-    return {
-      ...toPublicServer(server),
-      connection,
-      isOnline: connection === 'online',
-      backupOverdue: isBackupOverdue(server, now, config),
-      services: servicesOf(server, latest.health),
-      latestByCategory: latest,
-    };
-  };
-
   router.get('/admin/servers', authed, (_req, res) => {
-    const servers = repository.listServers();
-    const latestByServer = groupLatestEventsByServer(repository.listLatestEventPerCategoryForAllServers());
-    const now = new Date();
-    const enriched = servers.map((server) => enrich(server, latestByServer.get(server.id) ?? {}, now));
     res.status(200).json({
-      servers: enriched,
+      ...monitor.overview(new Date()),
       heartbeatExpectedIntervalMinutes: config.heartbeatExpectedIntervalMinutes,
       heartbeatMissedThreshold: config.heartbeatMissedThreshold,
       backupOverdueHours: config.backupOverdueHours,
@@ -73,8 +33,6 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       res.status(404).json({ error: 'not_found' });
       return;
     }
-    const events = repository.listRecentEvents(server.id, 1000);
-    const latestByCategory = groupLatestEventsByServer(repository.listLatestEventPerCategory(server.id)).get(server.id) ?? {};
     // D4: expose the audit trail minimally alongside the existing detail
     // payload rather than a dedicated endpoint — this is the only place
     // in admin.ts that already assembles a single server's full picture.
@@ -85,10 +43,8 @@ export function createAdminRouter(repository: OperationsRepository, config: AppC
       createdAt: row.created_at,
     }));
     res.status(200).json({
-      server: enrich(server, latestByCategory, new Date()),
+      ...monitor.serverCard(server, new Date()),
       backupOverdueHours: config.backupOverdueHours,
-      latestByCategory,
-      events,
       recentActions,
     });
   });

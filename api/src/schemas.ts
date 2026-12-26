@@ -246,8 +246,25 @@ const COMMON_WEAK_PASSWORDS = new Set([
 ]);
 
 // D4 (agent-enrollment hardening): audit trail for admin-initiated
-// lifecycle changes on a server row.
-export const AdminActionType = z.enum(['approve', 'revoke', 'reissue']);
+// lifecycle changes on a server row. У базі CHECK немає (міграція 18), тож
+// нову дію додають лише тут.
+export const AdminActionType = z.enum([
+  'approve',
+  'revoke',
+  'reissue',
+  'acknowledge',
+  'planned_work',
+  'acknowledge_remove',
+  'parts_accept',
+  'note_add',
+  'institution_rename',
+  'contact_update',
+  'contact_remove',
+  'institution_tags',
+  'tag_update',
+  'tag_merge',
+  'tag_delete',
+]);
 export type AdminActionType = z.infer<typeof AdminActionType>;
 
 // Optional free-text reason attached to a revoke/reissue admin action.
