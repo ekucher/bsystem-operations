@@ -668,4 +668,3 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
 .server-page .status > div { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 24px; }
 .ip + .ip { margin-top: 6px; }
 .tabpanel .table-scroll { max-height: none; }
-.top-space { margin-left: auto; }

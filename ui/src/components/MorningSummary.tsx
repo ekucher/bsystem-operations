@@ -1,0 +1,67 @@
+import { useState } from 'react';
+import { nameOf } from '../fleet';
+import { age, form, time } from '../fmt';
+import { IconRefresh } from '../icons';
+import { useStore } from '../store';
+import type { MonitorServer } from '../types';
+import { Illustration } from './marks';
+
+function answerText(total: number, fresh: number): string {
+  if (total === 0) return 'Свіжих копій поки немає';
+  if (fresh === total) {
+    return total === 1 ? 'Свіжа копія є на єдиному сервері' : `Свіжа копія є на всіх ${total} ${form(total, 'сервері', 'серверах', 'серверах')}`;
+  }
+  return `Свіжа копія є на ${fresh} із ${total} ${form(total, 'сервера', 'серверів', 'серверів')}`;
+}
+
+// servers — відібрані (без відбору всі): числа ті самі, що й summary відповіді.
+export default function MorningSummary({ servers, selected }: { servers: MonitorServer[]; selected: boolean }) {
+  const { overview, updatedAt, offline, refresh } = useStore();
+  const [busy, setBusy] = useState(false);
+  const approved = servers.filter((s) => s.status === 'approved');
+  const total = selected ? approved.length : overview!.summary.total;
+  const fresh = selected ? approved.filter((s) => s.copies.fresh).length : overview!.summary.fresh;
+  const action = selected ? servers.filter((s) => s.group === 'action').length : overview!.summary.groups.action;
+  const pending = selected ? servers.filter((s) => s.status === 'pending').length : overview!.summary.pending;
+  const worst = approved.filter((s) => !s.copies.fresh).sort((a, b) => (a.copies.localOkAt ?? '').localeCompare(b.copies.localOkAt ?? ''))[0];
+  const answer = answerText(total, fresh);
+  const heading = selected ? `Серед відібраних: ${answer.charAt(0).toLocaleLowerCase('uk')}${answer.slice(1)}` : answer;
+  // Спокійний вигляд — лише коли дані свіжі й діяти справді нічого.
+  const calm = action === 0 && total > 0 && fresh === total && !selected && !offline;
+  return (
+    <section className={calm ? 'summary calm' : 'summary'} aria-labelledby="answer">
+      {calm && <Illustration calm size={88} />}
+      <div className="summary-head">
+        <h1 id="answer"><span className="now">{offline ? 'було' : 'зараз'}</span>{' '}
+          {heading}
+          {offline && updatedAt && <small> станом на {time(updatedAt)}</small>}
+        </h1>
+        <div className="updated">
+          <span>Оновлено {updatedAt ? time(updatedAt) : '—'}</span>
+          <button type="button" className="btn" disabled={busy} onClick={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }}>
+            <IconRefresh />
+            Оновити
+          </button>
+        </div>
+      </div>
+      <p className="summary-sub">
+        {action === 0 ? (
+          <>{selected ? 'Серед відібраних діяти не треба.' : calm ? 'Усе гаразд, діяти не треба.' : 'Серверів із критичними проблемами немає.'}</>
+        ) : (
+          <>
+            <strong>Потрібна дія: {action}.</strong>
+            {worst && (
+              <>
+                {' '}Найдовше без копії: <a href={`#/server/${worst.id}`}>{nameOf(worst)}</a>
+                {worst.copies.localOkAt ? `, ${age(worst.copies.localOkAt)}.` : ', копії ще не було.'}
+              </>
+            )}
+          </>
+        )}
+        {pending > 0 && (
+          <span className="muted"> Не враховано: {pending} {form(pending, 'очікує', 'очікують', 'очікують')} підтвердження.</span>
+        )}
+      </p>
+    </section>
+  );
+}

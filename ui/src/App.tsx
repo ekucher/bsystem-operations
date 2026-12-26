@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { version } from '../package.json';
 import { logout, me, setSessionExpiredHandler } from './api';
 import LoginPage from './components/LoginPage';
 import NotificationsPage from './components/NotificationsPage';
-import OverviewPage from './components/OverviewPage';
+import { MonitorLine } from './components/Insights';
+import OverviewPage, { NO_FILTERS } from './components/OverviewPage';
 import ServerDetailPage from './components/ServerDetailPage';
+import TakeDialog from './components/TakeDialog';
 import UserMenu from './components/UserMenu';
-import { IconBell, IconOverview, IconRack } from './icons';
+import { time } from './fmt';
+import { IconBell, IconOverview, IconRack, IconSearch } from './icons';
+import { NIGHT, readPeriod, writePeriod, type Period } from './period';
 import { go, useRoute } from './router';
-import type { HeartbeatConfig } from './staleness';
-import type { AuthUser } from './types';
+import { StoreContext, type Store } from './store';
+import { isTagFilter, NO_TAGS, readTagFilter, writeTagFilter, type TagFilter } from './tags';
+import type { AuthUser, MonitorServer } from './types';
+import { useFleet } from './useFleet';
 import { useTheme, type Theme } from './useTheme';
 
 export default function App() {
@@ -48,39 +55,130 @@ export default function App() {
   return <Shell user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={onLogout} />;
 }
 
+// Відбір за тегами й період живуть в адресі огляду: посилання можна надіслати.
+function useAddressState() {
+  const [period, setPeriodState] = useState<Period>(() => readPeriod(window.location.hash) ?? NIGHT);
+  const [tagFilter, setTagState] = useState<TagFilter>(() => readTagFilter(window.location.hash) ?? NO_TAGS);
+  const current = useRef({ period, tagFilter });
+  current.current = { period, tagFilter };
+  const onOverview = () => /^(#\/?)?(\?.*)?$/.test(window.location.hash);
+  const write = (next: string) => {
+    if (next !== (window.location.hash || '#/')) window.history.replaceState(null, '', next);
+  };
+  const setPeriod = (p: Period) => {
+    current.current.period = p;
+    setPeriodState(p);
+    if (onOverview()) write(writePeriod(window.location.hash, p));
+  };
+  const setTagFilter = (f: TagFilter) => {
+    current.current.tagFilter = f;
+    setTagState(f);
+    if (onOverview()) write(writeTagFilter(window.location.hash, f));
+  };
+  useEffect(() => {
+    const sync = () => {
+      const url = { period: readPeriod(window.location.hash), tags: readTagFilter(window.location.hash) };
+      if (url.period) setPeriodState(url.period);
+      if (url.tags) setTagState(url.tags);
+      if (!onOverview()) return;
+      // Перехід на огляд без параметрів повертає вибране раніше в адресу.
+      let next = window.location.hash || '#/';
+      if (!url.period && current.current.period.kind !== 'night') next = writePeriod(next, current.current.period);
+      if (!url.tags && isTagFilter(current.current.tagFilter)) next = writeTagFilter(next, current.current.tagFilter);
+      write(next);
+    };
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+  return { period, setPeriod, tagFilter, setTagFilter };
+}
+
 function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme: Theme; onToggleTheme: () => void; onLogout: () => void }) {
   const route = useRoute();
   const admin = user.role === 'admin';
-  const [heartbeatConfig, setHeartbeatConfig] = useState<HeartbeatConfig | null>(null);
+  const { period, setPeriod, tagFilter, setTagFilter } = useAddressState();
+  const { overview, nights, failed, updatedAt, offline, refresh } = useFleet(period);
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [taken, setTaken] = useState<MonitorServer[]>([]);
+  const [toast, setToast] = useState('');
+  const search = useRef<HTMLInputElement>(null);
   const routeKey = route.name === 'server' ? `server-${route.id}` : route.name;
 
   useEffect(() => {
     window.scrollTo(0, 0);
+    setTaken([]);
   }, [routeKey]);
 
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(''), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  // «/» — пошук.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (e.key !== '/' || /INPUT|TEXTAREA|SELECT/.test(target.tagName) || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      setSearchOpen(true);
+      requestAnimationFrame(() => search.current?.focus());
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const store: Store = {
+    overview, nights, failed, updatedAt, offline, admin, refresh, tagFilter, setTagFilter, period, setPeriod,
+    openTake: (...list) => setTaken(list),
+    notify: setToast,
+  };
   const nav = (hash: string, label: string, icon: ReactNode, active: boolean) => (
     <a href={hash} aria-current={active ? 'page' : undefined}>{icon}{label}</a>
   );
+  const heartbeat = overview && { expectedMinutes: overview.heartbeatExpectedIntervalMinutes, missedThreshold: overview.heartbeatMissedThreshold };
 
   return (
-    <>
+    <StoreContext.Provider value={store}>
       <button type="button" className="skip btn" onClick={() => document.getElementById('content')?.focus()}>Перейти до вмісту</button>
-      <header className="top">
+      <header className={searchOpen ? 'top searching' : 'top'}>
         <div className="top-inner">
           <a className="brand" href="#/" aria-label="BRAVO Монітор, на огляд"><IconRack /> <span>BRAVO<span className="brand-more"> Монітор</span></span></a>
           <nav aria-label="Розділи">
             {nav('#/', 'Огляд', <IconOverview />, route.name !== 'alerts')}
             {admin && nav('#/alerts', 'Сповіщення', <IconBell />, route.name === 'alerts')}
           </nav>
-          <span className="top-space" />
+          <div className="search">
+            <IconSearch />
+            <input ref={search} type="search" placeholder="Заклад, код, сервер  /" aria-label="Знайти сервер: заклад, код або назва" value={query}
+              onChange={(e) => { setQuery(e.target.value); if (route.name !== 'overview') go('#/'); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { e.preventDefault(); setQuery(''); setSearchOpen(false); }
+                if (e.key === 'Enter') document.querySelector<HTMLElement>('[data-row]')?.focus();
+              }} />
+          </div>
+          <button type="button" className="top-btn search-toggle" aria-expanded={searchOpen} aria-label="Пошук" onClick={() => { setSearchOpen(!searchOpen); requestAnimationFrame(() => search.current?.focus()); }}><IconSearch /></button>
           <UserMenu user={user} theme={theme} onToggleTheme={onToggleTheme} onLogout={onLogout} />
         </div>
       </header>
+      {offline && route.name === 'overview' && (
+        <div className="banner" role="alert">
+          <span><strong>{updatedAt ? `Дані на ${time(updatedAt)}.` : 'Даних ще не отримано.'}</strong> Монітор не відповідає, стан серверів міг змінитися. Дії вимкнено.</span>
+          <button type="button" className="btn" onClick={() => void refresh()}>Спробувати ще раз</button>
+        </div>
+      )}
       <main className="page" id="content" tabIndex={-1}>
-        {route.name === 'overview' && <OverviewPage user={user} onOpenServer={(id) => go(`#/server/${encodeURIComponent(id)}`)} onHeartbeatConfig={setHeartbeatConfig} />}
+        {route.name === 'overview' && !overview && !offline && <div className="skeleton" role="status" aria-label="Завантаження"><i /><i /><i /><i /><i /></div>}
+        {route.name === 'overview' && !overview && offline && <div className="empty"><h1>Дані не завантажено</h1><p>Монітор не відповідає.</p></div>}
+        {route.name === 'overview' && <OverviewPage query={query} onQuery={setQuery} filters={filters} onFilters={setFilters} />}
         {route.name === 'alerts' && admin && <NotificationsPage onBack={() => go('#/')} />}
-        {route.name === 'server' && <ServerDetailPage key={route.id} user={user} serverId={route.id} onBack={() => go('#/')} heartbeatConfig={heartbeatConfig} />}
+        {route.name === 'server' && <ServerDetailPage key={route.id} user={user} serverId={route.id} onBack={() => go('#/')} heartbeatConfig={heartbeat} />}
+        <MonitorLine version={version} />
       </main>
-    </>
+      {taken.length > 0 && <TakeDialog servers={taken} onClose={() => setTaken([])} />}
+      <div className="toast" role="status">{toast}</div>
+    </StoreContext.Provider>
   );
 }

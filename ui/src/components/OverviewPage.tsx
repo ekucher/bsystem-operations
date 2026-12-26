@@ -1,418 +1,176 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, approveServer, getOverview, SERVERS_TIMEOUT_MS } from '../api';
-import { IconCritical, IconPending, IconRack, IconRefresh, IconSkipped, IconSuccess, IconWarning, TierIcon } from '../icons';
-import ServicePills from './ServicePills';
-import { attentionReasons, compareByAttention, needsAttention, staleAfterHours } from '../problems';
-import { formatShortTime, formatTimestamp } from '../time';
-import {
-  CATEGORY_LABELS,
-  NEVER_HEARTBEAT_LABEL,
-  OFF_HOURS_LABEL,
-  onlineLabel,
-  pillClassForTier,
-  serverStatusLabel,
-  severityLabel,
-  severityTier,
-} from '../labels';
-import { computeStaleLevel, type HeartbeatConfig } from '../staleness';
-import type { AuthUser, ServerSummary, Severity } from '../types';
+import { useEffect, useState } from 'react';
+import { activeAck, byUrgency, matches, nameOf } from '../fleet';
+import { form } from '../fmt';
+import { IconCritical, IconEye, IconSkipped, IconSuccess } from '../icons';
+import { periodLabel, periodQuery } from '../period';
+import { matchesPick, pickLabel, type Pick } from '../progress';
+import { useStore } from '../store';
+import { isTagFilter, matchesTags, NO_TAGS } from '../tags';
+import type { Group, MonitorServer } from '../types';
+import { ROWS_QUERY } from '../useFleet';
+import FleetProgress from './FleetProgress';
+import { CauseCard, SilentCard, SinceYesterday } from './Insights';
+import { Illustration } from './marks';
+import MorningSummary from './MorningSummary';
+import { Legend } from './NightMatrix';
+import PeriodPicker from './PeriodPicker';
+import ServerRow, { forgetOpened, lastOpened } from './ServerRow';
+import { TagFilterMenu, TagSelection } from './Tags';
 
-interface OverviewPageProps {
-  user: AuthUser;
-  onOpenServer: (serverId: string) => void;
-  onHeartbeatConfig: (config: HeartbeatConfig) => void;
-}
+export interface Filters { tab: Group | 'all'; product: string; profile: string; version: string; maint: string; sort: string; pick: Pick | null }
+export const NO_FILTERS: Filters = { tab: 'all', product: 'all', profile: 'all', version: 'all', maint: 'all', sort: 'urgency', pick: null };
 
-type SortKey = 'attention' | 'hostname' | 'institution_code' | 'product_type' | 'status' | 'last_seen_at';
-type StatusFilter = 'all' | 'attention' | 'pending' | 'approved' | 'revoked';
-type CategoryFilter = 'all' | Severity | 'none';
+const ICONS = { action: IconCritical, review: IconEye, ok: IconSuccess, revoked: IconSkipped };
+const TITLES: Record<Group, string> = { action: 'Потрібна дія', review: 'Переглянути', ok: 'Гаразд', revoked: 'Відкликані' };
 
-const POLL_INTERVAL_MS = 30_000;
+const maintenanceFailed = (s: MonitorServer): boolean => ['ERROR', 'CRITICAL'].includes(s.latestByCategory.maintenance?.severity ?? '');
+const maintenanceStale = (s: MonitorServer): boolean => s.attention.some((a) => a.key === 'stale:maintenance');
 
-function pollFailureText(err: unknown): string {
-  if ((err as { name?: unknown } | null)?.name === 'AbortError') {
-    return `сервер dashboard не відповів за ${SERVERS_TIMEOUT_MS / 1000} секунд`;
-  }
-  return err instanceof ApiError
-    ? `сервер dashboard відповів помилкою (HTTP ${err.status})`
-    : "немає з'єднання із сервером dashboard";
-}
+export default function OverviewPage({ query, onQuery, filters, onFilters }: { query: string; onQuery: (q: string) => void; filters: Filters; onFilters: (f: Filters) => void }) {
+  const { overview, nights, offline, tagFilter, setTagFilter, period, setPeriod } = useStore();
+  const [okOpen, setOkOpen] = useState(false);
+  const [panel, setPanel] = useState(false);
+  const loaded = !!overview;
 
-function matchesCategoryFilter(entrySeverity: Severity | undefined, filter: CategoryFilter): boolean {
-  if (filter === 'all') {
-    return true;
-  }
-  if (filter === 'none') {
-    return !entrySeverity;
-  }
-  return entrySeverity === filter;
-}
-
-export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: OverviewPageProps) {
-  const [servers, setServers] = useState<ServerSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pollError, setPollError] = useState<string | null>(null);
-  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
-  const [sortKey, setSortKey] = useState<SortKey>('attention');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [productFilter, setProductFilter] = useState<'all' | 'LIMS' | 'VETOFFICE'>('all');
-  const [profileFilter, setProfileFilter] = useState<'all' | 'always-on' | 'working-hours'>('all');
-  const [backupFilter, setBackupFilter] = useState<CategoryFilter>('all');
-  const [maintenanceFilter, setMaintenanceFilter] = useState<CategoryFilter>('all');
-  const [approvingId, setApprovingId] = useState<string | null>(null);
-  const [heartbeatConfig, setHeartbeatConfigState] = useState<HeartbeatConfig | null>(null);
-  const [backupOverdueHours, setBackupOverdueHours] = useState<number | null>(null);
-
-  const refresh = useCallback(() => {
-    getOverview()
-      .then((res) => {
-        setServers(res.servers);
-        setError(null);
-        setPollError(null);
-        setUpdatedAt(new Date().toISOString());
-        const config: HeartbeatConfig = {
-          expectedMinutes: res.heartbeatExpectedIntervalMinutes,
-          missedThreshold: res.heartbeatMissedThreshold,
-        };
-        setHeartbeatConfigState(config);
-        setBackupOverdueHours(res.backupOverdueHours);
-        onHeartbeatConfig(config);
-      })
-      .catch((err: unknown) => {
-        setPollError(pollFailureText(err));
-      });
-  }, [onHeartbeatConfig]);
-
+  // Повернення з картки: фокус на той самий рядок.
   useEffect(() => {
-    refresh();
-    const interval = window.setInterval(refresh, POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-  }, [refresh]);
+    if (!loaded || !lastOpened) return;
+    const row = document.querySelector<HTMLElement>(`[data-row="${lastOpened}"]`);
+    forgetOpened();
+    row?.focus();
+  }, [loaded]);
 
-  const filtered = useMemo(() => {
-    if (!servers) {
-      return [];
-    }
-    return servers
-      .filter((s) => 
-        statusFilter === 'all' || (statusFilter === 'attention' ? needsAttention(s) : s.status === statusFilter),
-      )
-      .filter((s) => productFilter === 'all' || s.product_type === productFilter)
-      .filter((s) => profileFilter === 'all' || (s.server_profile ?? 'always-on') === profileFilter)
-      .filter((s) => matchesCategoryFilter(s.latestByCategory.backup?.severity, backupFilter))
-      .filter((s) => matchesCategoryFilter(s.latestByCategory.maintenance?.severity, maintenanceFilter))
-      .slice()
-      .sort((a, b) => {
-        if (sortKey === 'attention') {
-          return compareByAttention(a, b);
-        }
-        if (sortKey === 'last_seen_at') {
-          // Найдовше мовчазні — першими.
-          return (a.last_seen_at ?? '').localeCompare(b.last_seen_at ?? '');
-        }
-        const av = a[sortKey] ?? '';
-        const bv = b[sortKey] ?? '';
-        return String(av).localeCompare(String(bv), 'uk');
-      });
-  }, [servers, sortKey, statusFilter, productFilter, profileFilter, backupFilter, maintenanceFilter]);
+  if (!overview) return null;
+  const { summary } = overview;
+  if (overview.servers.length === 0) {
+    return (
+      <section className="empty">
+        <Illustration size={200} />
+        <h1>{offline ? 'За останніми даними серверів не було' : 'Підключіть перший сервер'}</h1>
+        <p>Після підключення тут буде видно, чи є свіжа копія.</p>
+        <p className="muted">Сервер додає адміністратор.</p>
+      </section>
+    );
+  }
 
-  const counters = useMemo(() => {
-    if (!servers) {
-      return { total: 0, attention: 0, offline: 0, overdue: 0, pending: 0 };
-    }
-    return {
-      total: servers.length,
-      attention: servers.filter(needsAttention).length,
-      offline: servers.filter((s) => s.status === 'approved' && !s.isOnline && s.connection !== 'off-hours').length,
-      overdue: servers.filter((s) => s.backupOverdue).length,
-      pending: servers.filter((s) => s.status === 'pending').length,
-    };
-  }, [servers]);
-
-  const handleApprove = (serverId: string): void => {
-    setApprovingId(serverId);
-    approveServer(serverId)
-      .then(refresh)
-      .catch((err: unknown) => {
-        setError(err instanceof ApiError ? err.message : 'Не вдалося підтвердити сервер.');
-      })
-      .finally(() => setApprovingId(null));
-  };
+  const tagged = isTagFilter(tagFilter);
+  const selected = overview.servers.filter((s) => matchesTags(s, tagFilter));
+  const outside = overview.servers.filter((s) => !matchesTags(s, tagFilter) && s.group === 'action').length;
+  const set = (patch: Partial<Filters>) => onFilters({ ...filters, ...patch });
+  const own = nights[periodQuery(period)];
+  const rows = nights[ROWS_QUERY];
+  const latestVersion = summary.versions.find((v) => v.version !== null)?.version ?? null;
+  // Відбір «натиснута ніч» читає знаки саме тієї ночі.
+  const pickData = filters.pick?.kind === 'night' && !own?.columns.some((c) => c.from === (filters.pick as { date: string }).date) ? rows : own;
+  const shown = selected.filter((s) =>
+    (!filters.pick || matchesPick(s, filters.pick, pickData)) &&
+    matches(s, query) &&
+    (filters.product === 'all' || s.product_type === filters.product) &&
+    (filters.profile === 'all' || (s.server_profile === 'working-hours' ? 'working-hours' : 'always-on') === filters.profile) &&
+    (filters.maint === 'all' || (filters.maint === 'error' ? maintenanceFailed(s) : maintenanceStale(s))) &&
+    (filters.version === 'all' || (s.bravo_version !== null && s.bravo_version !== latestVersion)),
+  );
+  const order = (a: MonitorServer, b: MonitorServer) => filters.sort === 'name'
+    ? nameOf(a).localeCompare(nameOf(b), 'uk', { numeric: true })
+    : filters.sort === 'code' ? a.institution_code.localeCompare(b.institution_code) : byUrgency(a, b);
+  // Спільна причина збирає рядки лише в звичайному перегляді, без пошуку й відбору.
+  const causes = summary.silent ? [] : summary.commonCauses.filter((c) => selected.some((s) => c.serverIds.includes(s.id)));
+  const grouping = causes.length > 0 && !query && !filters.pick && (filters.tab === 'all' || filters.tab === 'action');
+  const grouped = new Set(grouping ? causes.flatMap((c) => c.groupedServerIds) : []);
+  const inCards = selected.filter((s) => s.group === 'action' && grouped.has(s.id)).length;
+  const groups = (['action', 'review', 'ok', 'revoked'] as const)
+    .filter((g) => filters.tab === 'all' || filters.tab === g)
+    .map((g) => ({ g, list: shown.filter((s) => s.group === g && !(g === 'action' && grouped.has(s.id))).sort(order) }))
+    .filter((x) => x.list.length > 0);
+  const count = (g: Group) => (tagged ? selected.filter((s) => s.group === g).length : summary.groups[g]);
+  const tabs = [
+    ['action', 'Потрібна дія', count('action')],
+    ['review', 'Переглянути', count('review')],
+    ['ok', 'Гаразд', count('ok')],
+    ['all', 'Усі', selected.length],
+  ] as const;
+  const active = [filters.product, filters.profile, filters.version, filters.maint].filter((v) => v !== 'all').length + (tagged ? 1 : 0);
+  const select = (label: string, key: 'product' | 'profile' | 'version' | 'maint' | 'sort', options: [string, string][]) => (
+    <label className="select">
+      <span>{label}</span>
+      <select value={filters[key]} onChange={(e) => set({ [key]: e.target.value })}>
+        {options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+      </select>
+    </label>
+  );
 
   return (
-    <section className="overview-page">
-      <div className="page-head">
-        <div>
-          <h1>Огляд</h1>
-          <p className="meta">{servers ? `Серверів: ${servers.length}` : 'Завантаження...'} · оновлюється кожні 30 секунд
-            {backupOverdueHours !== null && ` · копія вважається простроченою через ${backupOverdueHours} год`}</p>
-        </div>
+    <>
+      <MorningSummary servers={selected} selected={tagged} />
+      <div className="period-bar">
+        <SinceYesterday servers={selected} onPick={(pick) => set({ pick, tab: 'all' })} />
+        {rows && (
+          <PeriodPicker period={period} latest={rows.latest} from={own?.from ?? rows.latest} to={own?.to ?? rows.latest}
+            onChange={(p) => { setPeriod(p); set({ pick: null }); }} />
+        )}
       </div>
-
-      <div className="stat-grid">
-        <div className="stat-card">
-          <span className="stat-icon critical">
-            <IconCritical />
-          </span>
-          <div>
-            <div className="stat-value">{counters.attention}</div>
-            <div className="stat-label">потребують уваги</div>
-          </div>
+      <TagSelection outside={outside} />
+      <FleetProgress selected={tagged} servers={selected} onPick={(pick) => set({ pick, tab: 'all' })} />
+      <div className="filters">
+        <div className="tabs" role="group" aria-label="Групи серверів">
+          {tabs.map(([key, label, n]) => (
+            <button key={key} type="button" className="tab" aria-pressed={filters.tab === key} onClick={() => set({ tab: key })}>
+              {label} <b>{n}</b>
+            </button>
+          ))}
         </div>
-        <div className="stat-card">
-          <span className="stat-icon offline">
-            <IconSkipped />
-          </span>
-          <div>
-            <div className="stat-value">{counters.offline}</div>
-            <div className="stat-label">немає зв'язку</div>
-          </div>
-        </div>
-        <div className="stat-card">
-          <span className="stat-icon critical">
-            <IconWarning />
-          </span>
-          <div>
-            <div className="stat-value">{counters.overdue}</div>
-            <div className="stat-label">прострочена копія</div>
-          </div>
-        </div>
-        <div className="stat-card">
-          <span className="stat-icon pending">
-            <IconPending />
-          </span>
-          <div>
-            <div className="stat-value">{counters.pending}</div>
-            <div className="stat-label">очікують підтвердження</div>
-          </div>
-        </div>
-        <div className="stat-card">
-          <span className="stat-icon neutral">
-            <IconRack />
-          </span>
-          <div>
-            <div className="stat-value">{counters.total}</div>
-            <div className="stat-label">усього</div>
-          </div>
-        </div>
-      </div>
-
-      <div className="toolbar">
-        <div className="field-inline">
-          <label htmlFor="sort-select">Сортування</label>
-          <select id="sort-select" value={sortKey} onChange={(e) => setSortKey(e.target.value as SortKey)}>
-            <option value="attention">спершу проблемні</option>
-            <option value="hostname">Хост</option>
-            <option value="institution_code">Установа</option>
-            <option value="product_type">Продукт</option>
-            <option value="status">Статус</option>
-            <option value="last_seen_at">Останній сигнал</option>
-          </select>
-        </div>
-        <div className="field-inline">
-          <label htmlFor="status-select">Статус</label>
-          <select id="status-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}>
-            <option value="all">усі</option>
-            <option value="attention">потребують уваги</option>
-            <option value="pending">очікують</option>
-            <option value="approved">підтверджені</option>
-            <option value="revoked">відкликані</option>
-          </select>
-        </div>
-        <div className="field-inline">
-          <label htmlFor="product-select">Продукт</label>
-          <select
-            id="product-select"
-            value={productFilter}
-            onChange={(e) => setProductFilter(e.target.value as 'all' | 'LIMS' | 'VETOFFICE')}
-          >
-            <option value="all">усі</option>
-            <option value="LIMS">LIMS</option>
-            <option value="VETOFFICE">VetOffice</option>
-          </select>
-        </div>
-        <div className="field-inline">
-          <label htmlFor="profile-select">Режим</label>
-          <select
-            id="profile-select"
-            value={profileFilter}
-            onChange={(e) => setProfileFilter(e.target.value as typeof profileFilter)}
-          >
-            <option value="all">усі</option>
-            <option value="always-on">цілодобові</option>
-            <option value="working-hours">робочого часу</option>
-          </select>
-        </div>
-        <div className="field-inline">
-          <label htmlFor="backup-select">{CATEGORY_LABELS.backup}</label>
-          <select id="backup-select" value={backupFilter} onChange={(e) => setBackupFilter(e.target.value as CategoryFilter)}>
-            <option value="all">усі</option>
-            <option value="SUCCESS">успішно</option>
-            <option value="WARNING">попередження</option>
-            <option value="ERROR">помилка</option>
-            <option value="CRITICAL">критично</option>
-            <option value="none">немає даних</option>
-          </select>
-        </div>
-        <div className="field-inline">
-          <label htmlFor="maintenance-select">{CATEGORY_LABELS.maintenance}</label>
-          <select
-            id="maintenance-select"
-            value={maintenanceFilter}
-            onChange={(e) => setMaintenanceFilter(e.target.value as CategoryFilter)}
-          >
-            <option value="all">усі</option>
-            <option value="SUCCESS">успішно</option>
-            <option value="WARNING">попередження</option>
-            <option value="ERROR">помилка</option>
-            <option value="CRITICAL">критично</option>
-            <option value="none">немає даних</option>
-          </select>
-        </div>
-        <button type="button" className="btn" onClick={refresh}>
-          <IconRefresh />
-          Оновити зараз
+        <button type="button" className="btn conditions" aria-expanded={panel} onClick={() => setPanel(!panel)}>
+          Умови{active > 0 && ` (${active})`}
         </button>
-      </div>
-
-      {pollError && (
-        <p role="alert" className="form-error">
-          Не вдалося оновити список: {pollError}.{' '}
-          {updatedAt
-            ? `Дані на екрані можуть бути застарілими. Останнє успішне оновлення: ${formatTimestamp(updatedAt)}.`
-            : 'Список ще жодного разу не отримано.'}
-        </p>
-      )}
-
-      {error && (
-        <p role="alert" className="form-error">
-          {error}
-        </p>
-      )}
-
-      <div className="table-card">
-        <div className="table-wrap">
-          <table className="servers-table">
-            <thead>
-              <tr>
-                <th>Сервер</th>
-                <th>Що не так</th>
-                <th>{CATEGORY_LABELS.backup}</th>
-                <th>{CATEGORY_LABELS.maintenance}</th>
-                <th>{CATEGORY_LABELS.health}</th>
-                <th>Служби</th>
-                <th>Toolkit</th>
-                <th>Останній сигнал</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((server) => {
-                const staleLevel =
-                  server.status === 'approved'
-                    ? computeStaleLevel(server.last_seen_at, server.isOnline || server.connection === 'off-hours', heartbeatConfig)
-                    : 'ok';
-                const reasons = attentionReasons(server);
-                return (
-                  <tr key={server.id}>
-                    <td>
-                      <button type="button" className="host-link" onClick={() => onOpenServer(server.id)}>
-                        {server.hostname}
-                      </button>
-                      <div className="institution">
-                        {server.institution_code} · {server.product_type}
-                      </div>
-                    </td>
-                    <td className="cell-reasons">
-                      {reasons.length > 0 ? (
-                        <ul className="reason-list">
-                          {reasons.map((reason) => (
-                            <li key={reason.text} className={`reason-${reason.level}`}>
-                              {reason.level === 'critical' ? <IconCritical /> : <IconWarning />}
-                              <span>{reason.text}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : server.status === 'approved' && server.connection === 'off-hours' ? (
-                        <span className="muted">{OFF_HOURS_LABEL}</span>
-                      ) : server.status === 'approved' ? (
-                        <span className="reason-ok">
-                          <IconSuccess />
-                          зауважень немає
-                        </span>
-                      ) : (
-                        <span className="muted">{serverStatusLabel(server.status)}</span>
-                      )}
-                      {server.status === 'pending' && user.role === 'admin' && (
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={approvingId === server.id}
-                          onClick={() => handleApprove(server.id)}
-                        >
-                          {approvingId === server.id ? 'Підтвердження...' : 'Підтвердити'}
-                        </button>
-                      )}
-                    </td>
-                    {(['backup', 'maintenance', 'health'] as const).map((category) => {
-                      const entry = server.latestByCategory[category];
-                      const tier = severityTier(entry?.severity);
-                      return (
-                        <td key={category}>
-                          {entry ? (
-                            <>
-                              <span className={`pill pill-${pillClassForTier(tier)}`}>
-                                <TierIcon tier={tier} />
-                                {severityLabel(entry.severity)}
-                              </span>
-                              <div className="cell-time" title={formatTimestamp(entry.occurredAt)}>
-                                {formatShortTime(entry.occurredAt)}
-                              </div>
-                            </>
-                          ) : (
-                            <span className="pill pill-neutral">—</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                    <td>
-                      <ServicePills services={server.services} staleAfterHours={staleAfterHours(server)} />
-                    </td>
-                    <td className="cell-meta">{server.bravo_version ?? <span className="muted">невідома</span>}</td>
-                    <td className="cell-meta">
-                      {staleLevel === 'ok' ? (
-                        server.last_seen_at && (
-                          <span title={formatTimestamp(server.last_seen_at)}>{formatShortTime(server.last_seen_at)}</span>
-                        )
-                      ) : staleLevel === 'never' ? (
-                        <span className="stale-never" title="Сервер підтверджено, але жодного запиту від нього ще не надходило">
-                          <IconWarning />
-                          {NEVER_HEARTBEAT_LABEL}
-                        </span>
-                      ) : (
-                        <span
-                          className={staleLevel === 'critical' ? 'stale-critical' : 'stale-warn'}
-                          title="Сервер не виходить на зв'язок довше очікуваного інтервалу"
-                        >
-                          {staleLevel === 'critical' ? <IconCritical /> : <IconWarning />}
-                          {server.last_seen_at && formatShortTime(server.last_seen_at)}
-                          <span className="visually-hidden"> ({onlineLabel(false)})</span>
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-              {servers && filtered.length === 0 && (
-                <tr>
-                  <td colSpan={8}>Немає серверів, що відповідають фільтру.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+        <div className={panel ? 'selects open' : 'selects'}>
+          <TagFilterMenu />
+          {select('Продукт', 'product', [['all', 'усі'], ['LIMS', 'LIMS'], ['VETOFFICE', 'VetOffice']])}
+          {select('Режим', 'profile', [['all', 'усі'], ['always-on', 'цілодобові'], ['working-hours', 'робочого часу']])}
+          {select('Версія', 'version', [['all', 'усі'], ['old', 'лише стара']])}
+          {select('Обслуговування', 'maint', [['all', 'усі'], ['error', 'з помилкою'], ['stale', 'давно не було']])}
+          {select('Сортування', 'sort', [['urgency', 'спершу термінові'], ['name', 'за назвою'], ['code', 'за кодом']])}
         </div>
       </div>
-      {!servers && !pollError && <p className="muted">Завантаження...</p>}
-    </section>
+
+      <SilentCard silent={summary.silent} />
+      {grouping && causes.map((c) => <CauseCard key={c.title} cause={c} servers={selected} />)}
+      {filters.pick && (
+        <p className="picked" role="status">
+          <span>{filters.pick.kind !== 'since' && !pickData ? 'Завантажуємо відбір…' : `Показано ${shown.length}: ${pickLabel(filters.pick, own ? periodLabel(period, own.from, own.to) : '')}`}</span>
+          <button type="button" className="btn" onClick={() => set({ pick: null })}>Скинути</button>
+        </p>
+      )}
+
+      {groups.length === 0 && inCards === 0 && (
+        <div className="empty">
+          <p>{query ? `За запитом «${query}» серверів немає.` : 'У цій групі серверів немає.'}</p>
+          <button type="button" className="btn" onClick={() => { onQuery(''); onFilters(NO_FILTERS); setTagFilter(NO_TAGS); }}>Скинути умови</button>
+        </div>
+      )}
+      {groups.map(({ g, list }) => {
+        const collapsible = g === 'ok' && filters.tab === 'all' && !query && !filters.pick && !tagged && list.length > 12;
+        const open = !collapsible || okOpen;
+        const GroupIcon = ICONS[g];
+        const inWork = list.filter((s) => activeAck(s)?.kind === 'work').length;
+        return (
+          <section key={g} className={`group group-${g}`} aria-labelledby={`g-${g}`}>
+            <h2 id={`g-${g}`}>
+              <GroupIcon className={`icon group-icon-${g}`} /> {TITLES[g]} <span className="muted">{list.length}{g === 'action' && inWork > 0 && ` · у роботі ${inWork}`}{g === 'action' && inCards > 0 && ` · ще ${inCards} у картці спільної причини`}</span>
+            </h2>
+            {collapsible && (
+              <button type="button" className="btn" aria-expanded={open} onClick={() => setOkOpen(!open)}>
+                {open ? 'Згорнути' : `Показати ${list.length} ${form(list.length, 'сервер', 'сервери', 'серверів')}`}
+              </button>
+            )}
+            {open && (
+              <ul className="rows">
+                {list.map((s) => <ServerRow key={s.id} server={s} latest={latestVersion} />)}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+      <Legend />
+    </>
   );
 }
-

@@ -1,84 +1,117 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import OverviewPage from './OverviewPage';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from '../App';
+import { fleetNights, overview, server } from '../testData';
+import type { Overview } from '../types';
 
-const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const problem = server({
+  id: 'b', institution_name: 'Лабораторія «Біда»', hostname: 'DEMO-SRV-02', group: 'action', since: 'new',
+  attention: [{ key: 'offsite:sftp', level: 'critical', text: 'Копія лише на сервері: SFTP її не прийняв', at: null }],
+  tags: [{ id: 't1', name: 'Північ', color: 0 }],
+});
+const good = server({ id: 'a', institution_name: 'Лабораторія «Гаразд»' });
 
-function overview(reportedHoursAgo: number): Response {
-  return new Response(
-    JSON.stringify({
-      servers: [
-        {
-          id: 'a', institution_code: '00000000', product_type: 'LIMS', hostname: 'SRV-01', status: 'approved',
-          bravo_version: '5.3.0', created_at: ago(1), approved_at: ago(1), last_seen_at: ago(0), last_heartbeat_at: null,
-          last_backup_ok_at: ago(1), key_issue_until: null, isOnline: true, backupOverdue: false, latestByCategory: {},
-          services: { items: [{ name: 'BRAVO', status: 'running' }], reportedAt: ago(reportedHoursAgo) },
-        },
-      ],
-      heartbeatExpectedIntervalMinutes: 60, heartbeatMissedThreshold: 2, backupOverdueHours: 30,
-    }),
-  );
-}
+type Answer = (url: string, init?: RequestInit) => Promise<Response> | undefined;
 
-// Відповідає лише тим, що запит скасували.
-function hang(_input: unknown, init?: RequestInit): Promise<Response> {
-  return new Promise((_resolve, reject) => {
-    init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+function install(data: Overview, role = 'admin', override: Answer = () => undefined) {
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const own = override(url, init);
+    if (own) return own;
+    if (url.endsWith('/auth/me')) return json({ username: role, role });
+    if (url === '/api/v1/admin/servers') return json(data);
+    if (url.startsWith('/api/v1/admin/fleet/nights')) return json(fleetNights(data.servers.map((s) => s.id), 'OF'));
+    if (url.endsWith('/acknowledgement')) return json({});
+    throw new Error(`Unhandled fetch in test: ${url}`);
   });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
 }
 
-const noop = () => {};
-const view = () => (
-  <OverviewPage user={{ username: 'v', role: 'viewer' }} onOpenServer={noop} onHeartbeatConfig={noop} />
-);
-const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-
-describe('OverviewPage', () => {
-  beforeEach(() => vi.useFakeTimers());
+describe('огляд 1.1', () => {
   afterEach(() => {
-    cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
-  it('запит без відповіді обривається через 20 с з видимим попередженням', async () => {
-    vi.stubGlobal('fetch', vi.fn(hang));
-    render(view());
-    await tick(19_999);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    await tick(1);
-    expect(screen.getByRole('alert')).toHaveTextContent('не відповів за 20 секунд');
-    expect(screen.getByRole('alert')).toHaveTextContent('ще жодного разу не отримано');
+  it('бере відповідь, групи й причини з API', async () => {
+    install(overview([good, problem]));
+    render(<App />);
+    expect(await screen.findByRole('heading', { level: 1, name: /Свіжа копія є на всіх 2 серверах/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Потрібна дія 1/ })).toBeInTheDocument();
+    expect(screen.getByText('Копія лише на сервері: SFTP її не прийняв')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Взяти в роботу' })).toBeEnabled();
   });
 
-  it('після невдалого опитування показує час останнього успішного, після вдалого — прибирає', async () => {
-    let answer: () => Promise<Response> = async () => overview(1);
-    vi.stubGlobal('fetch', vi.fn(() => answer()));
-    render(view());
-    await tick(0);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-
-    answer = async () => new Response('bad gateway', { status: 502 });
-    await tick(30_000);
-    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 502');
-    expect(screen.getByRole('alert')).toHaveTextContent(/Останнє успішне оновлення: \d/);
-    expect(screen.getByText('SRV-01')).toBeInTheDocument();
-
-    answer = async () => overview(1);
-    await tick(30_000);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  it('viewer бачить, але кнопок зміни не має', async () => {
+    install(overview([problem, server({ id: 'p', status: 'pending', group: 'review', institution_name: 'Нова' })]), 'viewer');
+    render(<App />);
+    await screen.findByRole('link', { name: 'Лабораторія «Біда»' });
+    expect(screen.queryByRole('button', { name: /Взяти в роботу|Підтвердити|Так і має бути/ })).not.toBeInTheDocument();
   });
 
-  it('застарілий знімок служб позначений, свіжий — ні', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => overview(25)));
-    render(view());
-    await tick(0);
-    expect(screen.queryByText(/дані від/)).not.toBeInTheDocument();
-    cleanup();
+  it('«Взяти в роботу» надсилає ключі, які людина бачила', async () => {
+    const fetch = install(overview([problem]));
+    const user = userEvent.setup();
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Взяти в роботу' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Взяти в роботу' }));
+    const call = fetch.mock.calls.find(([url]) => String(url).endsWith('/b/acknowledgement'))!;
+    expect(call[1]!.method).toBe('PUT');
+    expect(JSON.parse(String(call[1]!.body))).toMatchObject({ kind: 'work', problemKeys: ['offsite:sftp'] });
+  });
 
-    vi.stubGlobal('fetch', vi.fn(async () => overview(27)));
-    render(view());
-    await tick(0);
-    expect(screen.getByText(/дані від/)).toBeInTheDocument();
+  it('період і теги зберігаються в адресі, період іде в запит', async () => {
+    const fetch = install(overview([good, problem]));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: '7 ночей' }));
+    expect(window.location.hash).toBe('#/?period=7');
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/v1/admin/fleet/nights?days=7', expect.anything()));
+    await user.click(screen.getByRole('button', { name: 'Відібрати за тегом Північ' }));
+    expect(window.location.hash).toBe('#/?period=7&tags=t1');
+    expect(screen.queryByRole('link', { name: 'Лабораторія «Гаразд»' })).not.toBeInTheDocument();
+  });
+
+  it('невдале опитування лишає дані, каже про їх вік і вимикає дії', async () => {
+    vi.useFakeTimers();
+    let down = false;
+    install(overview([problem]), 'admin', (url) => (down && url.includes('/admin/') ? Promise.resolve(json({}, 502)) : undefined));
+    render(<App />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    down = true;
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByRole('alert')).toHaveTextContent(/Дані на \d\d:\d\d\..*Монітор не відповідає/);
+    expect(screen.getByRole('button', { name: 'Взяти в роботу' })).toBeDisabled();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/станом на/);
+  });
+
+  it('запит без відповіді обривається через 20 с', async () => {
+    vi.useFakeTimers();
+    install(overview([]), 'admin', (url, init) =>
+      url.includes('/admin/') ? new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))) : undefined);
+    render(<App />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByRole('alert')).toHaveTextContent('Даних ще не отримано.');
+    expect(screen.queryByText(/Свіжа копія/)).not.toBeInTheDocument();
+  });
+
+  it('без копії й без даних ніщо не виглядає як успіх', async () => {
+    const empty = server({
+      group: 'review', attention: [{ key: 'first-signal', level: 'warning', text: 'Ще не було сигналу', at: null }],
+      copies: { localOkAt: null, fresh: false, sftp: { state: 'unknown', at: null }, smb: { state: 'unknown', at: null }, localOnly: false, parts: null },
+    });
+    install(overview([empty]), 'admin', (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(fleetNights([empty.id], 'N'))) : undefined));
+    render(<App />);
+    await screen.findByText('Ще не було сигналу');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Свіжа копія є на 0 із 1 сервера');
+    expect(screen.getByText('останній запуск копії: невідомо.')).toBeInTheDocument();
+    expect(screen.getByText('обслуговування: невідомо.')).toBeInTheDocument();
   });
 });

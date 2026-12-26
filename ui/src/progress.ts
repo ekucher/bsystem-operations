@@ -1,0 +1,98 @@
+// Загальний прогрес парку: числа й стани беруться з /admin/fleet/nights,
+// тут лише відбір серверів і слова.
+import { form, nightLabel } from './fmt';
+import type { FleetNights, MonitorServer, NightCounts, NightState, StageKey, StageResult } from './types';
+
+export type NightClass = keyof NightCounts;
+export type Pick =
+  | { kind: 'tonight'; stage: StageKey; result: StageResult }
+  | { kind: 'night'; date: string; cls: NightClass | 'notfull' }
+  | { kind: 'since'; value: 'new' | 'ongoing' | 'resolved' };
+
+export const STAGES: [StageKey, string][] = [
+  ['backup', 'Резервна копія'],
+  ['offsite', 'Копія поза сервером'],
+  ['maintenance', 'Обслуговування'],
+  ['health', 'Перевірка стану'],
+];
+export const RESULTS: StageResult[] = ['ok', 'warning', 'error', 'none'];
+export const NIGHT_CLASSES: NightClass[] = ['full', 'local', 'partial', 'failed', 'nodata', 'wait'];
+export const CLASS_TITLE: Record<NightClass, string> = {
+  full: 'повних', local: 'лише на сервері', partial: 'неповних', failed: 'помилок', nodata: 'немає даних', wait: 'немає результату',
+};
+
+export const resultText = (result: StageResult, n: number): string => ({
+  ok: 'готово',
+  warning: 'з попередженням',
+  error: form(n, 'помилка', 'помилки', 'помилок'),
+  none: 'ще немає результату',
+  off: 'не очікується',
+})[result];
+
+// Знак ночі з відповіді. «-» — сервера ще не було.
+const CELL: Record<string, [NightState, NightClass]> = {
+  O: ['ok', 'full'],
+  W: ['warning', 'full'],
+  L: ['local_only', 'local'],
+  P: ['partial', 'partial'],
+  F: ['failed', 'failed'],
+  N: ['nodata', 'nodata'],
+  '.': ['pending', 'wait'],
+};
+
+export const cellsOf = (data: FleetNights, id: string): string => data.servers.find((s) => s.serverId === id)?.cells ?? '';
+
+export function nightsOfServer(data: FleetNights, id: string): { night: string; state: NightState }[] {
+  const cells = cellsOf(data, id);
+  return data.columns.flatMap((c, i) => (CELL[cells[i]] ? [{ night: c.from, state: CELL[cells[i]][0] }] : []));
+}
+
+// Підсумок останнього прогону копії; null — даних немає.
+export function lastCopyRun(data: FleetNights, id: string): 'ok' | 'warning' | 'error' | null {
+  const state = nightsOfServer(data, id).filter((n) => n.state !== 'pending').pop()?.state;
+  if (state === 'failed' || state === 'partial') return 'error';
+  if (state === 'warning' || state === 'local_only') return 'warning';
+  return state === 'ok' ? 'ok' : null;
+}
+
+export function stageCount(data: FleetNights, stage: StageKey, selected: Set<string>) {
+  const count = { ok: 0, warning: 0, error: 0, none: 0, off: 0 } as Record<StageResult, number>;
+  for (const result of Object.keys(count) as StageResult[]) {
+    count[result] = data.stages[stage].servers[result].filter((id) => selected.has(id)).length;
+  }
+  return { count, total: count.ok + count.warning + count.error + count.none };
+}
+
+// Без відбору — числа відповіді. З відбором рахуємо ті самі знаки лише вибраних
+// (для тижня знак — найгірша ніч тижня).
+export function columnsFor(data: FleetNights, selected: Set<string> | null) {
+  if (!selected) return data.columns;
+  const rows = data.servers.filter((s) => selected.has(s.serverId));
+  return data.columns.map((column, i) => {
+    const counts: NightCounts = { full: 0, local: 0, partial: 0, failed: 0, nodata: 0, wait: 0 };
+    let total = 0;
+    for (const { cells } of rows) {
+      const cell = CELL[cells[i]];
+      if (cell) {
+        counts[cell[1]] += 1;
+        total += 1;
+      }
+    }
+    return { from: column.from, to: column.to, counts, total };
+  });
+}
+
+export function matchesPick(s: MonitorServer, pick: Pick, data: FleetNights | undefined): boolean {
+  if (pick.kind === 'since') return s.since === pick.value;
+  if (!data) return false;
+  if (pick.kind === 'tonight') return data.stages[pick.stage].servers[pick.result].includes(s.id);
+  const cell = CELL[cellsOf(data, s.id)[data.columns.findIndex((c) => c.from === pick.date)]];
+  if (!cell) return false;
+  return pick.cls === 'notfull' ? cell[1] !== 'full' : cell[1] === pick.cls;
+}
+
+export function pickLabel(pick: Pick, period: string): string {
+  if (pick.kind === 'since') return `з учора: ${{ new: 'нові', ongoing: 'тривають', resolved: 'відновилися' }[pick.value]}`;
+  if (pick.kind === 'tonight') return `${period}, ${STAGES.find((x) => x[0] === pick.stage)![1].toLocaleLowerCase('uk')}: ${resultText(pick.result, 2)}`;
+  return `${nightLabel(pick.date)}: ${pick.cls === 'notfull' ? 'без повної копії' : CLASS_TITLE[pick.cls]}`;
+}

@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from '../App';
+import { fleetNights, overview } from '../testData';
 import type { AlertChannelState, AlertTestResult, UserRole } from '../types';
 
 let role: UserRole;
@@ -40,7 +41,7 @@ beforeEach(() => {
       if (init?.method === 'PUT') telegramOn = (JSON.parse(String(init.body)) as { enabled: boolean }).enabled;
       return json(state());
     }
-    return json({ servers: [], heartbeatExpectedIntervalMinutes: 60, heartbeatMissedThreshold: 2, backupOverdueHours: 30 });
+    return json(url.includes('/fleet/nights') ? fleetNights([]) : overview([]));
   }));
 });
 afterEach(() => vi.unstubAllGlobals());

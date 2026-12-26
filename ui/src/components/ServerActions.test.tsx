@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { fleetNights, overview, server as monitored } from '../testData';
 import type { ServerStatus, UserRole } from '../types';
 
 const AT = '2026-01-02T00:00:00.000Z';
@@ -15,8 +16,9 @@ function json(body: unknown, code = 200): Response {
   return new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json' } });
 }
 
-function server() {
+function server(): ReturnType<typeof monitored> {
   return {
+    ...monitored(),
     id: 'a', institution_code: '00000000', product_type: 'LIMS', hostname: 'SRV-01', status, bravo_version: '5.3.0',
     created_at: AT, approved_at: AT, last_seen_at: AT, last_heartbeat_at: AT, last_backup_ok_at: AT, key_issue_until: null,
     isOnline: true, backupOverdue: false, services: null, latestByCategory: {},
@@ -25,7 +27,7 @@ function server() {
 
 async function openServer(): Promise<void> {
   render(<App />);
-  await userEvent.click(await screen.findByText('SRV-01'));
+  await userEvent.click(await screen.findByRole('link', { name: 'Лабораторія «Тест»' }));
   await screen.findByRole('heading', { name: /SRV-01/ });
 }
 
@@ -43,8 +45,11 @@ beforeEach(() => {
     if (url.endsWith('/auth/me')) {
       return json({ username: 'u', role });
     }
+    if (url.includes('/fleet/nights')) {
+      return json(fleetNights(['a']));
+    }
     return url.endsWith('/servers')
-      ? json({ servers: [server()], heartbeatExpectedIntervalMinutes: 60, heartbeatMissedThreshold: 2, backupOverdueHours: 30 })
+      ? json(overview([server()]))
       : json({ server: server(), latestByCategory: {}, backupOverdueHours: 30, events: [] });
   }));
 });
