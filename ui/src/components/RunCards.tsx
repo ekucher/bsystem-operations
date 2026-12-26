@@ -7,12 +7,13 @@ import { duration, isBadStage, Stages } from './StageList';
 
 const fullStamp = (iso: string): string => stamp(iso).replace(',', `.${year(iso)},`);
 
-// Де лежить копія. Зелений лише свіжий результат: стара копія сіра й завжди з датою та віком.
+// Де лежить копія. Зелені свіжий результат і «копія є» під датою з віком у
+// заголовку; інша стара копія сіра й завжди з власною датою та віком.
 // headAt — час, уже названий у заголовку: удруге його не показуємо.
 export function Place({ Type, label, at, state, staleHours, headAt = null }: { Type: typeof IconServer; label: string; at: string | null; state: CopyState; staleHours: number; headAt?: string | null }) {
   const same = !!at && !!headAt && stamp(at) === stamp(headAt);
   const old = !!at && Date.now() - Date.parse(at) > staleHours * 3_600_000;
-  const look = state === 'failed' ? 'bad' : state === 'off' || !at ? 'none' : old || state === 'unknown' ? 'old' : 'fresh';
+  const look = state === 'failed' ? 'bad' : state === 'off' || !at ? 'none' : state === 'unknown' || (old && !same) ? 'old' : 'fresh';
   const when = at ? `${stamp(at)} · ${age(at)} тому` : '';
   return (
     <li className={`place place-${look}`}>
