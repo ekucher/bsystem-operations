@@ -93,14 +93,15 @@ describe('App', () => {
     render(<App />);
 
     await user.click(await screen.findByRole('link', { name: 'Лабораторія «Тест»' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Лабораторія «Тест»' })).toHaveFocus();
+    const title = await screen.findByRole('heading', { level: 1, name: 'Лабораторія «Тест»' });
+    await waitFor(() => expect(title).toHaveFocus());
     expect(screen.getByRole('tab', { name: 'Стан' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('tab', { name: 'Конфігурація' })).not.toBeInTheDocument();
 
     screen.getByRole('tab', { name: 'Стан' }).focus();
     await user.keyboard('{End}');
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Історія' })).toHaveAttribute('aria-selected', 'true'));
-    expect(screen.getByRole('tab', { name: 'Історія' })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Історія' })).toHaveFocus());
     expect(window.location.hash).toBe(`#/server/${SERVER_ID}/history`);
 
     await user.click(screen.getByRole('link', { name: 'Огляд' , current: false }));
