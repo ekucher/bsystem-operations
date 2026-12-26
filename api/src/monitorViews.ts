@@ -39,6 +39,7 @@ export interface CopiesView {
   parts: { published: number | null; enabled: number | null } | null;
 }
 
+// problemKeys — що взяли в роботу; проблема, яка зникла й повернулася, — нова.
 export interface AcknowledgementView {
   kind: 'work' | 'planned';
   by: string;
@@ -47,6 +48,8 @@ export interface AcknowledgementView {
   note: string | null;
   problemKeys: string[];
   active: boolean;
+  // Коли всі взяті в роботу проблеми зникли; позначка вже не оживе.
+  closedAt: string | null;
   // null — діє.
   inactiveReason: 'expired' | 'new_problem' | 'resolved' | null;
   newProblemKeys: string[];

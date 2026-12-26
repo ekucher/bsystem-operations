@@ -35,7 +35,7 @@ async function setup() {
   };
   const event = (serverId: string, category: string, severity: Severity, at: string, details: object = {}, services?: unknown[]) =>
     ctx.repository.insertEvent({
-      serverId, category, severity, now: NOW, occurredAt: at,
+      serverId, category, severity, now: new Date().toISOString(), occurredAt: at,
       payload: { message: 'подія', component: category === 'backup' ? 'Archive' : 'X', details, services } as never,
     });
   // Прогін: ніч за київським часом початку, наприклад «20260113_230000».
@@ -169,6 +169,52 @@ describe('огляд', () => {
   });
 });
 
+describe('нове проти стану добу тому', () => {
+  it('інша критична проблема — нове; місця — за останнім прогоном', async () => {
+    const { add, backup, event, healthy, overview } = await setup();
+    const id = add();
+    healthy(id);
+    backup(id, '20260112_230000', '2026-01-12T22:00:00.000Z', [...LOCAL, SFTP_BAD]);
+    backup(id, '20260113_230000', '2026-01-13T21:40:00.000Z', [...LOCAL, SFTP_OK]);
+    backup(id, '20260114_010000', '2026-01-13T23:40:00.000Z', [...LOCAL, SFTP_BAD]);
+    const row = async () => (await overview()).servers[0];
+    expect(await row()).toMatchObject({ since: 'ongoing', copies: { sftp: { state: 'failed', at: '2026-01-13T21:40:00.000Z' } } });
+    event(id, 'maintenance', 'ERROR', '2026-01-14T01:00:00.000Z', { exitCode: 60 });
+    expect((await row()).since).toBe('new');
+  });
+});
+
+describe('незрозумілі події й пропущені запуски', () => {
+  it('не стирають попереднього збою', async () => {
+    const { add, backup, event, healthy, overview, get } = await setup();
+    const id = add();
+    healthy(id);
+    backup(id, '20260113_120500', '2026-01-13T11:00:00.000Z', [...LOCAL, SFTP_OK]);
+    event(id, 'backup', 'ERROR', '2026-01-13T21:05:00.000Z', { ...FAILED, generationId: '20260113_230000' });
+    event(id, 'maintenance', 'ERROR', '2026-01-14T00:00:00.000Z', { exitCode: 60, stages: [stage('Реставрація моделі', 'FAIL')] });
+    const keys = async () => (await overview()).servers[0].attention.map((r: { key: string }) => r.key);
+    const before = await keys();
+    expect(before).toEqual(['backup:failed:код 41', 'maintenance:Реставрація моделі']);
+    event(id, 'backup', 'SUCCESS', '2026-01-13T21:35:00.000Z', { status: 'НОВИЙ', exitCode: 0 });
+    event(id, 'maintenance', 'WARNING', '2026-01-14T00:10:00.000Z', { earlyTermination: true, exitCode: 20 });
+    expect(await keys()).toEqual([...before, 'backup:unrecognized']);
+    expect((await overview()).servers[0].copies.fresh).toBe(false);
+    expect((await get(`/servers/${id}`)).body).toMatchObject({ lastAttempt: { outcome: 'failed' }, lastMaintenance: { outcome: 'error' }, nights: expect.arrayContaining([expect.objectContaining({ night: '2026-01-13', maintenance: 'error' })]) });
+  });
+
+  it('сервер, підключений учора без копій, видно', async () => {
+    const { overview, repository } = await setup();
+    const { id } = addApprovedServer(repository, 'NEW', '2026-01-13T08:00:00.000Z');
+    repository.closeKeyIssuance(id, repository.getServer(id)!.api_key_hash!);
+    repository.touchLastSeen(id, NOW);
+    const first = async () => (await overview()).servers[0].attention.find((r: { key: string }) => r.key === 'backup:first').level;
+    expect(await first()).toBe('warning');
+    vi.setSystemTime('2026-01-14T15:00:00.000Z');
+    repository.touchLastSeen(id, '2026-01-14T15:00:00.000Z');
+    expect(await first()).toBe('critical');
+  });
+});
+
 describe('ночі', () => {
   it('прогони о 20:00 і 21:30 належать своїй ночі, попередня не порожня', async () => {
     const { add, backup, get } = await setup();
@@ -204,15 +250,39 @@ describe('ночі', () => {
     event(ok, 'maintenance', 'SUCCESS', '2026-01-13T23:30:00.000Z');
     const { body } = await get('/fleet/nights?from=2026-01-12&to=2026-01-13');
     const row = (id: string) => body.servers.find((s: { serverId: string }) => s.serverId === id);
-    expect([ok, bad, silent, office, fresh].map((id) => row(id).cells)).toEqual(['LO', 'P.', 'NN', 'NN', '-N']);
+    expect([ok, bad, silent, office, fresh].map((id) => row(id).cells)).toEqual(['LO', 'PN', 'NN', 'NN', '-N']);
     expect(row(ok).results).toEqual({ backup: 'ok', offsite: 'error', maintenance: 'error', health: 'none' });
+    // Прогін, пропущений через зайняте блокування, копії не дав.
+    expect((await get(`/servers/${bad}/nights`)).body.nights[0]).toMatchObject({ state: 'nodata', attempts: 0, reason: 'пропущено: уже працює інший екземпляр (код 20)' });
     expect(row(office).results.backup).toBe('off');
     expect(body.stages.backup).toMatchObject({ total: 4, counts: { ok: 1, warning: 0, error: 1, none: 2, off: 1 }, servers: { ok: [ok], error: [bad], off: [office] } });
     expect(body.columns.map((c: { total: number }) => c.total)).toEqual([4, 5]);
-    expect(body.columns[1].counts).toEqual({ full: 1, local: 0, partial: 0, failed: 0, nodata: 3, wait: 1 });
+    expect(body.columns[1].counts).toEqual({ full: 1, local: 0, partial: 0, failed: 0, nodata: 4, wait: 0 });
     // До 08:00 результату останньої ночі ще чекають.
     vi.setSystemTime('2026-01-14T05:00:00.000Z');
     expect((await get('/fleet/nights')).body.servers.map((s: { cells: string }) => s.cells).sort()).toEqual(['.', '.', '.', '.', 'O']);
+  });
+
+  it('порожні ночі періоду не ховаються за однією повною', async () => {
+    const { add, backup, event, get, db } = await setup();
+    const id = add();
+    const results = async (query: string) => (await get(`/fleet/nights?${query}`)).body.servers[0].results;
+    backup(id, '20260107_230000', '2026-01-07T22:00:00.000Z', [...LOCAL, SFTP_OK]);
+    event(id, 'maintenance', 'SUCCESS', '2026-01-08T00:30:00.000Z');
+    event(id, 'health', 'WARNING', '2026-01-08T00:30:00.000Z');
+    const { body } = await get('/fleet/nights?days=7');
+    expect(body.servers[0]).toMatchObject({ cells: 'ONNNNNN', results: { backup: 'none', offsite: 'none', maintenance: 'none', health: 'warning' } });
+    expect(body.stages.backup).toMatchObject({ total: 1, counts: { ok: 0, none: 1 } });
+    expect(await results('from=2026-01-07&to=2026-01-07')).toEqual({ backup: 'ok', offsite: 'ok', maintenance: 'ok', health: 'warning' });
+    // Ночі, якої ще чекають, успіх не заперечує.
+    vi.setSystemTime('2026-01-08T20:30:00.000Z');
+    expect((await results('days=2')).backup).toBe('ok');
+    vi.setSystemTime(NOW);
+    db.exec("UPDATE servers SET server_profile = 'working-hours'");
+    expect((await results('days=7')).backup).toBe('ok');
+    expect((await results('days=6')).backup).toBe('off');
+    db.exec('DELETE FROM backup_nights');
+    expect((await results('days=30')).backup).toBe('none');
   });
 
   it('понад 90 ночей — тижні від понеділка; період обмежено', async () => {
@@ -382,11 +452,48 @@ describe('взяти в роботу', () => {
     expect((await overview()).summary).toMatchObject({ inWork: 1, fresh: 1, groups: { action: 1 } });
     event(id, 'maintenance', 'ERROR', '2026-01-14T02:00:00.000Z');
     const { servers: [server], summary } = await overview();
-    expect(server.acknowledgement).toMatchObject({ active: false, inactiveReason: 'new_problem', newProblemKeys: ['maintenance:last'] });
+    expect(server.acknowledgement).toMatchObject({ active: false, inactiveReason: 'new_problem', newProblemKeys: ['maintenance:last'], closedAt: null });
     expect(summary.inWork).toBe(0);
     expect((await send('delete', `/servers/${id}/acknowledgement`)).status).toBe(204);
     expect((await send('delete', `/servers/${id}/acknowledgement`)).status).toBe(204);
     expect((await overview()).servers[0].acknowledgement).toBeNull();
+  });
+
+  it('проблема зникла й повернулася — це нова справа', async () => {
+    const { add, backup, healthy, send, overview, repository } = await setup();
+    const id = add();
+    healthy(id);
+    const run = (day: number, stages: object[]) => {
+      vi.setSystemTime(`2026-01-${day + 1}T07:00:00.000Z`);
+      repository.touchLastSeen(id, new Date().toISOString());
+      backup(id, `202601${day}_230000`, `2026-01-${day}T22:00:00.000Z`, [...LOCAL, ...stages]);
+    };
+    const ack = async () => (await overview()).servers[0].acknowledgement;
+    run(13, [SFTP_BAD, stage('Перевірка резервних копій', 'ERROR')]);
+    await send('put', `/servers/${id}/acknowledgement`, { problemKeys: ['offsite:sftp', 'backup:Перевірка резервних копій'], until: '2026-01-28T06:00:00.000Z' });
+    expect(await ack()).toMatchObject({ active: true, closedAt: null });
+    // Одна з двох зникла: справа триває, але повернення зниклої — нове.
+    run(14, [SFTP_BAD]);
+    expect(await ack()).toMatchObject({ active: true });
+    run(15, [SFTP_BAD, stage('Перевірка резервних копій', 'ERROR')]);
+    expect(await ack()).toMatchObject({ active: false, inactiveReason: 'new_problem', newProblemKeys: ['backup:Перевірка резервних копій'] });
+    run(16, [SFTP_OK]);
+    run(17, [SFTP_BAD]);
+    expect(await ack()).toMatchObject({ active: false, inactiveReason: 'resolved', closedAt: '2026-01-17T07:00:00.000Z', newProblemKeys: ['offsite:sftp'] });
+  });
+
+  it('зв’язок відновився без жодної події й зник знову', async () => {
+    const { add, backup, healthy, send, overview, repository, db } = await setup();
+    const id = add();
+    healthy(id);
+    backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, SFTP_OK]);
+    db.exec("UPDATE servers SET last_seen_at = '2026-01-14T01:00:00.000Z'");
+    await send('put', `/servers/${id}/acknowledgement`, { problemKeys: ['offline'], until: '2026-01-15T06:00:00.000Z' });
+    const ack = async () => (await overview()).servers[0].acknowledgement;
+    expect((await ack()).active).toBe(true);
+    repository.touchHeartbeat(id, NOW);
+    vi.setSystemTime('2026-01-14T10:00:00.000Z');
+    expect(await ack()).toMatchObject({ active: false, inactiveReason: 'resolved', newProblemKeys: ['offline'] });
   });
 
   it('межі строку, порожні ключі, непідтверджений сервер', async () => {

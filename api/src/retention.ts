@@ -1,7 +1,7 @@
 import { DESTINATIONS } from './alertChannels.js';
 import type { AppConfig } from './config.js';
 import { addDays, latestNight } from './kyivTime.js';
-import type { NightStore } from './nightStore.js';
+import type { NightStore, NightWriter } from './nightStore.js';
 import { NIGHTS_LIMIT } from './schemas.js';
 import type { NotificationStore } from './notificationStore.js';
 import type { OperationsRepository } from './repository.js';
@@ -9,9 +9,14 @@ import type { OperationsRepository } from './repository.js';
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 // Добові підсумки переживають події, з яких їх складено.
-export function scheduleNightCleanup(nights: NightStore): NodeJS.Timeout {
+export function scheduleNightCleanup(nights: NightStore, writer: NightWriter): NodeJS.Timeout {
   const run = (): void => {
     try {
+      const recounted = writer.recount(new Date().toISOString());
+      if (recounted > 0) {
+        // eslint-disable-next-line no-console
+        console.log(`nights: recounted ${recounted} night(s) after a failed summary`);
+      }
       const deleted = nights.deleteOlderThan(addDays(latestNight(new Date()), 1 - NIGHTS_LIMIT));
       if (deleted > 0) {
         // eslint-disable-next-line no-console
@@ -23,7 +28,8 @@ export function scheduleNightCleanup(nights: NightStore): NodeJS.Timeout {
     }
   };
   run();
-  return setInterval(run, ONE_DAY_MS);
+  // Щогодини: ніч, підсумок якої не вдався, доти показано без даних.
+  return setInterval(run, ONE_DAY_MS / 24);
 }
 
 // Grilling Q15: keep 90 days of event history. Runs once at startup (so a

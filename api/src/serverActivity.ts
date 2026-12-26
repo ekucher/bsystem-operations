@@ -13,7 +13,7 @@ import type {
   TaskRunView,
 } from './monitorViews.js';
 import type { BackupNightRow } from './nightStore.js';
-import { isCompleteCopy, runDuration, severityOutcome, summarizeBackup } from './nightSummary.js';
+import { isCompleteCopy, isSkippedRun, runDuration, streamOutcome, summarizeBackup } from './nightSummary.js';
 import type { EventRow } from './repository.js';
 import type { EventKind, EventPageQuery } from './schemas.js';
 import { parseEventPayload } from './serverStatus.js';
@@ -65,7 +65,7 @@ const startOf = (at: string, durationMs: number | null): string | null =>
 function toMaintenanceRun(row: EventRow): MaintenanceRunView {
   const payload = toLoosePayload(parseEventPayload(row.payload));
   const durationMs = runDuration(payload.details);
-  const outcome = severityOutcome(row.severity);
+  const outcome = streamOutcome(row.severity, payload);
   return {
     eventId: row.id,
     outcome,
@@ -76,6 +76,9 @@ function toMaintenanceRun(row: EventRow): MaintenanceRunView {
     stages: viewStages(payload.details),
   };
 }
+
+export const isRecognizedBackup = (row: EventRow): boolean =>
+  summarizeBackup({ stream: 'backup', severity: row.severity, payload: parseEventPayload(row.payload), at: eventAt(row) }) !== null;
 
 function toBackupRun(row: EventRow): BackupRunView {
   const payload = parseEventPayload(row.payload);
@@ -171,6 +174,12 @@ export class ServerActivity {
       .all(serverId, stream, limit) as EventRow[];
   }
 
+  // Останній прогін, результат якого зрозумілий.
+  private lastRun(serverId: string): BackupRunView | null {
+    const row = this.latest(serverId, 'backup', 50).find((event) => isRecognizedBackup(event));
+    return row ? toBackupRun(row) : null;
+  }
+
   private completeCopies(serverId: string, limit: number): EventRow[] {
     return this.latest(
       serverId,
@@ -199,12 +208,14 @@ export class ServerActivity {
   } {
     const complete = this.completeCopies(serverId, 1)[0];
     const night = nights.filter(({ outcome }) => isCompleteCopy(outcome)).at(-1);
-    const newest = this.latest(serverId, 'backup', 1)[0];
-    const maintenance = this.latest(serverId, 'maintenance', 1)[0];
-    const maintenanceOk = this.latest(serverId, 'maintenance', 1, "AND severity IN ('SUCCESS', 'WARNING')")[0];
+    const attempt = this.lastRun(serverId);
+    // Пропущений запуск обслуговування — не обслуговування.
+    const done = "AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.details.exitCode') IS NOT 20 ELSE 1 END";
+    const maintenance = this.latest(serverId, 'maintenance', 1, done)[0];
+    const maintenanceOk = this.latest(serverId, 'maintenance', 1, `${done} AND severity IN ('SUCCESS', 'WARNING')`)[0];
     return {
       lastBackup: complete ? toBackupRun(complete) : night ? nightAsRun(night) : null,
-      lastAttempt: newest && newest.id !== complete?.id ? toBackupRun(newest) : null,
+      lastAttempt: attempt && attempt.eventId !== complete?.id ? attempt : null,
       lastMaintenance: maintenance ? toMaintenanceRun(maintenance) : null,
       lastMaintenanceOk: maintenanceOk ? toMaintenanceRun(maintenanceOk) : null,
     };
@@ -222,7 +233,6 @@ export class ServerActivity {
         return [];
       }
       const durationMs = runDuration(payload.details);
-      const skipped = payload.details.earlyTermination === true && payload.details.exitCode === 20;
       return [
         {
           eventId: row.id,
@@ -230,7 +240,7 @@ export class ServerActivity {
           startedAt: run?.startedAt ?? startOf(at, durationMs),
           finishedAt: at,
           durationMs,
-          result: skipped ? 'skipped' : severityOutcome(row.severity),
+          result: isSkippedRun(payload) ? 'skipped' : streamOutcome(row.severity, payload),
           text: row.severity === 'SUCCESS' ? humanMessage(payload.message) : describeProblems(payload)[0],
         },
       ];
@@ -325,7 +335,7 @@ export class ServerActivity {
       .filter((run): run is BackupRunView & { generationId: string } => run.generationId !== null)
       .sort((a, b) => (a.finishedAt < b.finishedAt ? 1 : -1))
       .slice(0, RECOVERY_COPIES);
-    const newest = this.latest(serverId, 'backup', 1).map(toBackupRun)[0];
+    const newest = this.lastRun(serverId);
     const failed = newest && !isCompleteCopy(newest.outcome) && !(copies[0]?.finishedAt > newest.finishedAt) ? newest : null;
     return {
       copies: copies.map(({ generationId, startedAt, finishedAt, published, enabled, sftp, smb }) => ({

@@ -79,7 +79,10 @@ export interface LoosePayload {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
-const records = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+// Справжній прогін має до кількох десятків етапів; довший перелік — чужий.
+const MAX_ITEMS = 100;
+const records = (value: unknown): Record<string, unknown>[] =>
+  Array.isArray(value) ? value.slice(0, MAX_ITEMS).filter(isRecord) : [];
 
 // Тіло події чуже: далі ним користуються лише в цьому вигляді.
 export function toLoosePayload(value: unknown): LoosePayload {
@@ -130,35 +133,62 @@ export const viewStages = (details: Record<string, unknown>): StageView[] | null
     details: stage.details && humanTerms(stage.details),
   })) ?? null;
 
-export const stageProblem = (stage: StageView): string =>
+const stageProblem = (stage: StageView): string =>
   humanTerms(`${stage.name}: ${stage.details ?? STAGE_TEXT[stage.status as keyof typeof STAGE_TEXT]}`);
+
+export interface ProblemCause {
+  // Сталий між ночами: назва етапу, компонент із кодом причини або код
+  // завершення, без чисел і часу.
+  code: string;
+  text: string;
+}
+
+const causeCode = (...parts: string[]): string =>
+  parts
+    .filter(Boolean)
+    .join(':')
+    .replace(/\d+([.:_-]\d+)*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+
+export const stageCause = (stage: StageView): ProblemCause => ({ code: causeCode(stage.name) || 'stage', text: stageProblem(stage) });
 
 // Текст самої події узагальнений, а конкретика лежить у details різних форм.
 // Тут вона збирається в список від конкретного до загального.
-export function describeProblems(payload: unknown): string[] {
+export function problemCauses(payload: unknown): ProblemCause[] {
   const { message, details } = toLoosePayload(payload);
-  const found: string[] = [];
+  const found: ProblemCause[] = [];
+  const add = (code: string, why: string): void => {
+    const cause = { code, text: humanTerms(why) };
+    if (why && !found.some(({ text: known }) => known === cause.text)) {
+      found.push(cause);
+    }
+  };
   const reasons = records(details.componentReasons);
   for (const reason of reasons) {
     const why = text(reason.reason) || text(reason.reasonCode);
+    const component = text(reason.component);
     if (why) {
-      found.push(text(reason.component) ? `${text(reason.component)}: ${why}` : why);
+      add(causeCode(component, text(reason.reasonCode)) || 'component', component ? `${component}: ${why}` : why);
     }
   }
   if (Array.isArray(details.problems)) {
-    found.push(...details.problems.map(text));
+    for (const problem of details.problems.slice(0, MAX_ITEMS)) {
+      add('problems', text(problem));
+    }
   }
   if (isRecord(details.components)) {
-    for (const [name, component] of Object.entries(details.components)) {
+    for (const [name, component] of Object.entries(details.components).slice(0, MAX_ITEMS)) {
       if (isRecord(component) && component.success === false) {
-        found.push(`${name}: ${text(component.error) || text(component.status) || 'помилка'}`);
+        const status = text(component.status);
+        add(causeCode(name, status), `${name}: ${text(component.error) || status || 'помилка'}`);
       }
     }
   }
   if (text(details.failedPath)) {
-    found.push(
-      `${details.isPrivilegeFailure === true ? 'Немає прав на' : 'Недоступний шлях'} ${text(details.failedPath)}`,
-    );
+    const denied = details.isPrivilegeFailure === true;
+    add(denied ? 'path-denied' : 'path', `${denied ? 'Немає прав на' : 'Недоступний шлях'} ${text(details.failedPath)}`);
   }
   const stages = rawStages(details) ?? [];
   const failed = stages.filter((stage) => stage.status === 'error');
@@ -167,12 +197,18 @@ export function describeProblems(payload: unknown): string[] {
   const named = reasons.map((reason) => text(reason.component)).filter(Boolean);
   for (const stage of failed.length > 0 ? failed : stages.filter(({ status }) => status === 'warning')) {
     if (!named.some((component) => stage.name.endsWith(component))) {
-      found.push(stageProblem(stage));
+      const cause = stageCause(stage);
+      add(cause.code, cause.text);
     }
   }
-  const unique = [...new Set(found.filter(Boolean).map(humanTerms))];
-  return unique.length > 0 ? unique : [exitCodeText(details.exitCode) ?? humanMessage(message)];
+  if (found.length > 0) {
+    return found;
+  }
+  const byCode = exitCodeText(details.exitCode);
+  return [byCode === null ? { code: 'last', text: humanMessage(message) } : { code: `код ${details.exitCode as number}`, text: byCode }];
 }
+
+export const describeProblems = (payload: unknown): string[] => problemCauses(payload).map((cause) => cause.text);
 
 export function plural(n: number, one: string, few: string, many: string): string {
   const tens = n % 100;

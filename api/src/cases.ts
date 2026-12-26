@@ -13,6 +13,8 @@ export interface AcknowledgementRecord {
   until: string;
   note: string | null;
   problemKeys: string[];
+  openKeys: string[];
+  closedAt: string | null;
 }
 
 interface Episode {
@@ -70,13 +72,15 @@ export class CaseStore {
     private readonly repository: OperationsRepository,
   ) {}
 
-  acknowledgements(): Map<string, AcknowledgementRecord> {
+  acknowledgements(serverId: string | null = null): Map<string, AcknowledgementRecord> {
     const rows = this.db
-      .prepare('SELECT a.*, u.username FROM acknowledgements a JOIN users u ON u.id = a.created_by')
-      .all() as {
+      .prepare('SELECT a.*, u.username FROM acknowledgements a JOIN users u ON u.id = a.created_by WHERE ? IS NULL OR a.server_id = ?')
+      .all(serverId, serverId) as {
       server_id: string;
       kind: 'work' | 'planned';
       problem_keys: string;
+      open_keys: string;
+      closed_at: string | null;
       note: string | null;
       until: string;
       created_at: string;
@@ -92,22 +96,49 @@ export class CaseStore {
           until: row.until,
           note: row.note,
           problemKeys: JSON.parse(row.problem_keys) as string[],
+          openKeys: JSON.parse(row.open_keys) as string[],
+          closedAt: row.closed_at,
         },
       ]),
     );
   }
 
   acknowledge(serverId: string, input: AcknowledgementRequest, adminUserId: string, now: string): void {
+    const keys = JSON.stringify([...new Set(input.problemKeys)]);
     this.db.transaction(() => {
       this.db
         .prepare(
-          `INSERT OR REPLACE INTO acknowledgements (server_id, kind, problem_keys, note, until, created_at, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR REPLACE INTO acknowledgements (server_id, kind, problem_keys, open_keys, note, until, created_at, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(serverId, input.kind, JSON.stringify([...new Set(input.problemKeys)]), input.note, input.until, now, adminUserId);
+        .run(serverId, input.kind, keys, keys, input.note, input.until, now, adminUserId);
       const action = input.kind === 'planned' ? 'planned_work' : 'acknowledge';
       this.repository.recordAdminAction({ action, serverId, adminUserId, reason: input.note ?? undefined, now });
     })();
+  }
+
+  hasOpenAcknowledgement(serverId: string, now: string): boolean {
+    return (
+      this.db
+        .prepare('SELECT 1 FROM acknowledgements WHERE server_id = ? AND closed_at IS NULL AND until > ?')
+        .get(serverId, now) !== undefined
+    );
+  }
+
+  // Проблема, що зникла, вибуває назавжди; без жодної взята в роботу справа
+  // закривається. Планові роботи тривають до свого строку.
+  closeResolved(serverId: string, critical: string[], now: string): void {
+    const ack = this.acknowledgements(serverId).get(serverId);
+    if (!ack || ack.closedAt !== null) {
+      return;
+    }
+    const open = ack.openKeys.filter((key) => critical.includes(key));
+    const closedAt = ack.kind === 'work' && open.length === 0 ? now : null;
+    if (open.length < ack.openKeys.length || closedAt !== null) {
+      this.db
+        .prepare('UPDATE acknowledgements SET open_keys = ?, closed_at = ? WHERE server_id = ?')
+        .run(JSON.stringify(open), closedAt, serverId);
+    }
   }
 
   removeAcknowledgement(serverId: string, adminUserId: string, now: string): void {

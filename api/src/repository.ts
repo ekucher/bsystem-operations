@@ -493,6 +493,7 @@ export class OperationsRepository {
         profile: agent.serverProfile ?? null,
         id,
       });
+    this.afterReport(id, now);
   }
 
   touchHeartbeat(id: string, now: string, agent: { bravoVersion?: string; serverProfile?: string } = {}): void {
@@ -524,7 +525,7 @@ export class OperationsRepository {
     const stream = classifyEvent(input.category, input.severity, payload);
     const occurredAt = input.occurredAt ? eventTime(input.occurredAt, input.now) : null;
     this.db.transaction(() => {
-      const { changes } = this.db
+      const { changes, lastInsertRowid } = this.db
         .prepare(
           `INSERT INTO events (server_id, category, severity, payload, created_at, event_id, occurred_at, stream)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -543,23 +544,37 @@ export class OperationsRepository {
       if (changes === 0) {
         return;
       }
-      this.nightWriter ??= new NightWriter(this.db);
-      this.nightWriter.record(
-        { serverId: input.serverId, stream, severity: input.severity, payload, at: occurredAt ?? eventTime(null, input.now) },
-        input.now,
-      );
+      const at = occurredAt ?? eventTime(null, input.now);
       if (isSuccessfulBackup(stream, input.severity, payload)) {
         // Окремо від events: ретенція не стирає час останнього бекапу, а
         // запізнілий старий успіх не відсуває його назад.
-        const okAt = occurredAt ?? eventTime(null, input.now);
         this.db
           .prepare(
             `UPDATE servers SET last_backup_ok_at = ?
              WHERE id = ? AND (last_backup_ok_at IS NULL OR last_backup_ok_at < ?)`,
           )
-          .run(okAt, input.serverId, okAt);
+          .run(at, input.serverId, at);
       }
+      this.nightWriter ??= new NightWriter(this.db);
+      this.nightWriter.record(
+        { id: Number(lastInsertRowid), serverId: input.serverId, stream, severity: input.severity, payload, at },
+        input.now,
+      );
     })();
+    this.afterReport(input.serverId, input.now);
+  }
+
+  // Монітор тут закриває взяті в роботу проблеми, що зникли. Його збій не має
+  // відхилити подію, яку вже записано.
+  onReport: ((serverId: string, now: string) => void) | undefined;
+
+  private afterReport(serverId: string, now: string): void {
+    try {
+      this.onReport?.(serverId, now);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(`monitor: report follow-up failed, server=${serverId}: ${err instanceof Error ? err.message : 'unknown error'}`);
+    }
   }
 
   // Скільки місця зайняли події сервера від `since`; 500 — рядок без тіла
@@ -635,6 +650,16 @@ export class OperationsRepository {
 
   listLatestEventPerCategory(serverId: string): EventRow[] {
     return this.latestEventPerStream(serverId);
+  }
+
+  // Останні події потоку, найновіші першими.
+  listStreamEvents(serverId: string, stream: EventStream, before: string, limit: number): EventRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM events WHERE server_id = ? AND stream = ? AND COALESCE(occurred_at, created_at) <= ?
+         ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC LIMIT ?`,
+      )
+      .all(serverId, stream, before, limit) as EventRow[];
   }
 
   // Остання Health-подія зі знімком служб: подія «недоступне середовище»

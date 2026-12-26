@@ -130,7 +130,7 @@ components:
       properties:
         key:
           type: string
-          description: Сталий ключ проблеми, напр. offline, backup:failed, backup:overdue, offsite:sftp, service:BRAVO, health:SFTP
+          description: "Сталий ключ проблеми, напр. offline, backup:first, backup:overdue, backup:failed:код 41, offsite:sftp, service:BRAVO, maintenance:Реставрація моделі"
         level: { type: string, enum: [critical, warning] }
         text: { type: string }
         at: { type: string, format: date-time, nullable: true }
@@ -161,7 +161,7 @@ components:
             enabled: { type: integer, nullable: true }
     Acknowledgement:
       type: object
-      required: [kind, by, at, until, note, problemKeys, active, inactiveReason, newProblemKeys]
+      required: [kind, by, at, until, note, problemKeys, active, closedAt, inactiveReason, newProblemKeys]
       properties:
         kind: { type: string, enum: [work, planned] }
         by: { type: string }
@@ -170,6 +170,7 @@ components:
         note: { type: string, nullable: true }
         problemKeys: { type: array, items: { type: string } }
         active: { type: boolean }
+        closedAt: { type: string, format: date-time, nullable: true, description: "Коли зникли всі взяті в роботу проблеми; закрита позначка не оживає" }
         inactiveReason: { type: string, nullable: true, enum: [expired, new_problem, resolved, null] }
         newProblemKeys: { type: array, items: { type: string } }
     AcknowledgementRequest:

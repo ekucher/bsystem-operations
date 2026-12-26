@@ -41,11 +41,16 @@ function generationWall(id: string): number | null {
   return Number.isNaN(wall) || new Date(wall).toISOString() !== iso ? null : wall;
 }
 
-// Час, далекий від часу самої події, — збитий годинник: він створив би ніч у
-// майбутньому.
+// Прогін починається до своєї події. Пізніший або далекий від неї час —
+// збитий годинник: він створив би ніч, якої ще не було. Година запасу — на
+// осіннє переведення годинника.
 function plausibleWall(id: string | null, finishedMs: number): number | null {
   const wall = id === null ? null : generationWall(id);
-  return wall !== null && Math.abs(wall - kyivWall(finishedMs)) <= 2 * DAY_MS ? wall : null;
+  if (wall === null) {
+    return null;
+  }
+  const age = kyivWall(finishedMs) - wall;
+  return age >= -DAY_MS / 24 && age <= 2 * DAY_MS ? wall : null;
 }
 
 const SFTP_COPY = 'SFTP: резервні копії';
@@ -54,6 +59,8 @@ const SMB_COPY = /^(SMB|Копіювання архівів на NAS\/SMB)$/;
 // відсутності етапу, тож незнайома назва робить висновок неможливим.
 const KNOWN_STAGE =
   /^(Архівація \S+|Перевірка (вільного місця|середовища|складу джерел|шляхів|резервних копій)|Локальна синхронізація BAZA_(APP|WWW)|SFTP: (резервні копії|BAZA_(APP|WWW)(\/BAZA_WWW)?)|SMB|Копіювання архівів на NAS\/SMB|Очищення старих (backup generation|журналів)|Post-backup [Hh]ealth|Notification)$/;
+
+export const isOffsiteCopyStage = (name: string): boolean => name === SFTP_COPY || SMB_COPY.test(name);
 
 const PLACE_STATE: Partial<Record<StageView['status'], CopyState>> = { ok: 'ok', warning: 'warning', error: 'failed' };
 
@@ -104,7 +111,7 @@ export function summarizeBackup(event: {
     outcome =
       sftp === 'failed' || smb === 'failed'
         ? 'local_only'
-        : event.severity === 'SUCCESS' && sftp !== 'warning' && smb !== 'warning'
+        : event.severity === 'SUCCESS' && !(rawStages(details) ?? []).some(({ status }) => status === 'warning' || status === 'error')
           ? 'ok'
           : 'warning';
   } else if (details.status === 'INCOMPLETE') {
@@ -140,13 +147,28 @@ export function summarizeBackup(event: {
   };
 }
 
-export const severityOutcome = (severity: string): RunOutcome =>
-  severity === 'SUCCESS' ? 'ok' : severity === 'WARNING' ? 'warning' : 'error';
+// Пропущений через зайняте блокування запуск (код 20) нічого не робив, тож і
+// попереднього результату не змінює.
+export const isSkippedRun = (payload: unknown): boolean => toLoosePayload(payload).details.exitCode === 20;
 
+// Результат обслуговування й перевірки стану визначає severity, яку Toolkit
+// виводить із коду завершення. Успіх із помилковим етапом успіхом не є.
+export function streamOutcome(severity: string, payload: unknown): RunOutcome {
+  if (severity !== 'SUCCESS') {
+    return severity === 'WARNING' ? 'warning' : 'error';
+  }
+  const stages = rawStages(toLoosePayload(payload).details) ?? [];
+  return stages.some(({ status }) => status === 'error') ? 'warning' : 'ok';
+}
+
+// null — запуск пропущено.
 export function summarizeStreamNight(event: { severity: string; payload: unknown; at: string }): {
   night: string;
   outcome: RunOutcome;
-} {
+} | null {
+  if (isSkippedRun(event.payload)) {
+    return null;
+  }
   const duration = runDuration(toLoosePayload(event.payload).details) ?? 0;
-  return { night: nightOf(Date.parse(event.at) - duration), outcome: severityOutcome(event.severity) };
+  return { night: nightOf(Date.parse(event.at) - duration), outcome: streamOutcome(event.severity, event.payload) };
 }

@@ -133,8 +133,7 @@ export function createMonitorRouter(repository: OperationsRepository, monitor: M
       return;
     }
     const until = new Date(body.until).toISOString();
-    monitor.cases.acknowledge(server.id, { ...body, until }, req.authUser!.id, now.toISOString());
-    res.json(monitor.acknowledgementOf(server, now));
+    res.json(monitor.acknowledge(server, { ...body, until }, req.authUser!.id, now));
   }));
 
   router.delete('/admin/servers/:serverId/acknowledgement', ...write, onServer((server, req, res) => {

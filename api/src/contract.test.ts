@@ -49,8 +49,16 @@ function setup(alertTargets: AlertTargets = TWO) {
   return { ...ctx, id, apiKey, send, store: new NotificationStore(ctx.db) };
 }
 
-beforeEach(() => void vi.spyOn(console, 'log').mockImplementation(() => undefined));
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  // Час у еталонах сталий, а повідомлення, старше за добу, вже не надсилається.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime('2026-12-25T06:30:03.000Z');
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe.each(['app', 'ingest'] as const)('контракт: повідомлення (%s)', (name) => {
   beforeEach(() => void (port = name));

@@ -79,6 +79,7 @@ const LATEST_TABLES = [
   'events',
   'institution_contacts',
   'institution_tags',
+  'night_recounts',
   'notification_deliveries',
   'notifications',
   'offline_alerts',

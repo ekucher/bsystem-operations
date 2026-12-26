@@ -36,13 +36,16 @@ export interface FleetServer {
   localOnly: boolean;
 }
 
-const LETTER: Record<string, string> = { ok: 'O', warning: 'W', local_only: 'L', partial: 'P', failed: 'F', skipped: '.' };
+// skipped (код 20): копії не було, тож після 08:00 це ніч без даних.
+const LETTER: Record<string, string> = { ok: 'O', warning: 'W', local_only: 'L', partial: 'P', failed: 'F', skipped: '' };
 const CLASS: Record<string, keyof NightCounts> = { O: 'full', W: 'full', L: 'local', P: 'partial', F: 'failed', N: 'nodata', '.': 'wait' };
 // Від найгіршого: знак тижня — найгірша з його ночей.
-const WORST = 'FPLNW.O-';
+const WORST = 'FPLWN.O-';
 const RESULTS: StageResult[] = ['ok', 'warning', 'error', 'none', 'off'];
 const BACKUP_RANK: Record<string, number> = { ok: 1, local_only: 1, warning: 2, partial: 3, failed: 3, skipped: 0 };
-const BY_RANK: StageResult[] = ['none', 'ok', 'warning', 'error'];
+// Скільки ночей без жодного результату робить тишу сервера робочого часу
+// помітною: окремі порожні ночі для нього звичайні.
+const WORKING_HOURS_SILENT_NIGHTS = 7;
 
 function offsiteRank(outcome: string, sftp: string | null, smb: string | null): number {
   if (outcome === 'failed' || sftp === 'failed' || smb === 'failed') {
@@ -55,27 +58,60 @@ function offsiteRank(outcome: string, sftp: string | null, smb: string | null): 
   return outcome === 'partial' || sent.includes('warning') ? 2 : 1;
 }
 
+// Найгірше за період: помилка, попередження, очікувана ніч без результату, успіх.
+function periodResult(worst: number, settled: number, expected: number, workingHours: boolean): StageResult {
+  if (worst >= 2) {
+    return worst === 3 ? 'error' : 'warning';
+  }
+  if (workingHours) {
+    return worst === 1 ? 'ok' : expected >= WORKING_HOURS_SILENT_NIGHTS ? 'none' : 'off';
+  }
+  return worst === 1 && settled >= expected ? 'ok' : 'none';
+}
+
 export function fleetNights(store: NightStore, servers: FleetServer[], period: Period, now: Date): FleetNightsView {
   const nights = nightsOf(period.from, period.to);
   const nightIndex = new Map(nights.map((night, i) => [night, i]));
-  // Скількох ночей ще чекають (це щонайбільше остання).
   const awaited = nights.map((night) => isNightAwaited(night, now));
+  // Ночі, результат яких уже мав бути: від firstIndex до settledCount.
+  const settledCount = awaited.includes(true) ? awaited.indexOf(true) : nights.length;
+  const first = Object.fromEntries(servers.map(({ id, approvedAt }) => [id, firstExpectedNight(approvedAt)]));
+  const tally = () => ({ worst: 0, settled: 0 });
   const rows = new Map(
-    servers.map((server) => [server.id, { server, letters: new Array<string>(nights.length).fill(''), backup: 0, offsite: 0, maintenance: 0, health: 0 }]),
+    servers.map((server) => {
+      const firstIndex = nights.findIndex((night) => night >= first[server.id]);
+      return [
+        server.id,
+        {
+          server,
+          firstIndex: firstIndex === -1 ? nights.length : firstIndex,
+          letters: new Array<string>(nights.length).fill(''),
+          stages: { backup: tally(), offsite: tally(), maintenance: tally(), health: tally() },
+        },
+      ];
+    }),
   );
   for (const [serverId, night, outcome, sftp, smb] of store.fleetBackupNights(period.from, period.to)) {
     const row = rows.get(serverId);
-    if (row) {
-      row.letters[nightIndex.get(night)!] = LETTER[outcome];
-      row.backup = Math.max(row.backup, BACKUP_RANK[outcome]);
-      row.offsite = Math.max(row.offsite, offsiteRank(outcome, sftp, smb));
+    if (!row) {
+      continue;
     }
+    const i = nightIndex.get(night)!;
+    row.letters[i] = LETTER[outcome];
+    const expected = i >= row.firstIndex && i < settledCount;
+    const note = (stage: { worst: number; settled: number }, rank: number, done: boolean): void => {
+      stage.worst = Math.max(stage.worst, rank);
+      stage.settled += expected && done ? 1 : 0;
+    };
+    const backup = BACKUP_RANK[outcome];
+    const offsite = offsiteRank(outcome, sftp, smb);
+    note(row.stages.backup, backup, backup > 0);
+    // Поки копіювання поза сервер було вимкнено, його й не чекали.
+    note(row.stages.offsite, offsite, offsite > 0 || (sftp === 'off' && smb === 'off'));
   }
-  for (const { server_id: serverId, stream, worst } of store.fleetStreamResults(period.from, period.to)) {
-    const row = rows.get(serverId);
-    if (row) {
-      row[stream] = worst;
-    }
+  const settledTo = settledCount > 0 ? nights[settledCount - 1] : '';
+  for (const { server_id: serverId, stream, ...tallied } of store.fleetStreamResults(period.from, period.to, first, settledTo)) {
+    rows.get(serverId)!.stages[stream] = tallied;
   }
 
   const weekly = nights.length > 90;
@@ -102,9 +138,9 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
     ]),
   ) as unknown as FleetNightsView['stages'];
 
-  const list = [...rows.values()].map(({ server, letters, ...ranks }) => {
-    const first = firstExpectedNight(server.approvedAt);
-    const filled = letters.map((letter, i) => letter || (nights[i] < first ? '-' : awaited[i] ? '.' : 'N'));
+  const list = [...rows.values()].map(({ server, firstIndex, letters, stages: tallies }) => {
+    const filled = letters.map((letter, i) => letter || (i < firstIndex ? '-' : awaited[i] ? '.' : 'N'));
+    const expected = Math.max(0, settledCount - firstIndex);
     const cells = columns.map((column, c) => {
       let worst = '-';
       for (let i = column.first; i <= column.last; i += 1) {
@@ -124,7 +160,9 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
         results[key] = null;
         continue;
       }
-      const result = ranks[key] === 0 && (server.workingHours || filled.every((letter) => letter === '-')) ? 'off' : BY_RANK[ranks[key]];
+      const { worst, settled } = tallies[key];
+      const result =
+        worst === 0 && filled.every((letter) => letter === '-') ? 'off' : periodResult(worst, settled, expected, server.workingHours);
       results[key] = result;
       stages[key].counts[result] += 1;
       stages[key].servers[result].push(server.id);
