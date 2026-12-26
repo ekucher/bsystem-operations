@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { IconBell, IconList, IconLogout, IconMenu, IconMonitor, IconMoon, IconPlus, IconRefresh, IconSun, IconTag, IconUser } from '../icons';
+import { IconBell, IconList, IconLogout, IconMenu, IconMonitor, IconMoon, IconPlus, IconRefresh, IconStatus, IconSun, IconTag, IconUser } from '../icons';
 import type { AuthUser } from '../types';
 import type { Theme } from '../useTheme';
 import ThemeToggle from './ThemeToggle';
@@ -22,6 +22,7 @@ export default function UserMenu({ user, theme, onToggleTheme, onLogout }: { use
         <summary className="top-btn" aria-label="Меню"><span className="user-name"><IconUser /> {user.username} ▾</span><span className="user-icon"><IconMenu /></span></summary>
         <div className="menu-list" onClick={close}>
           <span className="muted">{user.username} ({user.role === 'admin' ? 'адміністратор' : 'лише перегляд'})</span>
+          <a className="only-phone" href="#/status"><IconStatus />Стан серверів</a>
           <a className="only-phone" href="#/events"><IconList />Події</a>
           <a className="only-phone" href="#/alerts"><IconBell />Сповіщення</a>
           {user.role === 'admin' && <a className="only-phone" href="#/add"><IconPlus />Додати сервер</a>}

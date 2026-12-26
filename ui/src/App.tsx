@@ -10,6 +10,7 @@ import { MonitorLine } from './components/Insights';
 import OverviewPage, { NO_FILTERS } from './components/OverviewPage';
 import RecoveryPage from './components/RecoveryPage';
 import ServerPage from './components/ServerPage';
+import StatusPage from './components/StatusPage';
 import TagsPage from './components/TagsPage';
 import TakeDialog from './components/TakeDialog';
 import UpgradePage from './components/UpgradePage';
@@ -17,7 +18,7 @@ import UserMenu from './components/UserMenu';
 import WallScreen from './components/WallScreen';
 import { getNotifications } from './api';
 import { time } from './fmt';
-import { IconBell, IconList, IconOverview, IconPlus, IconRack, IconSearch } from './icons';
+import { IconBell, IconList, IconOverview, IconPlus, IconRack, IconSearch, IconStatus } from './icons';
 import { NIGHT, readPeriod, writePeriod, type Period } from './period';
 import { go, useRoute } from './router';
 import { StoreContext, type Store } from './store';
@@ -67,7 +68,7 @@ function useAddressState() {
   const current = useRef({ period, tagFilter });
   current.current = { period, tagFilter };
   // Огляд, події й екран на стіну ділять той самий відбір в адресі.
-  const onOverview = () => /^(#\/?|#\/events|#\/wall|#\/upgrade|#\/server\/[^/?]+\/services)?(\?.*)?$/.test(window.location.hash);
+  const onOverview = () => /^(#\/?|#\/status|#\/events|#\/wall|#\/upgrade|#\/server\/[^/?]+\/services)?(\?.*)?$/.test(window.location.hash);
   const write = (next: string) => {
     if (next !== (window.location.hash || '#/')) window.history.replaceState(null, '', next);
   };
@@ -174,13 +175,14 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
           <a className="brand" href="#/" aria-label="BRAVO Монітор, на огляд"><IconRack /> <span>BRAVO<span className="brand-more"> Монітор</span></span></a>
           <nav aria-label="Розділи">
             {nav('#/', 'Огляд', <IconOverview />, route.name === 'overview' || route.name === 'server')}
+            {nav('#/status', 'Стан серверів', <IconStatus />, route.name === 'status')}
             {nav('#/events', 'Події', <IconList />, route.name === 'events')}
             {nav('#/alerts', 'Сповіщення', <IconBell />, route.name === 'alerts', undelivered)}
           </nav>
           <div className="search">
             <IconSearch />
             <input ref={search} type="search" placeholder="Заклад, код, сервер  /" aria-label="Знайти сервер: заклад, код або назва" value={query}
-              onChange={(e) => { setQuery(e.target.value); if (route.name !== 'overview') go('#/'); }}
+              onChange={(e) => { setQuery(e.target.value); if (route.name !== 'overview' && route.name !== 'status') go('#/'); }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') { e.preventDefault(); setQuery(''); setSearchOpen(false); }
                 if (e.key === 'Enter') document.querySelector<HTMLElement>('[data-row]')?.focus();
@@ -201,6 +203,7 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
         {route.name === 'overview' && !overview && !offline && <div className="skeleton" role="status" aria-label="Завантаження"><i /><i /><i /><i /><i /></div>}
         {route.name === 'overview' && !overview && offline && <div className="empty"><h1>Дані не завантажено</h1><p>Монітор не відповідає.</p></div>}
         {route.name === 'overview' && <OverviewPage query={query} onQuery={setQuery} filters={filters} onFilters={setFilters} />}
+        {route.name === 'status' && <StatusPage query={query} onQuery={setQuery} filters={filters} onFilters={setFilters} />}
         {route.name === 'events' && <EventsPage />}
         {route.name === 'alerts' && <AlertsPage />}
         {route.name === 'add' && <AddServerPage key={route.serverId ?? ''} serverId={route.serverId} />}

@@ -163,6 +163,7 @@ export const IconMore = path('M5 12h.01M12 12h.01M19 12h.01');
 export const IconMenu = path('M4 7h16M4 12h16M4 17h16');
 export const IconOverview = path('M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z');
 export const IconList = path('M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01');
+export const IconStatus = path('M5 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM11 6h9M11 12h9M11 18h9');
 export const IconBell = path('M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4');
 export const IconMonitor = path('M3 5h18v11H3zM9 20h6M12 16v4');
 export const IconUser = path('M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20c1-4 4-5 8-5s7 1 8 5');

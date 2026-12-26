@@ -6,6 +6,7 @@
   --header-bg: #0a4f49; --header-text: #ffffff; --header-muted: #c3e4dd;
   --success-bg: #e3f1ec; --success-text: #0a6b61; --warning-bg: #fff0c9; --warning-text: #7a4b00; --warning-mark: #b87400;
   --critical-bg: #fbe4e1; --critical-text: #a3231a; --focus: #0a4f49; --focus-header: #f2a100;
+  --dot-ok: #1a7f37; --dot-warn: #d97706; --dot-bad: #c62828; --dot-mark: #ffffff; --dot-warn-mark: #201300;
   --tag-0: #1d4ed8; --tag-1: #0e6077; --tag-2: #4338ca; --tag-3: #7e22ce; --tag-4: #9d2463; --tag-5: #475569;
 }
 :root[data-theme='dark'] {
@@ -14,6 +15,7 @@
   --text: #e6f1ee; --text-muted: #a5bdb6; --accent: #5fcab8; --accent-hover: #86dccd; --accent-contrast: #06201c;
   --success-bg: #17302c; --success-text: #5fcab8; --warning-bg: #3a2c0b; --warning-text: #f5bf52; --warning-mark: #f5bf52;
   --critical-bg: #43201c; --critical-text: #ff9a8c; --focus: #f2a100;
+  --dot-ok: #46c264; --dot-warn: #f5a524; --dot-bad: #ff7a6b; --dot-mark: #06201c; --dot-warn-mark: #201300;
   --tag-0: #9dbbff; --tag-1: #7cd0e6; --tag-2: #b9b2ff; --tag-3: #d8a6ff; --tag-4: #f5a8cf; --tag-5: #bcc7d8;
 }
 
@@ -258,6 +260,36 @@ button.tag { cursor: pointer; }
 .select select, .select input { color: var(--text); font-size: 13px; }
 .select.grow { flex: 1; min-width: 200px; }
 .conditions { display: none; }
+
+/* Стан серверів: таблиця «сервер × етап» */
+.dot { flex: none; display: inline-grid; place-items: center; width: 19px; height: 19px; border: 2px solid transparent; border-radius: 50%; }
+.dot svg { width: 13px; height: 13px; fill: none; stroke: var(--dot-mark); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.dot-ok { background: var(--dot-ok); }
+.dot-warning { background: var(--dot-warn); }
+.dot-warning svg { stroke: var(--dot-warn-mark); }
+.dot-error { background: var(--dot-bad); }
+.dot-none { border-color: var(--border-strong); }
+.dot-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; vertical-align: top; }
+.dot-btn:hover { background: var(--border); }
+.dot-btn:focus-visible { outline-offset: -2px; }
+.status-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 24px; margin-bottom: 8px; }
+.status-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 13px; }
+.status-legend li, .status-result { display: flex; align-items: center; gap: 6px; }
+.status-result { margin: 8px 0; }
+.status-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; line-height: 18px; }
+.status-table th, .status-table td { height: 29px; padding: 0 4px; border-top: 1px solid var(--border); text-align: center; white-space: nowrap; }
+.status-table tbody tr:first-child > * { border-top: 0; }
+.status-table tbody tr:hover > * { background: var(--surface-2); }
+/* Шапка сторінки теж прилипає: заголовок таблиці стоїть під нею. */
+.status-table thead th { position: sticky; top: 56px; z-index: 2; width: 70px; height: 42px; padding: 3px 4px; background: var(--surface-2); border-top: 0; border-bottom: 1px solid var(--border-strong); font-size: 12px; line-height: 16px; white-space: normal; }
+.status-table th:first-child { position: sticky; left: 0; z-index: 1; padding: 0 8px 0 12px; background: var(--surface); text-align: left; }
+.status-table thead th:first-child { z-index: 3; width: auto; background: var(--surface-2); }
+.status-table thead th:last-child { width: 96px; }
+.status-table tbody th { font-weight: 400; }
+.status-name { display: flex; align-items: center; gap: 8px; }
+.status-name a { overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }
+.status-name a:hover { text-decoration: underline; }
+.status-name .dot-btn { flex: none; }
 
 /* Групи й рядки */
 .group { margin-top: 12px; }
@@ -584,12 +616,25 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .row-quiet .row-nights { grid-area: nights; }
   .row-actions:empty { display: none; }
 }
-@media (max-width: 1100px) {
-  .top nav .icon { display: none; }
-  .progress { grid-template-columns: minmax(0, 1fr); }
+/* Вужче — прокручується лише таблиця, назва сервера стоїть на місці. */
+@media (max-width: 1199px) {
+  .status-scroll { scroll-margin-top: 64px; max-height: calc(100dvh - 72px); overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .status-table { width: max(100%, 1106px); border: 0; }
+  .status-table thead th { top: 0; }
+}
+/* Чотири пункти меню: тісніша шапка, щоб полю пошуку лишалося місце. */
+@media (max-width: 1279px) {
+  .top nav .icon, .brand-more, .add-btn span { display: none; }
   .top nav a { padding: 0 6px; }
   .top-inner { gap: 10px; padding-inline: 16px; }
-  .brand-more, .add-btn span { display: none; }
+}
+@media (max-width: 899px) {
+  .top nav a { padding: 0 4px; font-size: 13px; }
+  .user-name { display: none; }
+  .user-icon { display: inline-flex; }
+}
+@media (max-width: 1100px) {
+  .progress { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 1099px) {
   .server-layout { grid-template-columns: minmax(0, 1fr); }
@@ -631,6 +676,16 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .tonight button, .chart-text button, .link { min-height: 32px; }
   .wall .tonight { grid-template-columns: minmax(0, 1fr); }
   .filters { justify-content: flex-start; gap: 6px; }
+  .status-hint { display: none !important; }
+  .status-table th, .status-table td { height: 44px; }
+  .status-table { width: 1016px; }
+  .status-table thead th:first-child { width: 150px; }
+  .status-table th:first-child { padding: 0 4px 0 8px; }
+  .status-name { gap: 2px; }
+  .status-name a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 12px; line-height: 14px; white-space: normal; }
+  .status-name > .muted { display: none; }
+  .dot-btn { width: 44px; height: 44px; }
+  .status-name .dot-btn { width: 28px; }
   .filters > .tabs { display: contents; }
   .keys-hint { display: none; }
   .history { order: 1; }
@@ -662,7 +717,8 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .wall-list strong { white-space: normal; }
 }
 @media (forced-colors: active) {
-  .mark, .event-icon { border: 1px solid CanvasText; }
+  .mark, .event-icon, .dot { border: 1px solid CanvasText; }
+  .dot svg { stroke: CanvasText; }
   .n-ok, .n-warn, .n-fail, .marker { fill: CanvasText; }
   .n-cross, .n-offsite, .n-nodata, .n-pending, .n-nodata.n-alert { stroke: CanvasText; }
   .hit.selected { fill: none; stroke: Highlight; }

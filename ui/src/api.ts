@@ -1,5 +1,5 @@
 import type {
-  AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, ContactInput, EnrollmentCode, EventPage, FleetNights, History,
+  AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, ContactInput, EnrollmentCode, EventPage, FleetNights, FleetStatus, History,
   Institution, NotificationItem, Overview, ProductType, Recovery, Runs, ServerCard, ServicesHistory,
 } from './types';
 
@@ -91,6 +91,8 @@ export function getOverview(): Promise<Overview> {
 export function getFleetNights(query: string): Promise<FleetNights> {
   return timed(`/api/v1/admin/fleet/nights${query ? `?${query}` : ''}`);
 }
+
+export const getFleetStatus = (): Promise<FleetStatus> => timed('/api/v1/admin/fleet/status');
 
 const server = (id: string): string => `/api/v1/admin/servers/${encodeURIComponent(id)}`;
 const institution = (code: string): string => `/api/v1/admin/institutions/${encodeURIComponent(code)}`;

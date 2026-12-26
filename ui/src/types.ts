@@ -369,6 +369,26 @@ export interface EventPage {
   next: string | null;
 }
 
+// GET /admin/fleet/status: останній результат кожного етапу.
+export type StatusState = RunOutcome | 'none';
+export interface StatusCell extends Pick<AttentionReason, 'text' | 'meaning' | 'action' | 'tech' | 'at'> {
+  // none — немає даних або вимкнено на цьому сервері.
+  state: StatusState;
+}
+export interface ServerStatusRow {
+  serverId: string;
+  state: StatusState;
+  lastSeenAt: string | null;
+  // Ключі — columns[].key.
+  cells: Record<string, StatusCell>;
+  // Проблема, якій немає стовпця.
+  other: StatusCell | null;
+}
+export interface FleetStatus {
+  columns: { key: string; title: string }[];
+  servers: ServerStatusRow[];
+}
+
 export type ServiceState = 'running' | 'stopped' | 'disabled' | 'unknown';
 
 export interface ServicesHistory {
