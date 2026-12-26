@@ -90,7 +90,7 @@ export default function Channels({ state, onChanged }: { state: Alerting['channe
   return (
     <>
       <h2>Загальні канали</h2>
-      <p className="muted">Куди повідомляти, що сервер зник зі зв’язку або знову з’явився. Групи колег налаштовуються нижче окремо.</p>
+      <p className="muted">Сюди йдуть повідомлення серверів про збої, а також про те, що сервер зник зі зв’язку або знову з’явився. Групи колег налаштовуються нижче окремо.</p>
       <LoadState load={load} />
       {channels && (
         <div className="panel flush">

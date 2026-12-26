@@ -1,5 +1,5 @@
 import type {
-  AlertChannelName, AlertChannelState, AlertGroupInput, AlertGroups, AlertTestResult, AuthUser, ContactInput, EnrollmentCode, EventPage, FleetNights, FleetStatus, History,
+  AlertChannelName, AlertChannelState, AlertGroupInput, AlertGroups, AlertGroupUpdate, AlertTestResult, AuthUser, ContactInput, EnrollmentCode, EventPage, FleetNights, FleetStatus, History,
   Institution, NotificationItem, Overview, ProductType, Recovery, Runs, ServerCard, ServicesHistory,
 } from './types';
 
@@ -171,6 +171,6 @@ const groups = '/api/v1/admin/alert-groups';
 const group = (id: string): string => `${groups}/${encodeURIComponent(id)}`;
 export const listAlertGroups = (): Promise<AlertGroups> => timed(groups);
 export const createAlertGroup = (input: AlertGroupInput): Promise<AlertGroups> => send(groups, 'POST', input);
-export const updateAlertGroup = (id: string, input: AlertGroupInput): Promise<AlertGroups> => send(group(id), 'PUT', input);
+export const updateAlertGroup = (id: string, input: AlertGroupUpdate): Promise<AlertGroups> => send(group(id), 'PUT', input);
 export const deleteAlertGroup = (id: string): Promise<AlertGroups> => send(group(id), 'DELETE');
 export const testAlertGroup = (id: string): Promise<AlertTestResult> => send(`${group(id)}/test`, 'POST');

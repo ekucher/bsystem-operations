@@ -2,16 +2,19 @@ import { useRef, useState } from 'react';
 import { listAlertChannels, listAlertGroups } from './api';
 import { useLoad } from './useLoad';
 
-// Відповідь на власну дію свіжіша за попереднє опитування.
+// Відповідь на власну дію свіжіша за будь-яке опитування, надіслане до неї,
+// хоч би коли та відповідь прийшла.
 function useFresh<T>(loader: () => Promise<T>, key: string) {
-  const load = useLoad(loader, key);
-  const [own, setOwn] = useState<{ base: T | null; data: T } | null>(null);
-  const latest = useRef(load.data);
-  latest.current = load.data;
+  const changes = useRef(0);
+  const load = useLoad(async () => {
+    const sent = changes.current;
+    return { sent, value: await loader() };
+  }, key);
+  const [own, setOwn] = useState<{ change: number; data: T } | null>(null);
   return {
     load,
-    data: own && own.base === load.data ? own.data : load.data,
-    set: (data: T) => setOwn({ base: latest.current, data }),
+    data: own && (!load.data || load.data.sent < own.change) ? own.data : (load.data?.value ?? null),
+    set: (data: T) => setOwn({ change: ++changes.current, data }),
   };
 }
 

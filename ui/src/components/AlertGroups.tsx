@@ -17,7 +17,9 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
   const { load, data, set } = state;
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ id: string; ok: boolean; text: string } | null>(null);
-  const [editing, setEditing] = useState<AlertGroup | 'new' | null>(null);
+  const [editing, setEditing] = useState<{ group: AlertGroup | null } | null>(null);
+  const opened = useRef(editing);
+  opened.current = editing;
   const [removing, setRemoving] = useState<AlertGroup | null>(null);
   const [removeError, setRemoveError] = useState('');
   const [focusId, setFocusId] = useState('');
@@ -39,13 +41,15 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
       .finally(() => setBusy(null));
   };
 
-  const saved = (next: Data) => {
+  // Вікно могли закрити й відкрити інше, поки тривало збереження: чуже не чіпаємо.
+  const saved = (mine: NonNullable<typeof editing>, next: Data) => {
     set(next);
-    if (editing === 'new') {
+    notify(mine.group ? 'Зміни збережено' : 'Групу створено');
+    if (opened.current !== mine) return;
+    if (!mine.group) {
       const before = new Set(data?.groups.map((g) => g.id));
       setFocusId(next.groups.find((g) => !before.has(g.id))?.id ?? '');
-      notify('Групу створено');
-    } else notify('Зміни збережено');
+    }
     setEditing(null);
   };
 
@@ -77,7 +81,7 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
   };
   const inactive = offline || busy !== null;
   const add = (primary: boolean) => (
-    <button type="button" className={primary ? 'btn btn-primary' : 'btn'} aria-disabled={offline} onClick={() => { if (!offline) setEditing('new'); }}>Додати групу</button>
+    <button type="button" className={primary ? 'btn btn-primary' : 'btn'} aria-disabled={offline} onClick={() => { if (!offline) setEditing({ group: null }); }}>Додати групу</button>
   );
 
   return (
@@ -110,7 +114,14 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
                       onChange={(e) => {
                         const enabled = e.target.checked;
                         run(g.id, async () => {
-                          set(await updateAlertGroup(g.id, { ...groupInput(g), enabled }));
+                          try {
+                            set(await updateAlertGroup(g.id, { ...groupInput(g), enabled, updatedAt: g.updatedAt }));
+                          } catch (failure) {
+                            if (!(failure instanceof ApiError && failure.message === 'changed')) throw failure;
+                            setNotice({ id: g.id, ok: false, text: 'Групу щойно змінив хтось інший. Перевірте й спробуйте ще раз.' });
+                            set(await listAlertGroups());
+                            return;
+                          }
                           notify(enabled ? 'Групу ввімкнено' : 'Групу вимкнено');
                         });
                       }}
@@ -131,7 +142,7 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
                         Надіслати перевірне
                       </button>
                     )}
-                    <button type="button" className="btn" aria-label={`Змінити: ${g.name}`} aria-disabled={offline} onClick={() => { if (!offline) setEditing(g); }}>Змінити</button>
+                    <button type="button" className="btn" aria-label={`Змінити: ${g.name}`} aria-disabled={offline} onClick={() => { if (!offline) setEditing({ group: g }); }}>Змінити</button>
                     <button type="button" className="btn" aria-label={`Видалити: ${g.name}`} aria-disabled={offline} onClick={() => { if (!offline) { setRemoveError(''); setRemoving(g); } }}>Видалити</button>
                   </div>
                   <p className="group-about muted">{about(g)}</p>
@@ -156,7 +167,7 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
                       never="Після запуску монітора ще не надсилалося. Надішліть перевірне повідомлення." />
                   )}
                   {notice?.id === g.id && (
-                    <p role={notice.ok ? 'status' : 'alert'} className={notice.ok ? 'channel-result' : 'channel-result error'}>{notice.text}</p>
+                    <p role={notice.ok ? 'status' : 'alert'} className={notice.ok ? 'channel-result action-result' : 'channel-result action-result error'}>{notice.text}</p>
                   )}
                 </li>
               );
@@ -165,7 +176,7 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
         </div>
       )}
       {editing && data && (
-        <GroupDialog group={editing === 'new' ? null : editing} data={data} onSaved={saved} onClose={() => setEditing(null)} />
+        <GroupDialog group={editing.group} data={data} onSaved={(next) => saved(editing, next)} onClose={() => setEditing(null)} />
       )}
       {removing && (
         <Modal title={`Видалити групу «${removing.name}»?`} onClose={() => setRemoving(null)}>

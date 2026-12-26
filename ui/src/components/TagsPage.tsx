@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { ApiError, deleteTag, mergeTag, updateTag } from '../api';
+import { useEffect, useState, type FormEvent } from 'react';
+import { ApiError, deleteTag, listAlertGroups, mergeTag, updateTag } from '../api';
 import { plural } from '../fmt';
 import { IconTag } from '../icons';
 import { useStore } from '../store';
@@ -64,10 +64,31 @@ function TagLine({ tag, ask, inUse }: { tag: Tag; ask: (c: Confirm) => void; inU
   );
 }
 
+// Об’єднання тегів розширює відбір груп колег: про це кажемо до того, як підтвердять.
+function MergeGroups({ ids, onChecked }: { ids: string[]; onChecked: () => void }) {
+  const [names, setNames] = useState<string[] | null | 'failed'>(null);
+  useEffect(() => {
+    listAlertGroups()
+      .then(({ groups }) => setNames(groups.filter((g) => g.tagIds?.some((t) => ids.includes(t))).map((g) => g.name)))
+      .catch(() => setNames('failed'))
+      .finally(onChecked);
+  }, []);
+  if (names === null) return <p className="muted" role="status">Перевіряємо групи колег…</p>;
+  if (names === 'failed') return <p className="picked" role="alert">Не вдалося перевірити, чи є ці теги в групах колег.</p>;
+  if (names.length === 0) return null;
+  return (
+    <p className="picked" role="status">
+      <span>{names.length === 1 ? 'Група' : 'Групи'} {names.map((n) => `«${n}»`).join(', ')} {names.length === 1 ? 'почне' : 'почнуть'} отримувати сповіщення про заклади обох тегів.</span>
+    </p>
+  );
+}
+
 export default function TagsPage() {
   const { overview, admin, offline, refresh, notify } = useStore();
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [inUse, setInUse] = useState<{ id: string; groups: string[] } | null>(null);
+  const [checked, setChecked] = useState(false);
+  const ask = (c: Confirm) => { setChecked(false); setConfirm(c); };
   if (!overview) return null;
   if (!admin) return <div className="empty"><h1>Теги</h1><p>Тегами керує адміністратор.</p></div>;
   const run = async () => {
@@ -91,7 +112,7 @@ export default function TagsPage() {
         <div className="empty"><p>Тегів ще немає. Додайте перший на сторінці сервера.</p></div>
       ) : (
         <ul className="panel flush tag-lines">
-          {overview.tags.map((t) => <TagLine key={`${t.id}-${t.name}`} tag={t} ask={setConfirm} inUse={inUse?.id === t.id ? inUse.groups : null} />)}
+          {overview.tags.map((t) => <TagLine key={`${t.id}-${t.name}`} tag={t} ask={ask} inUse={inUse?.id === t.id ? inUse.groups : null} />)}
         </ul>
       )}
       {confirm && (
@@ -101,8 +122,9 @@ export default function TagsPage() {
               ? `Тег «${confirm.tag.name}» (${institutions(confirm.tag.institutions)}) буде видалено. Заклади лишаться, тег із них зникне.`
               : `Тег «${confirm.tag.name}» (${institutions(confirm.tag.institutions)}) стане тегом «${confirm.into.name}». Скасувати це не можна.`}
           </p>
+          {confirm.kind === 'merge' && <MergeGroups ids={[confirm.tag.id, confirm.into.id]} onChecked={() => setChecked(true)} />}
           <div className="buttons">
-            <button type="button" className={confirm.kind === 'delete' ? 'btn btn-danger' : 'btn btn-primary'} disabled={offline} onClick={() => void run()}>{confirm.kind === 'delete' ? 'Видалити' : 'Об’єднати'}</button>
+            <button type="button" className={confirm.kind === 'delete' ? 'btn btn-danger' : 'btn btn-primary'} disabled={offline || (confirm.kind === 'merge' && !checked)} onClick={() => void run()}>{confirm.kind === 'delete' ? 'Видалити' : 'Об’єднати'}</button>
             <button type="button" className="btn" data-autofocus onClick={() => setConfirm(null)}>Скасувати</button>
           </div>
         </Modal>

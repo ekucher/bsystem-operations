@@ -586,6 +586,7 @@ h1 + h2, .panel + h2 { margin-bottom: 8px; }
 .setup summary { cursor: pointer; }
 .setup p { margin-top: 8px; }
 h2 + .tabs { margin-bottom: 12px; }
+.journal-tabs { margin: 12px 0; }
 .deliveries li { display: grid; grid-template-columns: 92px minmax(0, 1.4fr) minmax(0, 1fr) 160px; gap: 4px 16px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); }
 .deliveries li:first-child { border-top: 0; }
 .deliveries li > div { display: flex; flex-direction: column; min-width: 0; }
@@ -757,8 +758,10 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .settings-columns .choice { flex: 1; }
   .settings-tabs a { flex: 1; }
   .settings-head .btn { width: 100%; }
-  .groups .buttons { width: 100%; }
-  .groups .buttons .btn { flex: 1 1 130px; }
+  /* Спершу опис і стан доставки, тоді кнопки; відповідь на дію — під ними. */
+  .groups .buttons { order: 1; display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .groups .buttons [data-test] { grid-column: 1 / -1; }
+  .groups li > .action-result { order: 2; }
   .settings-now { order: 1; flex-basis: 100%; }
   .settings-now:empty { display: none; }
   .status-table { width: max(100%, calc(250px + var(--n) * 44px)); }

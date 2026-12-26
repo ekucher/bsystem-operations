@@ -40,7 +40,7 @@ function Deliveries() {
     <>
       <h2>Доставка</h2>
       <p className="muted">Чи дійшли повідомлення про проблеми до месенджерів</p>
-      <div className="tabs" role="group" aria-label="Фільтр доставки">
+      <div className="tabs journal-tabs" role="group" aria-label="Фільтр доставки">
         {FILTERS.map(([key, label]) => <button key={key} type="button" className="tab" aria-pressed={filter === key} onClick={() => { setFilter(key); setLimit(50); }}>{label}</button>)}
       </div>
       <LoadState load={load} />

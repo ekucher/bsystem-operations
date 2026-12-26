@@ -162,6 +162,9 @@ export interface AlertGroupInput {
   tagIds: string[] | null;
 }
 
+// updatedAt — зі знімка, з якого зроблено зміну: застарілий монітор відхиляє.
+export type AlertGroupUpdate = AlertGroupInput & { updatedAt: string };
+
 export interface AlertGroup extends AlertGroupInput {
   id: string;
   configured: boolean;

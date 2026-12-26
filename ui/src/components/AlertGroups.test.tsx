@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -19,6 +19,13 @@ let reply: { status: number; body: unknown } | null;
 let testReply: unknown;
 let calls: Array<[string, string, unknown]>;
 let requested: string[];
+// Затримує відповідь на перший запит цього методу до /alert-groups; тіло фіксується в момент надсилання.
+let hold: { method: string; until: Promise<void> } | null;
+let release: () => void;
+
+const holdNext = (method: string) => {
+  hold = { method, until: new Promise<void>((resolve) => (release = resolve)) };
+};
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -30,6 +37,7 @@ beforeEach(() => {
   testReply = { delivered: true };
   calls = [];
   requested = [];
+  hold = null;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -43,7 +51,13 @@ beforeEach(() => {
       if (method === 'POST') data = { ...data, groups: [...data.groups, group({ ...JSON.parse(String(init!.body)), id: 'g2' })] };
       if (method === 'PUT') data = { ...data, groups: data.groups.map((g) => (url.endsWith(g.id) ? { ...g, ...JSON.parse(String(init!.body)) } : g)) };
       if (method === 'DELETE') data = { ...data, groups: data.groups.filter((g) => !url.endsWith(g.id)) };
-      return json(data, method === 'POST' ? 201 : 200);
+      const answer = json(data, method === 'POST' ? 201 : 200);
+      if (hold?.method === method) {
+        const { until } = hold;
+        hold = null;
+        await until;
+      }
+      return answer;
     }
     if (url.includes('/admin/tags/')) return json({ error: 'tag_in_use', groups: ['Інженери'] }, 409);
     if (url.includes('/admin/notifications')) {
@@ -59,7 +73,13 @@ beforeEach(() => {
     return json({ ...overview([server({ id: 'a', tags })]), tags: [{ ...tags[0], institutions: 1 }, { id: 't2', name: 'Порожній', color: 1, institutions: 0 }] });
   }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const poll = () => act(() => vi.advanceTimersByTimeAsync(30_000));
+const groupReads = () => requested.filter((u) => u === '/api/v1/admin/alert-groups').length;
 
 const open = (hash = '#/settings/alerts') => {
   window.location.hash = hash;
@@ -213,7 +233,7 @@ describe('групи колег', () => {
     const g = await row();
     await userEvent.click(g.getByRole('checkbox', { name: 'Увімкнути групу Інженери' }));
     expect(await screen.findByText('Групу вимкнено')).toBeInTheDocument();
-    expect(calls).toEqual([['PUT', '/api/v1/admin/alert-groups/g1', { name: 'Інженери', enabled: false, messenger: 'telegram', address: '-1001234567890', level: 'errors', connection: true, tagIds: null }]]);
+    expect(calls).toEqual([['PUT', '/api/v1/admin/alert-groups/g1', { name: 'Інженери', enabled: false, messenger: 'telegram', address: '-1001234567890', level: 'errors', connection: true, tagIds: null, updatedAt: '2026-12-26T10:00:00.000Z' }]]);
     expect(g.getByText(/Вимкнено: група нічого не отримує/)).toHaveTextContent('група одразу отримає');
   });
 
@@ -252,5 +272,85 @@ describe('групи колег', () => {
     await userEvent.click((await screen.findAllByRole('button', { name: 'Видалити' }))[0]);
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Видалити' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('для групи «Інженери»');
+  });
+
+  it('опитування під час відкритого вікна не затирає введене; зміна йде зі знімком відкриття', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup();
+    open();
+    await user.click((await row()).getByRole('button', { name: 'Змінити: Інженери' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const name = dialog.getByRole('textbox', { name: 'Назва групи' });
+    await user.clear(name);
+    await user.type(name, 'Моя назва');
+    data = { ...data, groups: [group({ name: 'Чужа назва', updatedAt: '2026-12-26T11:00:00.000Z' })] };
+    await poll();
+    expect(await screen.findByRole('group', { name: 'Чужа назва' })).toBeInTheDocument();
+    expect(name).toHaveValue('Моя назва');
+    reply = { status: 409, body: { error: 'changed' } };
+    await user.click(dialog.getByRole('button', { name: 'Зберегти' }));
+    expect(await dialog.findByText(/Цю групу щойно змінив хтось інший/)).toBeInTheDocument();
+    expect(name).toHaveValue('Моя назва');
+    expect(calls[0][2]).toMatchObject({ name: 'Моя назва', updatedAt: '2026-12-26T10:00:00.000Z' });
+  });
+
+  it('вмикач застарілої групи: пояснення й перелік перечитано', async () => {
+    reply = { status: 409, body: { error: 'changed' } };
+    open();
+    const g = await row();
+    data = { ...data, groups: [group({ level: 'all' })] };
+    const reads = groupReads();
+    await userEvent.click(g.getByRole('checkbox'));
+    expect(await g.findByRole('alert')).toHaveTextContent('Групу щойно змінив хтось інший. Перевірте й спробуйте ще раз.');
+    expect(await g.findByText(/зокрема успішні копії/)).toBeInTheDocument();
+    expect(groupReads()).toBeGreaterThan(reads);
+    expect(screen.queryByText('Групу вимкнено')).toBeNull();
+  });
+
+  it('опитування, надіслане до зміни, її не перекриває', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    open();
+    const g = await row();
+    const reads = groupReads();
+    holdNext('GET');
+    await poll();
+    await waitFor(() => expect(groupReads()).toBeGreaterThan(reads));
+    await userEvent.click(g.getByRole('checkbox'));
+    expect(await screen.findByText('Групу вимкнено')).toBeInTheDocument();
+    await act(async () => release());
+    expect(g.getByRole('checkbox')).not.toBeChecked();
+  });
+
+  it('відповідь на закрите вікно не закриває інше', async () => {
+    data.groups = [group(), group({ id: 'g2', name: 'Керівники' })];
+    open();
+    await userEvent.click((await row()).getByRole('button', { name: 'Змінити: Інженери' }));
+    holdNext('PUT');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Зберегти' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Скасувати' }));
+    await userEvent.click((await row('Керівники')).getByRole('button', { name: 'Змінити: Керівники' }));
+    await act(async () => release());
+    expect(await screen.findByText('Зміни збережено')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Назва групи' })).toHaveValue('Керівники');
+  });
+
+  it.each(['-0', '-0123', '100'])('ідентифікатор %s не приймається', async (value) => {
+    open();
+    await row();
+    const dialog = await newDialog();
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Ідентифікатор чату' }), value);
+    await userEvent.click(dialog.getByRole('button', { name: 'Створити групу' }));
+    expect(dialog.getByText(/Це не схоже на ідентифікатор/)).toBeInTheDocument();
+    expect(calls).toEqual([]);
+  });
+
+  it('об’єднання тегів називає групи колег', async () => {
+    data.groups = [group({ tagIds: ['t2'] }), group({ id: 'g2', name: 'Без тегів' })];
+    open('#/tags');
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Об’єднати тег Північ з' }), 't2');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Об’єднати' })[0]);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(await dialog.findByText('Група «Інженери» почне отримувати сповіщення про заклади обох тегів.')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Об’єднати' })).toBeEnabled();
   });
 });

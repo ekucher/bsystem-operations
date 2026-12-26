@@ -60,7 +60,7 @@ export default function GroupDialog({ group, data, onSaved, onClose }: { group: 
     if (!name) found.name = 'Введіть назву групи.';
     if (v.kind === 'telegram') {
       if (!address) found.address = 'Введіть ідентифікатор чату.';
-      else if (!/^-\d{1,19}$/.test(address)) found.address = 'Це не схоже на ідентифікатор. Потрібне число, наприклад -1001234567890.';
+      else if (!/^-[1-9]\d{0,18}$/.test(address)) found.address = 'Це не схоже на ідентифікатор. Потрібне число, наприклад -1001234567890.';
     } else if (!v.hook) found.address = hooks.length ? 'Виберіть готовий канал.' : 'Готових каналів немає.';
     if (!v.all && chosen.length === 0) found.tags = 'Виберіть хоча б один тег.';
     else if (!v.all && chosen.length > 50) found.tags = 'Виберіть не більше 50 тегів.';
@@ -70,12 +70,14 @@ export default function GroupDialog({ group, data, onSaved, onClose }: { group: 
 
     const input: AlertGroupInput = { name, enabled: group?.enabled ?? true, messenger, address, level: v.level, connection: v.connection, tagIds: v.all ? null : chosen };
     setBusy(true);
-    (group ? updateAlertGroup(group.id, input) : createAlertGroup(input))
+    // group — знімок на момент відкриття вікна, а не з останнього опитування.
+    (group ? updateAlertGroup(group.id, { ...input, updatedAt: group.updatedAt }) : createAlertGroup(input))
       .then(onSaved)
       .catch((failure: unknown) => {
         setBusy(false);
         const code = failure instanceof ApiError ? failure.message : '';
-        if (code === 'name_taken') setErrors({ name: 'Група з такою назвою вже є.' });
+        if (code === 'changed') setErrors({ form: 'Цю групу щойно змінив хтось інший. Закрийте вікно й відкрийте його ще раз, щоб побачити нові значення.' });
+        else if (code === 'name_taken') setErrors({ name: 'Група з такою назвою вже є.' });
         else if (code === 'address_taken') {
           const other = data.groups.find((g) => g.id !== group?.id && g.messenger === messenger && g.address === address);
           const what = v.kind === 'telegram' ? 'Цей чат' : 'Цей канал';
