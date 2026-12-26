@@ -408,6 +408,13 @@ components:
           maxItems: 50
           items: { type: string, format: uuid }
           description: Заклади з будь-яким із тегів; null — усі сервери
+    AlertGroupUpdate:
+      allOf:
+        - $ref: '#/components/schemas/AlertGroupInput'
+        - type: object
+          required: [updatedAt]
+          properties:
+            updatedAt: { type: string, format: date-time, description: "З останнього GET, без змін: за ним видно, чи не змінив групу хтось інший" }
     AlertGroup:
       allOf:
         - $ref: '#/components/schemas/AlertGroupInput'
@@ -1749,7 +1756,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AlertGroupInput' }
+            schema: { $ref: '#/components/schemas/AlertGroupUpdate' }
       responses:
         '200':
           description: Усі групи
@@ -1765,7 +1772,10 @@ paths:
         '404':
           description: Не знайдено
         '409':
-          description: name_taken, address_taken, unknown_tag; not_configured — лише для нової адреси
+          description: >
+            name_taken, address_taken, unknown_tag; not_configured — лише для
+            нової адреси; changed — групу змінено після прочитаного updatedAt,
+            нічого не збережено
     delete:
       summary: Видалити групу разом із недоставленим. Лише роль admin.
       security:

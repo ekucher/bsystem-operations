@@ -1,3 +1,4 @@
+import type { Statement } from 'better-sqlite3';
 import type { DeliveryFailure, Destination } from './alertChannels.js';
 import type { Db } from './db.js';
 import { eventTime } from './eventStream.js';
@@ -185,11 +186,22 @@ export class NotificationStore {
     };
   }
 
+  private readonly statements = new Map<string, Statement>();
+
+  // Для того, що черга питає щосекунди про кожен канал: запит готується один раз.
+  private prepareOnce(sql: string): Statement {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
+
   hasPending(channel: Destination): boolean {
     return (
-      this.db
-        .prepare("SELECT 1 FROM notification_deliveries WHERE channel = ? AND status = 'pending' LIMIT 1")
-        .get(channel) !== undefined
+      this.prepareOnce("SELECT 1 FROM notification_deliveries WHERE channel = ? AND status = 'pending' LIMIT 1").get(channel) !==
+      undefined
     );
   }
 
@@ -211,20 +223,16 @@ export class NotificationStore {
         const nowIso = now.toISOString();
         this.expire(channel, now);
         // set_at з майбутнього лишив хибний годинник: така пауза не діє.
-        const busy = this.db
-          .prepare('SELECT 1 FROM channel_slots WHERE channel = ? AND set_at <= ? AND next_at > ?')
-          .get(channel, nowIso, nowIso);
+        const busy = this.prepareOnce('SELECT 1 FROM channel_slots WHERE channel = ? AND set_at <= ? AND next_at > ?').get(channel, nowIso, nowIso);
         if (busy) {
           return null;
         }
-        const heads = this.db
-          .prepare(
-            `SELECT d.server_id AS serverId, MIN(d.id) AS id FROM notification_deliveries d
-             JOIN servers s ON s.id = d.server_id AND s.status = 'approved'
-             WHERE d.channel = ? AND ${DUE_SQL}
-             GROUP BY d.server_id`,
-          )
-          .all(channel, nowIso, nowIso) as Array<{ serverId: string; id: number }>;
+        const heads = this.prepareOnce(
+          `SELECT d.server_id AS serverId, MIN(d.id) AS id FROM notification_deliveries d
+           JOIN servers s ON s.id = d.server_id AND s.status = 'approved'
+           WHERE d.channel = ? AND ${DUE_SQL}
+           GROUP BY d.server_id`,
+        ).all(channel, nowIso, nowIso) as Array<{ serverId: string; id: number }>;
         heads.sort((a, b) => servedAt(a.serverId) - servedAt(b.serverId) || a.id - b.id);
         for (const head of heads) {
           const job = this.jobFor(channel, head, now);
@@ -246,20 +254,16 @@ export class NotificationStore {
     const older = (condition: string): string =>
       `channel = ? AND status = 'pending' AND EXISTS (
          SELECT 1 FROM notifications n WHERE n.id = notification_deliveries.notification_id AND ${condition})`;
-    this.db
-      .prepare(
-        `UPDATE notification_deliveries
-         SET status = 'failed', reason = COALESCE(reason, 'expired'), next_attempt_at = NULL, completed_at = ?
-         WHERE ${older('n.created_at <= ?')}`,
-      )
-      .run(at, channel, iso(now.getTime() - GIVE_UP_MS));
-    this.db
-      .prepare(
-        `UPDATE notification_deliveries
-         SET status = 'skipped', reason = 'stale', next_attempt_at = NULL, completed_at = ?
-         WHERE ${older("n.severity = 'SUCCESS' AND n.occurred_at < ?")}`,
-      )
-      .run(at, channel, iso(now.getTime() - STALE_SUCCESS_MS));
+    this.prepareOnce(
+      `UPDATE notification_deliveries
+       SET status = 'failed', reason = COALESCE(reason, 'expired'), next_attempt_at = NULL, completed_at = ?
+       WHERE ${older('n.created_at <= ?')}`,
+    ).run(at, channel, iso(now.getTime() - GIVE_UP_MS));
+    this.prepareOnce(
+      `UPDATE notification_deliveries
+       SET status = 'skipped', reason = 'stale', next_attempt_at = NULL, completed_at = ?
+       WHERE ${older("n.severity = 'SUCCESS' AND n.occurred_at < ?")}`,
+    ).run(at, channel, iso(now.getTime() - STALE_SUCCESS_MS));
   }
 
   private jobFor(channel: Destination, head: { serverId: string; id: number }, now: Date): Job | null {

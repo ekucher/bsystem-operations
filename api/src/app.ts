@@ -65,8 +65,9 @@ export function createApp(
   const fleet = new Monitor(repository, db, config);
   app.use('/api/v1', createAdminRouter(repository, config, fleet));
   app.use('/api/v1', createMonitorRouter(repository, fleet));
-  app.use('/api/v1', createAlertChannelsRouter(repository, config, monitor));
-  app.use('/api/v1', createAlertGroupsRouter(repository, new AlertGroupStore(db, repository, config), config, monitor));
+  const groups = new AlertGroupStore(db, repository, config);
+  app.use('/api/v1', createAlertChannelsRouter(repository, groups, config, monitor));
+  app.use('/api/v1', createAlertGroupsRouter(repository, groups, config, monitor));
   app.use('/api/v1', createEnrollmentCodesRouter(repository, codes, config));
   app.use('/api/v1', createAdminNotificationsRouter(repository, notifications));
   app.use('/api/v1', createEventsRouter(repository));

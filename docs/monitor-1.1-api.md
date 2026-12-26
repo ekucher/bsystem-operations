@@ -334,9 +334,9 @@
 }
 ```
 
-- Тіло `POST` і `PUT`: `name` (до 60), `enabled`, `messenger` (`telegram`, `discord`, `slack`, `teams`), `address`, `level`, `connection`, `tagIds`; усі обов'язкові. `address` — від'ємний `chat_id` або назва вебхука з `available.webhooks`. `tagIds`: `null` — усі сервери, інакше 1–50 тегів, досить будь-якого.
+- Тіло `POST` і `PUT`: `name` (до 60), `enabled`, `messenger` (`telegram`, `discord`, `slack`, `teams`), `address`, `level`, `connection`, `tagIds`; усі обов'язкові. `PUT` ще вимагає `updatedAt` групи з останнього `GET`: якщо її вже змінив хтось інший (зокрема об'єднанням тегів), — 409 `changed`, нічого не змінено. `address` — від'ємний `chat_id` або назва вебхука з `available.webhooks`. `tagIds`: `null` — усі сервери, інакше 1–50 тегів, досить будь-якого.
 - `level`: `errors` — ERROR і CRITICAL, `warnings` — ще WARNING, `all` — ще SUCCESS. Від `route` не залежить.
-- 409 `error`: `name_taken`, `address_taken`, `not_configured` (адреси немає в `.env`; лише для нової адреси й перевірного), `unknown_tag`, `group_limit` (20).
+- 409 `error`: `name_taken`, `address_taken`, `not_configured` (адреси немає в `.env`; лише для нової адреси й перевірного), `unknown_tag`, `group_limit` (20), `changed` (лише `PUT`).
 - `POST /{id}/test` → `{"delivered": true}` або `{"delivered": false, "reason": "rejected", "status": 403}`; працює і для вимкненої групи.
 - Показувати як проблему: `configured: false`, `serverCount: 0`, `lastFailure`, новіший за `lastSuccessAt`. `sharedChannel` — спільний канал із тим самим чатом: повідомлення прийде один раз, тож у самої групи `lastSuccessAt` може лишатися `null`.
 - `uncoveredServerIds` — підтверджені сервери, про зникнення яких не дізнається ніхто: немає ні ввімкненого спільного каналу тривог, ні робочої групи з `connection`.

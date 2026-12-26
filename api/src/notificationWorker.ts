@@ -1,4 +1,4 @@
-import { AlertDeliveryError, type AlertTargets, type Destination } from './alertChannels.js';
+import { AlertDeliveryError, isGroupDestination, type AlertTargets, type Destination } from './alertChannels.js';
 import { allTargets, targetNames, type MessengerConfig } from './alertGroups.js';
 import type { MonitorState } from './monitorState.js';
 import { formatDigest, formatNotification } from './notificationMessage.js';
@@ -95,7 +95,7 @@ export class NotificationWorker {
     }
     await this.monitor.exclusive(channel, async () => {
       // Після очікування: групу могли видалити чи змінити.
-      const targets = allTargets(this.repository, this.config);
+      const targets = isGroupDestination(channel) ? allTargets(this.repository, this.config) : this.config.alertTargets;
       if (targets[channel] === undefined) {
         return;
       }

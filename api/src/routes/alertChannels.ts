@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Response } from 'express';
 import { ALERT_CHANNELS, AlertDeliveryError, GENERAL_CHANNELS, isDestination, type StaticDestination } from '../alertChannels.js';
+import type { AlertGroupStore } from '../alertGroups.js';
 import { requireRole, requireSameOrigin } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import type { MonitorState } from '../monitorState.js';
@@ -23,6 +24,7 @@ export function respondToTest(delivery: Promise<void>, res: Response, next: Next
 
 export function createAlertChannelsRouter(
   repository: OperationsRepository,
+  groups: AlertGroupStore,
   config: AppConfig,
   monitor: MonitorState,
 ): Router {
@@ -65,7 +67,7 @@ export function createAlertChannelsRouter(
       res.status(409).json({ error: 'not_configured' });
       return;
     }
-    repository.setAlertChannelEnabled(channel, parsed.data.enabled, req.authUser!.id, new Date().toISOString());
+    groups.setSharedEnabled(channel, parsed.data.enabled, req.authUser!.id, new Date().toISOString());
     res.status(200).json(list());
   });
 

@@ -5,7 +5,7 @@ import { requireRole, requireSameOrigin } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import type { MonitorState } from '../monitorState.js';
 import type { OperationsRepository } from '../repository.js';
-import { AlertGroupInput } from '../schemas.js';
+import { AlertGroupInput, AlertGroupUpdate } from '../schemas.js';
 import { respondToTest, TEST_MESSAGE } from './alertChannels.js';
 
 // Групи сповіщень колег. Перелік теж лише для адміністратора: у ньому chat_id.
@@ -66,7 +66,7 @@ export function createAlertGroupsRouter(
   });
 
   router.put('/admin/alert-groups/:groupId', ...write, (req, res) => {
-    const parsed = AlertGroupInput.safeParse(req.body);
+    const parsed = AlertGroupUpdate.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'invalid_request', details: parsed.error.flatten() });
       return;

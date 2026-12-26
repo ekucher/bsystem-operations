@@ -63,7 +63,7 @@ const INPUT: AlertGroupInput = {
 
 async function setup(alertTargets: AlertTargets = TELEGRAM) {
   vi.useRealTimers();
-  const ctx = buildTestApp({ alertTargets, alertGroupWebhooks: WEBHOOKS });
+  const ctx = buildTestApp({ alertTargets, alertGroupWebhooks: [...WEBHOOKS] });
   const admin = await createTestUser(ctx.repository, 'admin', 'test-password');
   vi.useFakeTimers({ now: START });
   const store = new AlertGroupStore(ctx.db, ctx.repository, ctx.config);
@@ -74,8 +74,8 @@ async function setup(alertTargets: AlertTargets = TELEGRAM) {
     return ctx.repository.listAlertGroups().find(({ name }) => name === (overrides.name ?? INPUT.name))!;
   };
   const change = (id: string, overrides: Partial<AlertGroupInput>) => {
-    const { name, enabled, messenger, address, level, connection: about, tagIds } = store.get(id)!;
-    return store.update(id, { name, enabled, messenger, address, level, connection: about, tagIds, ...overrides }, admin.id, iso());
+    const { name, enabled, messenger, address, level, connection: about, tagIds, updatedAt } = store.get(id)!;
+    return store.update(id, { name, enabled, messenger, address, level, connection: about, tagIds, updatedAt, ...overrides }, admin.id, iso());
   };
   const server = (hostname: string, code: string, silentMs = 3 * HOUR) => {
     const id = randomUUID();
@@ -96,7 +96,7 @@ async function setup(alertTargets: AlertTargets = TELEGRAM) {
     marks: (channel: string) => [...ctx.repository.listOfflineAlerts(channel as 'telegram').keys()],
     worker: () => new NotificationWorker(notifications, ctx.repository, ctx.config, state.monitor),
     channel: (name: 'telegram' | 'discord' | 'discord-general', enabled: boolean) =>
-      ctx.repository.setAlertChannelEnabled(name, enabled, admin.id, iso()),
+      store.setSharedEnabled(name, enabled, admin.id, iso()),
   };
 }
 
@@ -355,6 +355,157 @@ describe('одна смуга Telegram', () => {
     expect(connection().slice(-2).map((line) => line.split(' ')[0])).toEqual(['-5', '-5']);
   });
 
+  it('нова тривога спільного чату під час довгої смуги груп чекає щонайбільше на одне повідомлення; звірка з групою того самого чату лишається', async () => {
+    const ctx = await setup();
+    // Група з чатом спільного каналу — остання.
+    for (const n of ['2', '3', '1']) ctx.group({ name: `Г${n}`, address: `-${n}` });
+    const servers = Array.from({ length: 8 }, (_, i) => ctx.server(`S${i}`, `${i}`));
+    let active = 0;
+    let most = 0;
+    const at: Array<[string, number]> = [];
+    fetchMock.mockImplementation(async () => {
+      most = Math.max(most, (active += 1));
+      await new Promise((resolve) => setTimeout(resolve, 9_000));
+      active -= 1;
+      at.push([connection()[at.length], Date.now()]);
+      return reply(200);
+    });
+    const checks = [ctx.check()];
+    await vi.advanceTimersByTimeAsync(8 * 9_000 + 12_000);
+    expect(sent().map(([to]) => to)).toEqual([...Array(8).fill('-1'), '-2', '-2']);
+    ctx.server('NEW', 'new');
+    ctx.alive(servers[0].id);
+    checks.push(ctx.check());
+    const asked = Date.now();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    await Promise.all(checks);
+    const done = (line: string) => at.find(([text]) => text === line)![1] - asked;
+    expect(Math.max(done('-1 NEW офлайн'), done('-1 S0 онлайн'))).toBeLessThanOrEqual(3 * 9_000);
+    const last = ctx.check();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    await last;
+    expect(most).toBe(1);
+    const lines = connection();
+    expect(new Set(lines).size).toBe(lines.length);
+    // S0 озвався, поки групи чекали: «офлайн» про нього встигла отримати лише перша.
+    expect(lines.filter((line) => line.includes(' S0 ')).sort()).toEqual(['-1 S0 онлайн', '-1 S0 офлайн', '-2 S0 онлайн', '-2 S0 офлайн'].sort());
+    for (const chat of ['-1', '-2', '-3']) expect(lines).toContain(`${chat} NEW офлайн`);
+    const own = ctx.repository.listAlertGroups()[2];
+    expect(ctx.marks(own.destination).sort()).toEqual(ctx.marks('telegram').sort());
+  });
+
+  it('спільний канал почав чергу, поки група чекала на свій чат: група пропускає його', async () => {
+    const ctx = await setup();
+    const { destination } = ctx.group();
+    ctx.server('A', '01');
+    let release = (): void => undefined;
+    const busy = ctx.monitor.exclusive(destination, () => new Promise<void>((resolve) => (release = resolve)));
+    const checks = [ctx.check()];
+    await vi.advanceTimersByTimeAsync(0);
+    ctx.server('B', '02');
+    let active = 0;
+    let most = 0;
+    fetchMock.mockImplementation(async () => {
+      most = Math.max(most, (active += 1));
+      await new Promise((resolve) => setTimeout(resolve, 9_000));
+      active -= 1;
+      return reply(200);
+    });
+    checks.push(ctx.check());
+    release();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await Promise.all([busy, ...checks]);
+    expect(most).toBe(1);
+    expect(connection()).toEqual(['-1 A офлайн', '-1 B офлайн', '-100 A офлайн']);
+  });
+
+  it('спільний канал спрацював лише наступним тиком: група того самого чату з попереднього тику не повторює', async () => {
+    const ctx = await setup();
+    ctx.group({ name: 'Повільна', address: '-2' });
+    ctx.group({ address: '-1' });
+    ctx.server('A', '01');
+    fetchMock.mockImplementation(async (_url, init) => {
+      if (init.body.includes('"-2"')) await new Promise((resolve) => setTimeout(resolve, 9_000));
+      return reply(200);
+    });
+    fetchMock.mockImplementationOnce(async () => reply(500));
+    const checks = [ctx.check()];
+    await vi.advanceTimersByTimeAsync(5_000);
+    checks.push(ctx.check());
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await Promise.all(checks);
+    expect(connection()).toEqual(['-1 A офлайн', '-2 A офлайн', '-1 A офлайн']);
+  });
+
+  it('«знову онлайн» у чат спільного каналу і групи — один раз', async () => {
+    const ctx = await setup();
+    ctx.group({ address: '-1' });
+    const server = ctx.server('A', '01');
+    await ctx.check();
+    vi.advanceTimersByTime(MINUTE);
+    ctx.alive(server.id);
+    await ctx.check();
+    await ctx.check();
+    expect(connection()).toEqual(['-1 A офлайн', '-1 A онлайн']);
+  });
+
+  it.each([
+    ['бота вилучено', 403, 'Forbidden: bot was kicked from the group chat', 1],
+    ['хибний токен', 401, 'Unauthorized', 1],
+    ['чату немає', 400, 'Bad Request: chat not found', 1],
+    ['стала супергрупою', 400, 'Bad Request: group chat was upgraded to a supergroup chat', 1],
+    ['негодящий текст', 400, 'Bad Request: message text is empty', 5],
+  ])('зламана група (%s): %i, запитів за тик — не на кожен сервер', async (_name, status, description, requests) => {
+    const ctx = await setup();
+    ctx.channel('telegram', false);
+    ctx.group({ name: 'Г2', address: '-2' });
+    ctx.group({ name: 'Г3', address: '-3' });
+    for (let i = 0; i < 5; i += 1) ctx.server(`S${i}`, `${i}`);
+    fetchMock.mockImplementation(async (_url, init) =>
+      init.body.includes('"-2"') ? new Response(JSON.stringify({ ok: false, error_code: status, description }), { status }) : reply(200));
+    await ctx.check();
+    const to = (chat: string) => sent().filter(([address]) => address === chat).length;
+    expect([to('-2'), to('-3')]).toEqual([requests, 5]);
+    fetchMock.mockImplementation(async () => reply(200));
+    await ctx.check();
+    expect([to('-2'), to('-3')]).toEqual([requests + 5, 5]);
+  });
+
+  it('один відхилений текст групу не глушить: решта доходить', async () => {
+    const ctx = await setup();
+    ctx.channel('telegram', false);
+    ctx.group();
+    for (const host of ['A', 'BAD', 'C']) ctx.server(host, host);
+    fetchMock.mockImplementation(async (_url, init) => reply(init.body.includes('BAD') ? 400 : 200));
+    await ctx.check();
+    await ctx.check();
+    expect(connection().filter((line) => !line.includes('BAD')).sort()).toEqual(['-100 A офлайн', '-100 C офлайн']);
+  });
+
+  it('смуга груп укладається в інтервал перевірки, а черга йде по колу: останні групи не голодують', async () => {
+    const ctx = await setup();
+    ctx.channel('telegram', false);
+    for (const n of ['2', '3', '4']) ctx.group({ name: `Г${n}`, address: `-${n}` });
+    for (let i = 0; i < 40; i += 1) ctx.server(`S${i}`, `${i}`);
+    ctx.repository.saveMonitorCheck(iso());
+    const at: Array<[string, number]> = [];
+    fetchMock.mockImplementation(async (_url, init) => {
+      at.push([JSON.parse(init.body).chat_id, Math.floor((Date.now() - START) / (5 * MINUTE))]);
+      await new Promise((resolve) => setTimeout(resolve, 9_000));
+      return reply(200);
+    });
+    const timer = scheduleOfflineMonitor(ctx.repository, ctx.config, ctx.monitor);
+    await vi.advanceTimersByTimeAsync(24 * MINUTE);
+    clearInterval(timer);
+    // Одна група — 6 хв, тож за тик не вміщується навіть вона.
+    const chats = (tick: number) => [...new Set(at.filter(([, n]) => n === tick).map(([chat]) => chat))];
+    expect([0, 1, 2].map(chats)).toEqual([['-2'], ['-3'], ['-4']]);
+    expect(chats(3)).toEqual(['-2', '-3', '-4']);
+    const lines = connection();
+    expect([lines.length, new Set(lines).size]).toEqual([120, 120]);
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining('skipping this tick'));
+  });
+
   it('збій чи пауза однієї групи не чіпає решти, зокрема спільного чату', async () => {
     const ctx = await setup();
     ctx.group({ name: 'Г2', address: '-2' });
@@ -403,16 +554,16 @@ describe('одна смуга Telegram', () => {
     });
     await ctx.check();
     expect(connection()).toEqual(['-3 A офлайн']);
-    expect(ctx.monitor.sending.size).toBe(0);
+    expect(ctx.monitor.runs.size).toBe(0);
   });
 });
 
 describe('черга груп', () => {
-  const add = (ctx: Awaited<ReturnType<typeof setup>>, serverId: string, title: string, channels: string[]) => {
+  const add = (ctx: Awaited<ReturnType<typeof setup>>, serverId: string, title: string, channels: string[], severity: NotificationRequest['severity'] = 'ERROR') => {
     const notificationId = randomUUID();
     ctx.notifications.accept(
       serverId,
-      { schemaVersion: 1, notificationId, occurredAt: iso(), route: 'alerts', severity: 'ERROR', title, text: 'x', bravoVersion: undefined, test: undefined },
+      { schemaVersion: 1, notificationId, occurredAt: iso(), route: 'alerts', severity, title, text: 'x', bravoVersion: undefined, test: undefined },
       channels.map((channel) => ({ channel: channel as 'telegram', enabled: true })),
       new Date(),
     );
@@ -519,8 +670,81 @@ describe('черга груп', () => {
     vi.setSystemTime(START + GIVE_UP_MS);
     clean();
     expect(row().deliveries).toMatchObject([{ status: 'skipped', reason: 'channel_off' }, { status: 'pending' }]);
-    // Повернувся в .env — група працює далі без жодних дій.
+  });
+
+  it('вебхук повернувся в .env: відкладене доходить без жодних дій', async () => {
+    const ctx = await setup();
+    const { destination } = ctx.group({ messenger: 'discord', address: 'Інженери' });
+    const row = add(ctx, ctx.server('A', '01').id, 'x', [destination]);
+    ctx.config.alertGroupWebhooks.splice(0);
+    const worker = ctx.worker();
+    worker.start();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect([row().status, fetchMock.mock.calls.length]).toEqual(['pending', 0]);
     ctx.config.alertGroupWebhooks.push(WEBHOOKS[0]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await worker.stop();
+    expect([row().status, sent().map(([to]) => to)]).toEqual(['delivered', ['engineers']]);
+  });
+
+  it.each([
+    ['теги й адресу разом', false],
+    ['спершу теги, потім адресу', true],
+  ])('змінили %s: новий чат не отримує недоставленого поза новим відбором', async (_name, separately) => {
+    const ctx = await setup();
+    const [north, south] = [ctx.tags('01', 'Північ')[0], ctx.tags('02', 'Південь')[0]];
+    const { id, destination } = ctx.group({ tagIds: [north, south], level: 'warnings' });
+    const [a, b] = [ctx.server('A', '01'), ctx.server('B', '02')];
+    const rows = [
+      add(ctx, a.id, 'a', [destination]), add(ctx, b.id, 'b', [destination]), add(ctx, b.id, 'попередження', [destination], 'WARNING'),
+    ];
+    const scope = { tagIds: [south], level: 'errors' } as const;
+    if (separately) {
+      ctx.change(id, { ...scope, tagIds: [south] });
+      expect(rows.map((row) => row().status)).toEqual(['pending', 'pending', 'pending']);
+    }
+    expect(ctx.change(id, { ...scope, tagIds: [south], address: '-200' })).toBeNull();
+    expect(rows.map((row) => row().deliveries[0])).toMatchObject([
+      { status: 'skipped', reason: 'channel_off', groupName: 'Інженери' }, { status: 'pending', reason: null }, { status: 'skipped', reason: 'channel_off' },
+    ]);
+    const worker = ctx.worker();
+    worker.start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await worker.stop();
+    expect(sent().map(([to, text]) => [to, text.split(': ')[1]])).toEqual([['-200', 'b']]);
+  });
+
+  it('спільний канал вимкнули: його чергу забирає група з тим самим чатом — лише свою частину, без дублів', async () => {
+    const ctx = await setup();
+    const [north] = ctx.tags('01', 'Північ');
+    const heir = ctx.group({ address: '-1', tagIds: [north] });
+    const other = ctx.group({ name: 'Інша', address: '-2' });
+    const [a, b] = [ctx.server('A', '01'), ctx.server('B', '02')];
+    const rows = [
+      add(ctx, a.id, 'перше', ['telegram', other.destination]), add(ctx, a.id, 'друге', ['telegram']),
+      add(ctx, b.id, 'чуже', ['telegram']), add(ctx, a.id, 'дрібне', ['telegram'], 'WARNING'),
+    ];
+    const worker = ctx.worker();
+    // Вимикають, поки перше ще йде.
+    fetchMock.mockImplementationOnce(async () => {
+      ctx.channel('telegram', false);
+      worker.tick();
+      await new Promise((resolve) => setTimeout(resolve, 9_000));
+      return reply(200);
+    });
+    const sending = worker.step('telegram');
+    await vi.advanceTimersByTimeAsync(10_000);
+    await sending;
+    worker.start();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    await worker.stop();
+    expect(sent().filter(([to]) => to === '-1').map(([, text]) => text.split(': ')[1])).toEqual(['перше', 'друге']);
+    expect(rows.map((row) => row().deliveries.map(({ channel, status }) => [channel, status]))).toEqual([
+      [[heir.destination, 'delivered'], [other.destination, 'delivered']],
+      [[heir.destination, 'delivered']],
+      [['telegram', 'skipped']],
+      [['telegram', 'skipped']],
+    ]);
   });
 
   it('база не читається: процес живий, спільний канал у черзі, помилка раз на хвилину', async () => {

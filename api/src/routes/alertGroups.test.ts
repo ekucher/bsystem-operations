@@ -45,8 +45,13 @@ async function setup(alertTargets: AlertTargets = TARGETS) {
     expect(res.status).toBe(201);
     return res.body.groups.at(-1) as { id: string };
   };
+  // Як екран: зміна зі щойно прочитаним updatedAt.
+  const put = async (id: string, overrides: object = {}) => {
+    const group = (await admin.get(PATH)).body.groups.find((g: { id: string }) => g.id === id);
+    return admin.put(`${PATH}/${id}`).send({ ...INPUT, updatedAt: group?.updatedAt ?? 'x', ...overrides });
+  };
   const audit = () => ctx.db.prepare("SELECT action, reason FROM admin_actions WHERE action LIKE 'alert_group_%' ORDER BY id").all();
-  return { ...ctx, login, admin, create, audit };
+  return { ...ctx, login, admin, create, put, audit };
 }
 
 describe('групи сповіщень: права', () => {
@@ -98,6 +103,8 @@ describe('групи сповіщень: створення й зміни', () =
   it.each([
     ['без поля', { level: undefined }],
     ['особистий чат', { address: '1001' }],
+    ['нуль попереду', { address: '-0100' }],
+    ['задовгий chat_id', { address: `-${'1'.repeat(20)}` }],
     ['адреса замість назви', { messenger: 'discord', address: `https://discord.test/${SECRET}` }],
     ['Viber', { messenger: 'viber' }],
     ['порожній перелік тегів', { tagIds: [] }],
@@ -112,7 +119,7 @@ describe('групи сповіщень: створення й зміни', () =
   });
 
   it('409: назва, адреса, невідомий тег, не налаштовано, межа 20; 404 — невідома група', async () => {
-    const { admin, create, config } = await setup();
+    const { admin, create, config, put: send } = await setup();
     const first = await create();
     const second = await create({ ...HOOK, name: 'Чергові' });
     const post = async (overrides: object) => {
@@ -123,7 +130,7 @@ describe('групи сповіщень: створення й зміни', () =
     expect(await post({ address: INPUT.address })).toEqual([409, { error: 'address_taken' }]);
     expect(await post({ tagIds: ['44444444-4444-4444-8444-444444444444'] })).toEqual([409, { error: 'unknown_tag' }]);
     expect(await post({ messenger: 'slack', address: 'Немає' })).toEqual([409, { error: 'not_configured' }]);
-    const put = async (id: string, overrides: object) => (await admin.put(`${PATH}/${id}`).send({ ...INPUT, ...overrides })).body;
+    const put = async (id: string, overrides: object) => (await send(id, overrides)).body;
     expect(await put(second.id, { name: 'Чергові' })).toEqual({ error: 'address_taken' });
     expect(await put(second.id, { ...HOOK })).toEqual({ error: 'name_taken' });
     expect(await put('нема', {})).toEqual({ error: 'not_found' });
@@ -143,12 +150,10 @@ describe('групи сповіщень: створення й зміни', () =
   });
 
   it('журнал дій — в одній транзакції зі зміною: що змінено, без адреси', async () => {
-    const { db, admin, create, audit } = await setup();
+    const { db, admin, create, put, audit } = await setup();
     const { id } = await create();
-    const put = (overrides: object) => admin.put(`${PATH}/${id}`).send({ ...INPUT, ...overrides });
-    const { body } = await put({});
-    expect(body.groups[0].updatedAt).toBe((await admin.get(PATH)).body.groups[0].updatedAt);
-    await put({ name: 'Чергові', address: '-777', level: 'all', enabled: false, connection: false });
+    await put(id);
+    await put(id, { name: 'Чергові', address: '-777', level: 'all', enabled: false, connection: false });
     db.exec("CREATE TRIGGER broken BEFORE INSERT ON admin_actions BEGIN SELECT RAISE(FAIL, 'disk full'); END");
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect((await admin.delete(`${PATH}/${id}`)).status).toBe(500);
@@ -160,6 +165,45 @@ describe('групи сповіщень: створення й зміни', () =
       { action: 'alert_group_update', reason: "Інженери → Чергові: вимкнено, адреса, рівень, зв'язок" },
       { action: 'alert_group_delete', reason: 'Чергові' },
     ]);
+  });
+
+  it('зміна зі старого знімка: 409 changed, нічого не змінено; без updatedAt — 400', async () => {
+    const { admin, create, put, audit, db } = await setup();
+    const { id } = await create();
+    const snapshot = () => db.prepare('SELECT * FROM alert_groups').all();
+    const read = async () => (await admin.get(PATH)).body.groups[0].updatedAt as string;
+    const old = await read();
+    // Годинник стоїть: зміни в ту саму мілісекунду теж розрізняються.
+    vi.useFakeTimers({ now: Date.parse(old), toFake: ['Date'] });
+    try {
+      const seen = [old];
+      for (const level of ['all', 'warnings', 'errors']) {
+        expect((await put(id, { level })).status).toBe(200);
+        seen.push(await read());
+      }
+      expect([...new Set(seen)].sort()).toEqual(seen);
+    } finally {
+      vi.useRealTimers();
+    }
+    const before = [snapshot(), audit()];
+    for (const updatedAt of [old, '2020-01-01T00:00:00.000Z']) {
+      const res = await put(id, { updatedAt, enabled: false, address: '-777', name: 'Чужа' });
+      expect([res.status, res.body]).toEqual([409, { error: 'changed' }]);
+    }
+    expect((await put(id, { updatedAt: undefined })).status).toBe(400);
+    // Збереження без змін часу не рухає.
+    expect((await put(id)).status).toBe(200);
+    expect([snapshot(), audit()]).toEqual(before);
+  });
+
+  it('об’єднання тегів — теж зміна групи: старий знімок відхилено', async () => {
+    const { repository, admin, create, put } = await setup();
+    addApprovedServer(repository);
+    const { tags } = (await admin.put('/api/v1/admin/institutions/00000000/tags').send({ names: ['А', 'Б'] })).body;
+    const { id } = await create({ tagIds: [tags[0].id] });
+    const [{ updatedAt }] = (await admin.get(PATH)).body.groups;
+    await admin.post(`/api/v1/admin/tags/${tags[0].id}/merge`).send({ into: tags[1].id });
+    expect((await put(id, { updatedAt, tagIds: [tags[1].id] })).body).toEqual({ error: 'changed' });
   });
 
   it('тег групи не видаляється: 409 із назвами', async () => {
@@ -175,7 +219,7 @@ describe('групи сповіщень: створення й зміни', () =
 });
 
 it('uncoveredServerIds: про кого не дізнається ніхто', async () => {
-  const { repository, db, config, admin, create } = await setup();
+  const { repository, db, config, admin, create, put } = await setup();
   const user = repository.getUserByUsername('admin')!;
   const [north, other] = [addApprovedServer(repository, 'SRV-01').id, addApprovedServer(repository, 'SRV-02').id];
   repository.revokeServer(addApprovedServer(repository, 'SRV-03').id, new Date().toISOString());
@@ -187,12 +231,12 @@ it('uncoveredServerIds: про кого не дізнається ніхто', a
   expect(await uncovered()).toEqual([north, other].sort());
   const { id } = await create({ ...HOOK, tagIds: [tags[0].id] });
   expect(await uncovered()).toEqual([other]);
-  const input = { ...INPUT, ...HOOK, tagIds: null };
-  await admin.put(`${PATH}/${id}`).send(input);
+  const input = { ...HOOK, tagIds: null };
+  await put(id, input);
   expect(await uncovered()).toEqual([]);
-  await admin.put(`${PATH}/${id}`).send({ ...input, connection: false });
+  await put(id, { ...input, connection: false });
   expect(await uncovered()).toHaveLength(2);
-  await admin.put(`${PATH}/${id}`).send(input);
+  await put(id, input);
   config.alertGroupWebhooks.shift();
   expect(await uncovered()).toHaveLength(2);
 });

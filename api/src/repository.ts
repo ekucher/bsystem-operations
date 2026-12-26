@@ -861,13 +861,14 @@ export class OperationsRepository {
 
   // ===== Сповіщення: вибір каналів і мітки доставки =====
 
+  private channelSettings: Statement | undefined;
+
   listAlertChannelSettings(): Map<string, AlertChannelSetting> {
-    const rows = this.db
-      .prepare(
-        `SELECT c.channel, c.enabled, c.updated_at, u.username
-         FROM alert_channels c JOIN users u ON u.id = c.updated_by`,
-      )
-      .all() as Array<{ channel: string; enabled: number; updated_at: string; username: string }>;
+    this.channelSettings ??= this.db.prepare(
+      `SELECT c.channel, c.enabled, c.updated_at, u.username
+       FROM alert_channels c JOIN users u ON u.id = c.updated_by`,
+    );
+    const rows = this.channelSettings.all() as Array<{ channel: string; enabled: number; updated_at: string; username: string }>;
     return new Map(
       rows.map((r) => [r.channel, { enabled: r.enabled === 1, updatedAt: r.updated_at, updatedBy: r.username }]),
     );
@@ -891,15 +892,17 @@ export class OperationsRepository {
       .run(channel, enabled ? 1 : 0, now, userId);
   }
 
+  private alertGroups: Statement | undefined;
+
+  // Черга питає щосекунди: запит готується один раз.
   listAlertGroups(): AlertGroup[] {
-    const rows = this.db
-      .prepare(
-        `SELECT g.id, g.destination, g.name, g.enabled, g.messenger, g.address, g.level, g.connection, g.all_servers,
-                g.updated_at AS updatedAt, u.username AS updatedBy,
-                (SELECT json_group_array(t.tag_id) FROM alert_group_tags t WHERE t.group_id = g.id) AS tags
-         FROM alert_groups g JOIN users u ON u.id = g.updated_by ORDER BY g.created_at, g.rowid`,
-      )
-      .all() as Array<
+    this.alertGroups ??= this.db.prepare(
+      `SELECT g.id, g.destination, g.name, g.enabled, g.messenger, g.address, g.level, g.connection, g.all_servers,
+              g.updated_at AS updatedAt, u.username AS updatedBy,
+              (SELECT json_group_array(t.tag_id) FROM alert_group_tags t WHERE t.group_id = g.id) AS tags
+       FROM alert_groups g JOIN users u ON u.id = g.updated_by ORDER BY g.created_at, g.rowid`,
+    );
+    const rows = this.alertGroups.all() as Array<
       Omit<AlertGroup, 'enabled' | 'connection' | 'tagIds'> & {
         enabled: number;
         connection: number;
@@ -913,6 +916,14 @@ export class OperationsRepository {
       connection: row.connection === 1,
       tagIds: allServers === 1 ? null : (JSON.parse(tags) as string[]),
     }));
+  }
+
+  // Кожна зміна дає новий updated_at, навіть у ту саму мілісекунду: за ним PUT
+  // помічає, що групу вже змінив хтось інший.
+  touchAlertGroup(id: string, adminUserId: string, now: string): void {
+    const previous = this.db.prepare('SELECT updated_at FROM alert_groups WHERE id = ?').pluck().get(id) as string;
+    const at = previous < now ? now : new Date(Date.parse(previous) + 1).toISOString();
+    this.db.prepare('UPDATE alert_groups SET updated_at = ?, updated_by = ? WHERE id = ?').run(at, adminUserId, id);
   }
 
   // Коди закладів, що мають хоч один тег групи.

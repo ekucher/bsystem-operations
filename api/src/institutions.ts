@@ -191,10 +191,14 @@ export class InstitutionStore {
           'INSERT OR IGNORE INTO institution_tags (institution_code, tag_id) SELECT institution_code, ? FROM institution_tags WHERE tag_id = ?',
         )
         .run(into.id, tag.id);
+      const groups = this.db.prepare('SELECT group_id FROM alert_group_tags WHERE tag_id = ?').pluck().all(tag.id) as string[];
       this.db
         .prepare('INSERT OR IGNORE INTO alert_group_tags (group_id, tag_id) SELECT group_id, ? FROM alert_group_tags WHERE tag_id = ?')
         .run(into.id, tag.id);
       this.db.prepare('DELETE FROM alert_group_tags WHERE tag_id = ?').run(tag.id);
+      for (const groupId of groups) {
+        this.repository.touchAlertGroup(groupId, adminUserId, now);
+      }
       this.db.prepare('DELETE FROM tags WHERE id = ?').run(tag.id);
       this.repository.recordAdminAction({ action: 'tag_merge', adminUserId, reason: `${tag.name} → ${into.name}`, now });
     })();

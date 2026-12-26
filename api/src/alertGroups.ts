@@ -9,12 +9,13 @@ import {
   type GroupDestination,
   type GroupMessenger,
   type GroupTarget,
+  type StaticDestination,
 } from './alertChannels.js';
 import type { AppConfig } from './config.js';
 import type { Db } from './db.js';
 import { tagKey } from './institutions.js';
 import type { OperationsRepository } from './repository.js';
-import type { AlertGroupInput, AlertLevel, Severity } from './schemas.js';
+import type { AlertGroupInput, AlertGroupUpdate, AlertLevel, Severity } from './schemas.js';
 
 export const MAX_ALERT_GROUPS = 20;
 
@@ -113,7 +114,7 @@ export function groupRecipients(
     .map(({ destination }) => destination);
 }
 
-// Канали однієї смуги пишуть по черзі, смуги — паралельно. Бот Telegram один на
+// Канали однієї смуги не пишуть одночасно, смуги — паралельно. Бот Telegram один на
 // всіх, тож усі його чати — одна смуга; група зі спільним чатом іде за його
 // каналом.
 export function laneOf(channel: Destination, targets: AlertTargets): Destination {
@@ -130,6 +131,7 @@ export function intoLanes(channels: readonly Destination[], targets: AlertTarget
 }
 
 export type AlertGroupProblem = 'name_taken' | 'address_taken' | 'not_configured' | 'unknown_tag' | 'group_limit';
+export type AlertGroupUpdateProblem = AlertGroupProblem | 'not_found' | 'changed';
 
 export class AlertGroupStore {
   constructor(
@@ -167,12 +169,15 @@ export class AlertGroupStore {
       .immediate();
   }
 
-  update(id: string, input: AlertGroupInput, adminUserId: string, now: string): AlertGroupProblem | 'not_found' | null {
+  update(id: string, input: AlertGroupUpdate, adminUserId: string, now: string): AlertGroupUpdateProblem | null {
     return this.db
-      .transaction((): AlertGroupProblem | 'not_found' | null => {
+      .transaction((): AlertGroupUpdateProblem | null => {
         const previous = this.get(id);
         if (!previous) {
           return 'not_found';
+        }
+        if (input.updatedAt !== previous.updatedAt) {
+          return 'changed';
         }
         const moved = input.messenger !== previous.messenger || input.address !== previous.address;
         const problem = this.conflict(input, id) ?? this.unusable(input, moved);
@@ -188,12 +193,12 @@ export class AlertGroupStore {
           .prepare(
             `UPDATE alert_groups
              SET destination = @destination, name = @name, name_key = @nameKey, enabled = @enabled, messenger = @messenger,
-                 address = @address, level = @level, connection = @connection, all_servers = @allServers,
-                 updated_at = @now, updated_by = @adminUserId
+                 address = @address, level = @level, connection = @connection, all_servers = @allServers
              WHERE id = @id`,
           )
-          .run({ ...this.row(input), id, destination, now, adminUserId });
+          .run({ ...this.row(input), id, destination });
         this.saveTags(id, input.tagIds);
+        this.repository.touchAlertGroup(id, adminUserId, now);
         if (moved) {
           // Недоставлене чекало на виправлену адресу: надсилається одразу.
           this.db
@@ -205,9 +210,12 @@ export class AlertGroupStore {
             .run(destination, previous.destination);
           this.forget(previous.destination);
           this.dropRepeats(destination);
+          // Новий чат не отримує того, чого група вже не стежить.
+          const fits = this.fitting(this.get(id)!);
+          this.skip(this.pending(destination).filter((row) => !fits(row)), now);
         }
         if (!input.enabled) {
-          this.skipPending(destination, now);
+          this.skip(this.pending(destination), now);
         }
         const name = input.name === previous.name ? input.name : `${previous.name} → ${input.name}`;
         const reason = changed.length === 0 ? name : `${name}: ${changed.join(', ')}`;
@@ -225,7 +233,7 @@ export class AlertGroupStore {
         if (!group) {
           return false;
         }
-        this.skipPending(group.destination, now);
+        this.skip(this.pending(group.destination), now);
         this.forget(group.destination);
         // Теги групи прибирає ON DELETE CASCADE.
         this.db.prepare('DELETE FROM alert_groups WHERE id = ?').run(id);
@@ -233,6 +241,42 @@ export class AlertGroupStore {
         return true;
       })
       .immediate();
+  }
+
+  // Група з чатом спільного каналу не отримала того, що мав надіслати він:
+  // коли його вимикають, вона забирає його чергу.
+  setSharedEnabled(channel: StaticDestination, enabled: boolean, adminUserId: string, now: string): void {
+    this.db
+      .transaction(() => {
+        this.repository.setAlertChannelEnabled(channel, enabled, adminUserId, now);
+        if (!enabled) {
+          this.takeOver(channel);
+        }
+      })
+      .immediate();
+  }
+
+  private takeOver(channel: StaticDestination): void {
+    const targets = allTargets(this.repository, this.config);
+    const heir = this.repository
+      .listAlertGroups()
+      .find(({ enabled, destination }) => enabled && sameChat(destination, [channel], targets));
+    if (!heir) {
+      return;
+    }
+    const move = this.db.prepare('UPDATE OR IGNORE notification_deliveries SET channel = ? WHERE id = ?');
+    for (const { id } of this.pending(channel).filter(this.fitting(heir))) {
+      move.run(heir.destination, id);
+    }
+    // Чат той самий: пауза, яку він просив, і відправка, що саме йде, діють
+    // далі, інакше розпочате повідомлення пішло б двічі.
+    this.db
+      .prepare(
+        `INSERT INTO channel_slots (channel, set_at, next_at) SELECT ?, set_at, next_at FROM channel_slots WHERE channel = ?
+         ON CONFLICT (channel) DO UPDATE SET set_at = excluded.set_at, next_at = excluded.next_at
+         WHERE excluded.next_at > channel_slots.next_at`,
+      )
+      .run(heir.destination, channel);
   }
 
   private row(input: AlertGroupInput) {
@@ -276,14 +320,30 @@ export class AlertGroupStore {
     }
   }
 
-  private skipPending(destination: GroupDestination, now: string): void {
-    this.db
+  private pending(channel: Destination): PendingRow[] {
+    return this.db
       .prepare(
-        `UPDATE notification_deliveries
-         SET status = 'skipped', reason = 'channel_off', next_attempt_at = NULL, completed_at = ?
-         WHERE channel = ? AND status = 'pending'`,
+        `SELECT d.id, n.severity, s.institution_code AS institutionCode
+         FROM notification_deliveries d
+         JOIN notifications n ON n.id = d.notification_id JOIN servers s ON s.id = d.server_id
+         WHERE d.channel = ? AND d.status = 'pending' ORDER BY d.id`,
       )
-      .run(now, destination);
+      .all(channel) as PendingRow[];
+  }
+
+  private fitting(group: AlertGroup): (row: PendingRow) => boolean {
+    const covers = coverage(this.repository, group);
+    return ({ severity, institutionCode }) => wantsSeverity(group, severity) && covers(institutionCode);
+  }
+
+  private skip(rows: PendingRow[], now: string): void {
+    const update = this.db.prepare(
+      `UPDATE notification_deliveries
+       SET status = 'skipped', reason = 'channel_off', next_attempt_at = NULL, completed_at = ? WHERE id = ?`,
+    );
+    for (const { id } of rows) {
+      update.run(now, id);
+    }
   }
 
   // Новий чат може бути чатом спільного каналу, який те саме вже надіслав або
@@ -306,6 +366,12 @@ export class AlertGroupStore {
     this.repository.clearOfflineAlerts(destination);
     this.db.prepare('DELETE FROM channel_slots WHERE channel = ?').run(destination);
   }
+}
+
+interface PendingRow {
+  id: number;
+  severity: Severity;
+  institutionCode: string;
 }
 
 const newDestination = (messenger: GroupMessenger): GroupDestination => `${messenger}:${randomUUID()}`;

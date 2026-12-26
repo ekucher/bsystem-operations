@@ -138,6 +138,8 @@ function stillSilent(repository: OperationsRepository, server: ServerRow): boole
 
 // Спільне для всіх каналів одного тику.
 interface Check {
+  repository: OperationsRepository;
+  monitor: MonitorState;
   config: StatusConfig;
   targets: AlertTargets;
   servers: ServerRow[];
@@ -145,19 +147,25 @@ interface Check {
   announceOffline: boolean;
 }
 
+// Як закінчилася черга каналу: done — до кінця; interrupted і not_started —
+// скінчився час, відведений групам.
+type Finish = 'done' | 'interrupted' | 'not_started';
+// off — канал сповіщень про зв'язок більше не отримує; late — час скінчився.
+type Step = 'next' | 'off' | 'late';
+
 // Мітка епізоду ведеться окремо для кожного каналу й змінюється лише після
 // успішної відправки: збій одного месенджера повторить наступний тик, а
 // решта не отримає дубля. Тому перед відправкою база мусить приймати запис:
 // інакше мітка не збереглася б і повідомлення повторювалося б щотику.
 async function runChannel(
-  repository: OperationsRepository,
-  monitor: MonitorState,
-  { config, targets, servers, now, announceOffline }: Check,
+  { repository, monitor, config, targets, servers, now, announceOffline }: Check,
   channel: Destination,
   // Спільний канал і група з тим самим чатом: про що вже написав один, інший не
   // повторює, а продовжує, якщо першого вимкнуть.
   twin: Destination | undefined,
-): Promise<void> {
+  // Коли каналу можна надсилати.
+  inTurn: (channel: Destination, announce: () => Promise<Step>) => Promise<Step>,
+): Promise<Finish> {
   const messenger = messengerOf(channel);
   const inScope = connectionScope(repository, channel);
   const marks = repository.listOfflineAlerts(channel);
@@ -166,59 +174,120 @@ async function runChannel(
       repository.clearOfflineAlert(channel, id);
     }
   }
+  let started = false;
   for (const { server, kind } of computeOfflineTransitions(servers, marks, now, config)) {
     // «Знову онлайн» отримує кожен, кому писали про «офлайн», навіть якщо
     // сервер відтоді вийшов із відбору групи.
     if (kind === 'went-offline' && (!announceOffline || !inScope?.(server))) {
       continue;
     }
-    // false — канал сповіщень про зв'язок більше не отримує.
-    const announce = async (): Promise<boolean> => {
+    const announce = async (): Promise<Step> => {
+      started = true;
       // Канал могли вимкнути, а групу змінити, поки черга надсилалася.
       const scope = connectionScope(repository, channel);
       if (!scope) {
-        return false;
+        return 'off';
       }
       if (kind === 'went-offline' && isGroupDestination(channel) && !(scope(server) && stillSilent(repository, server))) {
-        return true;
+        return 'next';
+      }
+      // «Знову онлайн» тим часом міг надіслати в той самий чат спільний канал.
+      if (kind === 'recovered' && !repository.listOfflineAlerts(channel).has(server.id)) {
+        return 'next';
       }
       repository.assertWritable();
+      // Пауза після 429 тримала б смугу: групи дочекаються наступного тику.
+      const retryRateLimited = !isGroupDestination(channel);
       if (kind === 'recovered') {
-        await monitor.attempt(channel, targets, formatRecoveryMessage(server, messenger, marks.get(server.id)!));
+        await monitor.attempt(channel, targets, formatRecoveryMessage(server, messenger, marks.get(server.id)!), retryRateLimited);
         repository.clearOfflineAlert(channel, server.id);
         if (twin) {
           repository.clearOfflineAlert(twin, server.id);
         }
-        return true;
+        return 'next';
       }
       const told = twin && repository.listOfflineAlerts(twin).get(server.id);
-      if (isValidMark(told, now)) {
+      // Спільний канал міг написати вже після початку цього тику.
+      if (isValidMark(told, new Date(Math.max(now.getTime(), Date.now())))) {
         repository.markOfflineAlerted(channel, server.id, told);
-        return true;
+        return 'next';
       }
-      await monitor.attempt(channel, targets, formatOfflineMessage(server, messenger, now));
+      await monitor.attempt(channel, targets, formatOfflineMessage(server, messenger, now), retryRateLimited);
       repository.markOfflineAlerted(channel, server.id, now.toISOString());
-      return true;
+      return 'next';
     };
     try {
-      if (!(await monitor.exclusive(channel, announce))) {
-        return;
+      const step = await inTurn(channel, announce);
+      if (step === 'late') {
+        return started ? 'interrupted' : 'not_started';
+      }
+      if (step === 'off') {
+        return 'done';
       }
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error(`offlineMonitor: alert for server ${server.id} not delivered`, err);
       // 'rejected' може стосуватися одного повідомлення. Решта причин — стан
-      // месенджера чи бази: черга чекає наступного тику.
-      if (!(err instanceof AlertDeliveryError) || err.reason !== 'rejected') {
-        return;
+      // месенджера чи бази: черга чекає наступного тику. Група з негодящою
+      // адресою теж не витрачає часу решти.
+      if (!(err instanceof AlertDeliveryError) || err.reason !== 'rejected' || (isGroupDestination(channel) && err.wrongAddress)) {
+        return 'done';
       }
     }
   }
+  return 'done';
+}
+
+// Групи однієї смуги — по черзі. Спільний канал смуги пропускають уперед перед
+// кожним повідомленням, тож він чекає щонайбільше на одне розпочате.
+async function runGroups(
+  monitor: MonitorState,
+  lane: Destination,
+  groups: Destination[],
+  budgetMs: number,
+  run: (channel: Destination, inTurn: Parameters<typeof runChannel>[3]) => Promise<Finish>,
+): Promise<void> {
+  const deadline = performance.now() + budgetMs;
+  const inTurn = async (channel: Destination, announce: () => Promise<Step>): Promise<Step> => {
+    for (;;) {
+      await monitor.runs.get(lane);
+      if (performance.now() >= deadline) {
+        return 'late';
+      }
+      const step = await monitor.exclusive(channel, async (): Promise<Step | 'yield'> => {
+        // Поки група чекала на свій чат, спільний канал міг почати нову чергу.
+        if (monitor.runs.has(lane)) {
+          return 'yield';
+        }
+        const message = announce();
+        monitor.groupMessages.set(lane, message.catch(() => undefined));
+        try {
+          return await message;
+        } finally {
+          monitor.groupMessages.delete(lane);
+        }
+      });
+      if (step !== 'yield') {
+        return step;
+      }
+    }
+  };
+  const first = Math.max(0, groups.indexOf(monitor.nextGroup.get(lane) ?? lane));
+  const order = [...groups.slice(first), ...groups.slice(0, first)];
+  for (const [index, channel] of order.entries()) {
+    const finish = await run(channel, inTurn);
+    if (finish !== 'done') {
+      // Недописане решті не заважає: до нього черга дійде по колу.
+      monitor.nextGroup.set(lane, finish === 'not_started' ? channel : order[(index + 1) % order.length]);
+      return;
+    }
+  }
+  monitor.nextGroup.delete(lane);
 }
 
 export async function runOfflineCheck(
   repository: OperationsRepository,
-  config: MessengerConfig & StatusConfig,
+  config: MessengerConfig & StatusConfig & Pick<AppConfig, 'offlineCheckIntervalMinutes'>,
   now: Date,
   monitor: MonitorState = new MonitorState(),
   // false — після старту чи простою: «знову онлайн» надсилається, а нові
@@ -229,41 +298,63 @@ export async function runOfflineCheck(
   repository.removeAlertGroupLeftovers();
   const targets = allTargets(repository, config);
   const groups = repository.listAlertGroups().map(({ destination }) => destination);
-  const active: Destination[] = [];
-  for (const channel of [...ALERT_CHANNELS, ...groups]) {
+  const isActive = (channel: Destination): boolean => {
     if (targets[channel] === undefined || !connectionScope(repository, channel)) {
       // Інакше після ввімкнення канал отримав би «знову онлайн» про
       // епізод, що давно минув.
       repository.clearOfflineAlerts(channel);
-    } else {
-      active.push(channel);
+      return false;
     }
-  }
-  // Смуги паралельно: повільний месенджер не затримує інші.
+    return true;
+  };
+  const activeShared = ALERT_CHANNELS.filter(isActive);
+  const groupLanes = intoLanes(groups.filter(isActive), targets);
+
+  const check: Check = { repository, monitor, config, targets, servers, now, announceOffline };
+  const run = async (channel: Destination, inTurn: Parameters<typeof runChannel>[3]): Promise<Finish> => {
+    const twin = sameChat<Destination>(channel, isGroupDestination(channel) ? ALERT_CHANNELS : groups, targets);
+    try {
+      return await runChannel(check, channel, twin, inTurn);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(`offlineMonitor: ${channel} check failed`, err);
+      return 'done';
+    }
+  };
+  // Черги паралельно: повільний месенджер не затримує інші.
   const runs: Array<Promise<void>> = [];
-  for (const [lane, channels] of intoLanes(active, targets)) {
-    if (monitor.sending.has(lane)) {
+  const start = (name: string, send: () => Promise<void>): void => {
+    if (monitor.runs.has(name)) {
       // Друга черга в той самий канал надіслала б дублі.
       // eslint-disable-next-line no-console
-      console.warn(`offlineMonitor: ${lane} is still sending, skipping this tick`);
-      continue;
+      console.warn(`offlineMonitor: ${name} is still sending, skipping this tick`);
+      return;
     }
-    const runLane = async (): Promise<void> => {
-      for (const channel of channels) {
-        const twin = sameChat<Destination>(channel, isGroupDestination(channel) ? ALERT_CHANNELS : groups, targets);
-        try {
-          await runChannel(repository, monitor, { config, targets, servers, now, announceOffline }, channel, twin);
-        } catch (err) {
-          // eslint-disable-next-line no-console
-          console.error(`offlineMonitor: ${channel} check failed`, err);
-        }
+    const sending = send().finally(() => monitor.runs.delete(name));
+    monitor.runs.set(name, sending);
+    runs.push(sending);
+  };
+  for (const channel of activeShared) {
+    start(channel, async () => {
+      const groupMessage = monitor.groupMessages.get(channel);
+      if (groupMessage) {
+        await groupMessage;
       }
-    };
-    monitor.sending.add(lane);
-    runs.push(runLane().finally(() => monitor.sending.delete(lane)));
+      await run(channel, (_channel, announce) => monitor.exclusive(channel, announce));
+    });
+  }
+  for (const [lane, channels] of groupLanes) {
+    start(`groups ${lane}`, () => runGroups(monitor, lane, channels, groupsBudgetMs(config), run));
   }
   monitor.checkCompleted();
   await Promise.all(runs);
+}
+
+// Групи закінчують до наступного тику разом із розпочатим повідомленням: інакше
+// той пропустив би їх.
+function groupsBudgetMs({ offlineCheckIntervalMinutes }: Pick<AppConfig, 'offlineCheckIntervalMinutes'>): number {
+  const intervalMs = offlineCheckIntervalMinutes * 60_000;
+  return intervalMs - Math.min(intervalMs / 2, 15_000);
 }
 
 // Агент озивається кожні 30 хв; 40 — із запасом на його запуск і мережу.

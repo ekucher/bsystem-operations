@@ -22,8 +22,13 @@ export class MonitorState {
   private readonly pausedUntilMs = new Map<Destination, number>();
   // Монотонний час: переведення годинника не вдає зупинку монітора.
   private checkedAtMs = performance.now();
-  // Смуги каналів (laneOf), черга сповіщень про зв'язок яких ще надсилається.
-  readonly sending = new Set<Destination>();
+  // Черги сповіщень про зв'язок, які ще надсилаються: спільний канал — під
+  // своїм ім'ям, групи смуги (laneOf) разом — під `groups <смуга>`.
+  readonly runs = new Map<string, Promise<void>>();
+  // Сповіщення про зв'язок, яке саме йде групі цієї смуги.
+  readonly groupMessages = new Map<Destination, Promise<unknown>>();
+  // З якої групи почати, якщо минулого разу на всіх не вистачило часу.
+  readonly nextGroup = new Map<Destination, Destination>();
 
   delivery(channel: Destination): ChannelDelivery {
     return this.deliveries.get(channel) ?? { lastSuccessAt: null, lastFailure: null };

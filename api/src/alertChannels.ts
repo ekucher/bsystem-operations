@@ -51,6 +51,8 @@ export class AlertDeliveryError extends Error {
     public readonly status?: number,
     // Скільки месенджер просив чекати (лише rate_limited і лише якщо сказав).
     public readonly retryAfterMs?: number,
+    // Не прийнято саму адресу, а не це повідомлення: решта теж не дійде.
+    public readonly wrongAddress = false,
   ) {
     super(`${channel}: ${reason}${status === undefined ? '' : ` (${channel === 'viber' ? 'code' : 'HTTP'} ${status})`}`);
     this.name = 'AlertDeliveryError';
@@ -221,6 +223,14 @@ function readRetryAfterMs(res: Reply): number | undefined {
   return undefined;
 }
 
+// Telegram відповідає 400 і на негодящий чат, і на негодящий текст; розрізняє їх
+// лише опис.
+const NO_SUCH_CHAT = /chat not found|chat_id is empty|peer_id_invalid|upgraded to a supergroup|not enough rights|write_forbidden|bot is not a member/i;
+
+function isWrongAddress(res: Reply): boolean {
+  return [401, 403, 404, 410].includes(res.status) || (res.status === 400 && NO_SUCH_CHAT.test(res.text));
+}
+
 const VIBER_TOO_MANY_REQUESTS = 12;
 
 // Viber Channels Post API: результат — у полі status тіла, 0 = успіх.
@@ -287,6 +297,6 @@ export async function sendAlert(
     throw new AlertDeliveryError(channel, 'rate_limited', 429, readRetryAfterMs(res));
   }
   if (!res.ok) {
-    throw new AlertDeliveryError(channel, 'rejected', res.status);
+    throw new AlertDeliveryError(channel, 'rejected', res.status, undefined, isWrongAddress(res));
   }
 }

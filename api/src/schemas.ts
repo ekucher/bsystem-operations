@@ -297,11 +297,15 @@ export const AlertGroupInput = z
     tagIds: z.array(z.uuid().toLowerCase()).min(1).max(50).transform((ids) => [...new Set(ids)]).nullable(),
   })
   .superRefine(({ messenger, address }, ctx) => {
-    if (!(messenger === 'telegram' ? /^-\d{1,19}$/ : WEBHOOK_NAME).test(address)) {
+    if (!(messenger === 'telegram' ? /^-[1-9]\d{0,18}$/ : WEBHOOK_NAME).test(address)) {
       ctx.addIssue({ code: 'custom', path: ['address'], message: 'must be a negative chat id or a webhook name' });
     }
   });
 export type AlertGroupInput = z.infer<typeof AlertGroupInput>;
+
+// updatedAt — з останнього GET: чужої зміни, якої людина не бачила, PUT не стирає.
+export const AlertGroupUpdate = AlertGroupInput.safeExtend({ updatedAt: z.string().min(1).max(40) });
+export type AlertGroupUpdate = z.infer<typeof AlertGroupUpdate>;
 
 export const ReissueRequest = z.object({
   reason: z.string().min(1).max(MAX_REASON_LENGTH).optional(),
