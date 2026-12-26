@@ -28,11 +28,12 @@ export function Place({ Type, label, at, state, staleHours }: { Type: typeof Ico
   );
 }
 
-export function Places({ card }: { card: ServerCard }) {
+// ofLastCopy: місця саме останньої повної копії; інакше — поточний стан місць.
+export function Places({ card, ofLastCopy = false }: { card: ServerCard; ofLastCopy?: boolean }) {
   const { copies } = card.server;
   const hours = card.backupOverdueHours;
   // Пізніший запуск упав: куди дійшла саме ця копія, каже її власний прогін.
-  const { sftp, smb } = card.lastAttempt && card.lastBackup ? card.lastBackup : { sftp: copies.sftp.state, smb: copies.smb.state };
+  const { sftp, smb } = ofLastCopy && card.lastAttempt && card.lastBackup ? card.lastBackup : { sftp: copies.sftp.state, smb: copies.smb.state };
   return (
     <ul className="places">
       <Place Type={IconServer} label="На сервері" at={copies.localOkAt} state="ok" staleHours={hours} />
@@ -91,7 +92,7 @@ function BackupCard({ card }: { card: ServerCard }) {
         <>
           <p className="run-when"><strong className="num">{fullStamp(run.finishedAt)}</strong> <span className="muted">{age(run.finishedAt)} тому{took(run.durationMs, 'тривала')}</span></p>
           <p className="muted">ID <span className="num">{run.generationId ?? 'невідомий'}</span> · {parts(run)}{run.outcome !== 'ok' && ` · ${NIGHT_TEXT[run.outcome]}`}</p>
-          <Places card={card} />
+          <Places card={card} ofLastCopy />
           <Stages stages={run.stages} columns />
         </>
       )}

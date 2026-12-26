@@ -113,10 +113,11 @@ function backupReasons(entry: LatestCategoryStatus, failedNights: number): Atten
       .map(stageCause);
     return [...reasons, ...causeReasons('backup', NAMES.backup, entry, others)];
   }
-  if (severity === 'WARNING') {
+  // Невдала копія критична, навіть якщо подію позначено лише попередженням.
+  const failed = isFailedCopy(run?.outcome);
+  if (severity === 'WARNING' && !failed) {
     return [warningReason('backup', NAMES.backup, entry)];
   }
-  const failed = isFailedCopy(run?.outcome);
   const headline = failed && failedNights >= 2 ? `${plural(failedNights, 'ніч', 'ночі', 'ночей')} поспіль без копії` : NAMES.backup;
   return causeReasons(failed ? 'backup:failed' : 'backup', NAMES.backup, entry, problemCauses(payload), headline);
 }

@@ -47,12 +47,14 @@ afterEach(() => {
 });
 
 describe('прострочена копія', () => {
-  it('ховається лише за критичною причиною, яка пояснює брак копії', () => {
+  it('ховається лише за збоєм створення копії', () => {
     expect(keys(shownReasons(stale([OVERDUE, UPKEEP])))).toEqual(['backup:overdue', 'stale:maintenance']);
     expect(keys(shownReasons(stale([crit('service:X', 'Служба X: зупинена'), OVERDUE])))).toEqual(['backup:overdue', 'service:X']);
     expect(keys(shownReasons(stale([warn('backup:last', 'Попередження'), OVERDUE])))).toEqual(['backup:overdue', 'backup:last']);
-    for (const key of ['offline', 'backup:failed:x', 'backup:Архівація MODEL']) {
-      expect(keys(shownReasons(stale([OVERDUE, crit(key, 'причина')])))).toEqual([key]);
+    expect(keys(shownReasons(stale([OVERDUE, crit('backup:failed:x', 'причина')])))).toEqual(['backup:failed:x']);
+    // Зв'язок зник годину тому, а копії немає 5 днів: видно обидві причини, копія перша.
+    for (const key of ['offline', 'backup:Post-backup health']) {
+      expect(keys(shownReasons(stale([crit(key, 'причина'), OVERDUE])))).toEqual(['backup:overdue', key]);
     }
     expect(keys(allReasons(stale([crit('service:X', 'x'), crit('offline', 'y'), OVERDUE])))).toEqual(['backup:overdue', 'offline', 'service:X']);
   });
@@ -97,6 +99,9 @@ describe('копія за ніч є, а пізніший запуск упав',
     render(<App />);
     expect(await screen.findByText('Копія за ніч є, але останній запуск не вдався')).toBeInTheDocument();
     expect(screen.queryByText(/цю копію не прийнято/)).not.toBeInTheDocument();
+    // «Про сервер» показує поточний стан місць, а не стан останньої вдалої копії.
+    fireEvent.click(screen.getByRole('tab', { name: /Про сервер/ }));
+    expect(await screen.findByText(/цю копію не прийнято/)).toBeInTheDocument();
     expect(rerunFailed({ ...rerun, copies: { ...rerun.copies, localOkAt: '2026-12-25T01:00:00.000Z' } })).toBe(false);
     expect(rerunFailed({ ...rerun, attention: [...rerun.attention, OVERDUE] })).toBe(false);
   });

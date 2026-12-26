@@ -46,11 +46,11 @@ export function allReasons(s: MonitorServer): AttentionReason[] {
   return s.attention.map((a) => ({ ...a, text: plainText(a, s) })).sort((a, b) => rank(a) - rank(b));
 }
 
-// Прострочення ховаємо лише за іншою критичною причиною, яка вже пояснює, чому копії немає.
+// Прострочення ховаємо лише за збоєм створення копії. Втрата зв'язку чи інша помилка
+// могла статися пізніше й браку копії не пояснює.
 export function shownReasons(s: MonitorServer): AttentionReason[] {
   const all = allReasons(s);
-  const explained = all.some((a) => critical(a) && a.key !== 'backup:overdue' && (a.key === 'offline' || a.key.startsWith('backup:')));
-  return explained ? all.filter((a) => a.key !== 'backup:overdue') : all;
+  return failedRun(s) ? all.filter((a) => a.key !== 'backup:overdue') : all;
 }
 
 export function matches(s: MonitorServer, query: string): boolean {
