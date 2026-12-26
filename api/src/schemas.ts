@@ -270,3 +270,114 @@ export const NewPassword = z
     message: 'Password is too common/predictable — choose a less guessable one.',
   });
 export type NewPassword = z.infer<typeof NewPassword>;
+
+// ===== Монітор 1.1 (docs/monitor-1.1-api.md) =====
+
+export const NIGHTS_LIMIT = 400;
+export const TAG_NAME_LIMIT = 24;
+export const TAGS_PER_INSTITUTION = 10;
+export const TAG_COLOR_COUNT = 6;
+
+// Справжня календарна дата: 2026-02-30 — помилка, а не 2 березня.
+export const NightDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const ms = Date.parse(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(ms) && new Date(ms).toISOString().startsWith(value);
+  }, 'must be a calendar date');
+
+// Або days (до останньої ночі), або from і to разом.
+const PERIOD = {
+  days: z.coerce.number().int().min(1).max(NIGHTS_LIMIT).optional(),
+  from: NightDate.optional(),
+  to: NightDate.optional(),
+};
+const checkPeriod = (value: { days?: number; from?: string; to?: string }, ctx: z.RefinementCtx): void => {
+  if ((value.from === undefined) !== (value.to === undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['from'], message: 'from and to go together' });
+  } else if (value.from !== undefined && value.to !== undefined) {
+    const nights = (Date.parse(value.to) - Date.parse(value.from)) / 86_400_000 + 1;
+    if (value.days !== undefined || nights < 1 || nights > NIGHTS_LIMIT) {
+      ctx.addIssue({ code: 'custom', path: ['from'], message: `period must be 1 to ${NIGHTS_LIMIT} nights` });
+    }
+  }
+};
+export const PeriodQuery = z.object(PERIOD).superRefine(checkPeriod);
+export type PeriodQuery = z.infer<typeof PeriodQuery>;
+
+export const EventKind = z.enum(['backup', 'baza', 'maintenance', 'health', 'other']);
+export type EventKind = z.infer<typeof EventKind>;
+
+const EVENT_PAGE = {
+  ...PERIOD,
+  kind: EventKind.optional(),
+  // bad — усе, крім SUCCESS.
+  result: z.enum(['all', 'bad']).default('all'),
+  // next попередньої сторінки: час події та її id.
+  before: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z_\d{1,15}$/)
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+};
+export const EventPageQuery = z.object(EVENT_PAGE).superRefine(checkPeriod);
+export type EventPageQuery = z.infer<typeof EventPageQuery>;
+
+export const FleetEventsQuery = z
+  .object({
+    ...EVENT_PAGE,
+    // Назва закладу, його код або ім'я сервера; у тексті подій не шукає.
+    q: z.string().trim().max(100).optional(),
+    tags: z
+      .string()
+      .max(2000)
+      .transform((value) => value.split(',').filter(Boolean))
+      .optional(),
+    mode: z.enum(['any', 'all']).default('any'),
+    untagged: z.literal('1').optional(),
+  })
+  .superRefine(checkPeriod);
+export type FleetEventsQuery = z.infer<typeof FleetEventsQuery>;
+
+const optionalLine = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .transform((value) => cleanLine(value) || null)
+    .nullish()
+    .transform((value) => value ?? null);
+
+export const AcknowledgementRequest = z.object({
+  kind: z.enum(['work', 'planned']).default('work'),
+  // Ключі критичних проблем, які бачила людина: нова після цього проблема
+  // повертає сервер у список.
+  problemKeys: z.array(z.string().min(1).max(400)).max(100).default([]),
+  until: z.iso.datetime(),
+  note: optionalLine(MAX_REASON_LENGTH),
+});
+export type AcknowledgementRequest = z.infer<typeof AcknowledgementRequest>;
+
+export const NoteRequest = z.object({ text: line(MAX_REASON_LENGTH) });
+
+export const InstitutionContact = z.object({
+  name: line(100),
+  role: optionalLine(100),
+  phone: line(50).refine((value) => /^[\d+()\-\s.,;#*добext]+$/i.test(value) && /\d{3}/.test(value.replace(/\D/g, '')), 'must be a phone number'),
+  hours: optionalLine(100),
+  note: optionalLine(500),
+});
+export type InstitutionContact = z.infer<typeof InstitutionContact>;
+
+// Поле, якого немає, не змінюється; contact: null прибирає контакт.
+export const InstitutionUpdate = z
+  .object({ name: line(100).optional(), contact: InstitutionContact.nullable().optional() })
+  .refine((value) => value.name !== undefined || value.contact !== undefined, 'nothing to update');
+export type InstitutionUpdate = z.infer<typeof InstitutionUpdate>;
+
+const TagName = line(TAG_NAME_LIMIT);
+export const InstitutionTagsRequest = z.object({ names: z.array(TagName).max(TAGS_PER_INSTITUTION) });
+export const TagUpdate = z
+  .object({ name: TagName.optional(), color: z.number().int().min(0).max(TAG_COLOR_COUNT - 1).optional() })
+  .refine((value) => value.name !== undefined || value.color !== undefined, 'nothing to update');
+export const TagMergeRequest = z.object({ into: z.uuid() });

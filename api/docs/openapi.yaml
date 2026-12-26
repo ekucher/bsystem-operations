@@ -75,7 +75,178 @@ components:
         type: string
         minLength: 16
         maxLength: 200
+    PeriodDays:
+      name: days
+      in: query
+      description: Стільки ночей до останньої включно. Не поєднується з from і to
+      schema: { type: integer, minimum: 1, maximum: 400 }
+    PeriodFrom:
+      name: from
+      in: query
+      description: Перша ніч, лише разом із to
+      schema: { type: string, format: date }
+    PeriodTo:
+      name: to
+      in: query
+      description: Остання ніч
+      schema: { type: string, format: date }
+    MonitorServerId:
+      name: serverId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    InstitutionCode:
+      name: code
+      in: path
+      required: true
+      schema: { type: string }
+    TagId:
+      name: tagId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EventKind:
+      name: kind
+      in: query
+      schema: { type: string, enum: [backup, baza, maintenance, health, other] }
+    EventResult:
+      name: result
+      in: query
+      description: bad — усе, крім SUCCESS
+      schema: { type: string, enum: [all, bad], default: all }
+    EventBefore:
+      name: before
+      in: query
+      description: next попередньої сторінки
+      schema: { type: string }
+    EventLimit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
   schemas:
+    AttentionReason:
+      type: object
+      required: [key, level, text, at]
+      properties:
+        key:
+          type: string
+          description: Сталий ключ проблеми, напр. offline, backup:failed, backup:overdue, offsite:sftp, service:BRAVO, health:SFTP
+        level: { type: string, enum: [critical, warning] }
+        text: { type: string }
+        at: { type: string, format: date-time, nullable: true }
+    CopyState:
+      type: string
+      enum: [ok, warning, failed, 'off', unknown]
+      description: unknown — з подій не видно, не показувати як успіх
+    CopyPlace:
+      type: object
+      required: [state, at]
+      properties:
+        state: { $ref: '#/components/schemas/CopyState' }
+        at: { type: string, format: date-time, nullable: true, description: "Коли туди востаннє передано копію" }
+    Copies:
+      type: object
+      required: [localOkAt, fresh, sftp, smb, localOnly, parts]
+      properties:
+        localOkAt: { type: string, format: date-time, nullable: true }
+        fresh: { type: boolean, description: "Перевірена локальна копія не старша за поріг і останній прогін не завершився збоєм" }
+        sftp: { $ref: '#/components/schemas/CopyPlace' }
+        smb: { $ref: '#/components/schemas/CopyPlace' }
+        localOnly: { type: boolean, description: "Копіювання поза сервер вимкнено. Спокійна позначка, не проблема" }
+        parts:
+          type: object
+          nullable: true
+          properties:
+            published: { type: integer, nullable: true }
+            enabled: { type: integer, nullable: true }
+    Acknowledgement:
+      type: object
+      required: [kind, by, at, until, note, problemKeys, active, inactiveReason, newProblemKeys]
+      properties:
+        kind: { type: string, enum: [work, planned] }
+        by: { type: string }
+        at: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        note: { type: string, nullable: true }
+        problemKeys: { type: array, items: { type: string } }
+        active: { type: boolean }
+        inactiveReason: { type: string, nullable: true, enum: [expired, new_problem, resolved, null] }
+        newProblemKeys: { type: array, items: { type: string } }
+    AcknowledgementRequest:
+      type: object
+      required: [until]
+      properties:
+        kind: { type: string, enum: [work, planned], default: work }
+        problemKeys:
+          type: array
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 400 }
+          description: Ключі критичних проблем, які бачила людина. Для work — щонайменше один
+        until: { type: string, format: date-time, description: "work — до 14 днів, planned — до 7 днів" }
+        note: { type: string, nullable: true, maxLength: 1000 }
+    InstitutionContact:
+      type: object
+      required: [name, phone]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        role: { type: string, nullable: true, maxLength: 100 }
+        phone: { type: string, minLength: 1, maxLength: 50, description: "Лише робочий телефон" }
+        hours: { type: string, nullable: true, maxLength: 100, description: "Коли дзвонити" }
+        note: { type: string, nullable: true, maxLength: 500 }
+    Tag:
+      type: object
+      required: [id, name, color]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 24 }
+        color: { type: integer, minimum: 0, maximum: 5 }
+    NightCell:
+      type: object
+      required: [night, state, startedAt, finishedAt, durationMs, generationId, published, enabled, attempts, reason, sftp, smb, maintenance, health]
+      properties:
+        night: { type: string, format: date }
+        state: { type: string, enum: [ok, warning, local_only, partial, failed, nodata, pending] }
+        startedAt: { type: string, format: date-time, nullable: true }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        durationMs: { type: integer, nullable: true }
+        generationId: { type: string, nullable: true }
+        published: { type: integer, nullable: true }
+        enabled: { type: integer, nullable: true }
+        attempts: { type: integer }
+        reason: { type: string, nullable: true }
+        sftp: { $ref: '#/components/schemas/CopyState' }
+        smb: { $ref: '#/components/schemas/CopyState' }
+        maintenance: { type: string, nullable: true, enum: [ok, warning, error, null] }
+        health: { type: string, nullable: true, enum: [ok, warning, error, null] }
+    MonitorEvent:
+      type: object
+      required: [id, serverId, at, receivedAt, kind, category, severity, message, reasons, stages, details]
+      properties:
+        id: { type: integer }
+        serverId: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
+        kind: { type: string, enum: [backup, baza, maintenance, health, other] }
+        category: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        message: { type: string }
+        reasons: { type: array, items: { type: string } }
+        stages: { type: array, nullable: true, items: { $ref: '#/components/schemas/StageView' } }
+        details: { type: object }
+    StageView:
+      type: object
+      required: [name, status, details, durationMs]
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [ok, warning, error, skipped, unknown] }
+        details: { type: string, nullable: true }
+        durationMs: { type: number, nullable: true }
+    EventPage:
+      type: object
+      required: [events, next]
+      properties:
+        events: { type: array, items: { $ref: '#/components/schemas/MonitorEvent' } }
+        next: { type: string, nullable: true, description: "Значення before для наступної сторінки; null — далі подій немає" }
     AlertChannels:
       type: object
       required: [channels, generalChannels]
@@ -680,7 +851,10 @@ paths:
         (останній стан backup, bazaSync, maintenance, health).
         institution_name — назва закладу з коду підключення (null для
         серверів, підключених через /enroll); registered_by_code — ключ
-        міняють новим кодом, а не reissue. Доступно
+        міняють новим кодом, а не reissue. Монітор 1.1 додає до кожного
+        сервера attention, group, since, acknowledgement, copies, contact,
+        tags, failedNightsInRow, passport (поки завжди null), а до
+        відповіді — summary й tags (docs/monitor-1.1-api.md). Доступно
         admin і viewer.
       security:
         - sessionCookie: []
@@ -693,10 +867,12 @@ paths:
   /admin/servers/{serverId}:
     get:
       summary: >
-        Деталі сервера для detail-режиму (Etap 3): останні 1000 подій,
-        latestByCategory, isOnline, і (з D4) recentActions — до 20
-        останніх записів admin_actions (approve/revoke/reissue) для
-        цього сервера. Доступно admin і viewer.
+        Деталі сервера (Etap 3): останні 100 подій (решта — посторінково,
+        /admin/servers/{serverId}/events), latestByCategory, isOnline і
+        recentActions — до 20 останніх записів admin_actions цього сервера.
+        Монітор 1.1 додає ті самі поля сервера, що й огляд, 30 ночей,
+        останню успішну копію й останнє обслуговування з етапами
+        (docs/monitor-1.1-api.md). Доступно admin і viewer.
       security:
         - sessionCookie: []
       parameters:
@@ -823,6 +999,429 @@ paths:
             Сервер ще pending або не має claim, тож забрати ключ нікому
             (enrollment_claim_missing); або його підключено за кодом
             (use_enrollment_code) — для заміни ключа видайте новий код.
+
+  /admin/fleet/nights:
+    get:
+      summary: >
+        Чотири смуги, стовпчики ночей і перелік серверів на кожен стан за період; понад 90 ночей — по тижнях. Без параметрів — остання ніч. Доступно admin і viewer. Поля — docs/monitor-1.1-api.md.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PeriodDays'
+        - $ref: '#/components/parameters/PeriodFrom'
+        - $ref: '#/components/parameters/PeriodTo'
+      responses:
+        '200':
+          description: Ночі парку
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+
+  /admin/events:
+    get:
+      summary: >
+        Події всіх серверів посторінково, найновіші першими. Доступно admin і viewer.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PeriodDays'
+        - $ref: '#/components/parameters/PeriodFrom'
+        - $ref: '#/components/parameters/PeriodTo'
+        - $ref: '#/components/parameters/EventKind'
+        - $ref: '#/components/parameters/EventResult'
+        - $ref: '#/components/parameters/EventBefore'
+        - $ref: '#/components/parameters/EventLimit'
+        - name: q
+          in: query
+          description: Назва закладу, код або ім'я сервера; у тексті подій не шукає
+          schema: { type: string, maxLength: 100 }
+        - name: tags
+          in: query
+          description: Ідентифікатори тегів через кому
+          schema: { type: string }
+        - name: mode
+          in: query
+          description: Хоч один тег чи всі
+          schema: { type: string, enum: [any, all], default: any }
+        - name: untagged
+          in: query
+          description: Додати сервери без тегів
+          schema: { type: string, enum: ['1'] }
+      responses:
+        '200':
+          description: Сторінка подій
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventPage' }
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+
+  /admin/servers/{serverId}/events:
+    get:
+      summary: >
+        Події сервера посторінково, найновіші першими. Доступно admin і viewer.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+        - $ref: '#/components/parameters/PeriodDays'
+        - $ref: '#/components/parameters/PeriodFrom'
+        - $ref: '#/components/parameters/PeriodTo'
+        - $ref: '#/components/parameters/EventKind'
+        - $ref: '#/components/parameters/EventResult'
+        - $ref: '#/components/parameters/EventBefore'
+        - $ref: '#/components/parameters/EventLimit'
+      responses:
+        '200':
+          description: Сторінка подій
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventPage' }
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '404':
+          description: Не знайдено
+
+  /admin/servers/{serverId}/nights:
+    get:
+      summary: >
+        Ночі сервера за період із результатами копії, обслуговування й перевірки стану.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+        - $ref: '#/components/parameters/PeriodDays'
+        - $ref: '#/components/parameters/PeriodFrom'
+        - $ref: '#/components/parameters/PeriodTo'
+      responses:
+        '200':
+          description: Ночі, від давньої до новішої
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '404':
+          description: Не знайдено
+
+  /admin/servers/{serverId}/services:
+    get:
+      summary: >
+        Історія служб BRAVO за період, виведена з подій перевірки стану (не довше за строк зберігання подій).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+        - $ref: '#/components/parameters/PeriodDays'
+        - $ref: '#/components/parameters/PeriodFrom'
+        - $ref: '#/components/parameters/PeriodTo'
+      responses:
+        '200':
+          description: Служби, їхні проміжки стану й вікна обслуговування
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '404':
+          description: Не знайдено
+
+  /admin/servers/{serverId}/runs:
+    get:
+      summary: >
+        Фактичні запуски завдань за період, з подій. План невідомий (plan null).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+        - $ref: '#/components/parameters/PeriodDays'
+        - $ref: '#/components/parameters/PeriodFrom'
+        - $ref: '#/components/parameters/PeriodTo'
+      responses:
+        '200':
+          description: Запуски
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '404':
+          description: Не знайдено
+
+  /admin/servers/{serverId}/history:
+    get:
+      summary: >
+        «Що вже робили»: початок і кінець проблем копіювання, записи людей і дії.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+      responses:
+        '200':
+          description: Стрічка, найновіше першим
+        '401':
+          description: Немає активної сесії
+        '404':
+          description: Не знайдено
+
+  /admin/servers/{serverId}/recovery:
+    get:
+      summary: >
+        «Аварія»: з чого відновлювати. Лише за звітами сервера; чи файл досі є, монітор не знає.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+      responses:
+        '200':
+          description: До чотирьох останніх повних копій
+        '401':
+          description: Немає активної сесії
+        '404':
+          description: Не знайдено
+
+  /admin/servers/{serverId}/notes:
+    post:
+      summary: >
+        Додати запис «що вже робили». Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [text], properties: { text: { type: string, minLength: 1, maxLength: 1000 } } }
+      responses:
+        '201':
+          description: Записано
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+
+  /admin/servers/{serverId}/acknowledgement:
+    put:
+      summary: >
+        Взяти в роботу (work) або записати планові роботи (planned). Замінює попередню позначку. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AcknowledgementRequest' }
+      responses:
+        '200':
+          description: Чинна позначка
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acknowledgement' }
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+        '409':
+          description: Сервер не підтверджено
+    delete:
+      summary: >
+        Зняти позначку. Повторний виклик не є помилкою. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+      responses:
+        '204':
+          description: Позначки немає
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+
+  /admin/servers/{serverId}/parts-accepted:
+    post:
+      summary: >
+        Визнати нинішню кількість частин копії нормою (знімає parts:less). Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/MonitorServerId'
+      responses:
+        '200':
+          description: Записано
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+        '409':
+          description: Повної копії ще не було
+
+  /admin/institutions/{code}:
+    get:
+      summary: >
+        Заклад: контакт, теги й усі його сервери. Доступно admin і viewer.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/InstitutionCode'
+      responses:
+        '200':
+          description: Заклад
+        '401':
+          description: Немає активної сесії
+        '404':
+          description: Не знайдено
+    put:
+      summary: >
+        Змінити назву закладу (на всіх його серверах) або контакт. contact null прибирає контакт. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/InstitutionCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string, minLength: 1, maxLength: 100 }, contact: { type: object, nullable: true, allOf: [{ $ref: '#/components/schemas/InstitutionContact' }] } } }
+      responses:
+        '200':
+          description: Заклад після зміни
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+
+  /admin/institutions/{code}/tags:
+    put:
+      summary: >
+        Замінити перелік тегів закладу; нових назв, яких ще немає, створюються теги. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/InstitutionCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [names], properties: { names: { type: array, maxItems: 10, items: { type: string, minLength: 1, maxLength: 24 } } } }
+      responses:
+        '200':
+          description: Теги закладу
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+
+  /admin/tags:
+    get:
+      summary: >
+        Усі теги з кількістю закладів. Доступно admin і viewer.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Теги
+        '401':
+          description: Немає активної сесії
+
+  /admin/tags/{tagId}:
+    put:
+      summary: >
+        Перейменувати тег або змінити колір. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/TagId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string, minLength: 1, maxLength: 24 }, color: { type: integer, minimum: 0, maximum: 5 } } }
+      responses:
+        '200':
+          description: Тег
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tag' }
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+        '409':
+          description: Така назва вже є (tag_exists)
+    delete:
+      summary: >
+        Видалити тег із усіх закладів. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/TagId'
+      responses:
+        '204':
+          description: Видалено
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+
+  /admin/tags/{tagId}/merge:
+    post:
+      summary: >
+        Об'єднати тег з іншим; цей тег зникає. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/TagId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [into], properties: { into: { type: string, format: uuid } } }
+      responses:
+        '200':
+          description: Тег, що лишився
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tag' }
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
 
   /admin/alert-channels:
     get:
