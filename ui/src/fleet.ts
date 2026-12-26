@@ -57,6 +57,14 @@ export function shownReasons(s: MonitorServer): AttentionReason[] {
   return failedRun(s) ? all.filter((a) => a.key !== 'backup:overdue') : all;
 }
 
+const plain = (text: string): string => text.toLocaleLowerCase('uk').replace(/[’ʼ`]/g, "'");
+
+// Слова назви можна писати в будь-якому порядку й не повністю.
+export function matchesInstitution(s: MonitorServer, name: string, code: string): boolean {
+  const known = plain(nameOf(s));
+  return plain(name).split(/\s+/).every((word) => known.includes(word)) && s.institution_code.includes(code.trim());
+}
+
 export function matches(s: MonitorServer, query: string): boolean {
   const q = query.trim().toLocaleLowerCase('uk');
   return !q || `${nameOf(s)} ${s.institution_code} ${s.hostname} ${s.tags.map((t) => t.name).join(' ')}`.toLocaleLowerCase('uk').includes(q);

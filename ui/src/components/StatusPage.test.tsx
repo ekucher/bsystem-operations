@@ -164,6 +164,32 @@ describe('стан серверів', () => {
     expect(window.location.hash).toBe('#/status?tags=t1');
   });
 
+  it('фільтри за назвою установи й кодом діють разом і лишаються після картки', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('table');
+    const [name, code] = ['Назва установи', 'Код'].map((label) => screen.getByRole('searchbox', { name: label }));
+    await user.type(name, 'обр клін');
+    expect(names()).toEqual(['Клініка «Обрій»']);
+    await user.clear(name);
+    await user.type(name, 'лікарня');
+    await user.type(code, '0003');
+    expect(names()).toEqual(['Лікарня «Ясен»']);
+    // Код у полі назви не шукається.
+    await user.clear(code);
+    await user.clear(name);
+    await user.type(name, '90000001');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Скинути умови' }));
+    expect(names()).toHaveLength(4);
+    expect(name).toHaveValue('');
+    await user.type(code, '90000002');
+    await user.click(within(screen.getByRole('navigation')).getByRole('link', { name: 'Огляд' }));
+    await user.click(within(screen.getByRole('navigation')).getByRole('link', { name: 'Стан серверів' }));
+    await screen.findByRole('table');
+    expect(names()).toEqual(['Клініка «Нива»']);
+  });
+
   it('дані не прийшли — так і сказано, зеленого немає', async () => {
     fail = true;
     render(<App />);

@@ -19,8 +19,8 @@ import PeriodPicker from './PeriodPicker';
 import ServerRow, { forgetOpened, lastOpened } from './ServerRow';
 import { TagFilterMenu, TagSelection } from './Tags';
 
-export interface Filters { tab: Group | 'all'; product: string; profile: string; version: string; maint: string; sort: string; pick: Pick | null }
-export const NO_FILTERS: Filters = { tab: 'all', product: 'all', profile: 'all', version: 'all', maint: 'all', sort: 'urgency', pick: null };
+export interface Filters { tab: Group | 'all'; product: string; profile: string; version: string; maint: string; sort: string; pick: Pick | null; institution: string; code: string }
+export const NO_FILTERS: Filters = { tab: 'all', product: 'all', profile: 'all', version: 'all', maint: 'all', sort: 'urgency', pick: null, institution: '', code: '' };
 
 const ICONS = { action: IconCritical, review: IconEye, ok: IconSuccess, revoked: IconSkipped };
 const TITLES: Record<Group, string> = { action: 'Потрібна дія', review: 'Переглянути', ok: 'Гаразд', revoked: 'Відкликані' };
@@ -151,7 +151,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
       {groups.length === 0 && inCards === 0 && !waiting && (
         <div className="empty">
           <p>{query ? `За запитом «${query}» серверів немає.` : 'У цій групі серверів немає.'}</p>
-          <button type="button" className="btn" onClick={() => { onQuery(''); onFilters(NO_FILTERS); setTagFilter(NO_TAGS); }}>Скинути умови</button>
+          <button type="button" className="btn" onClick={() => { onQuery(''); onFilters({ ...NO_FILTERS, institution: filters.institution, code: filters.code }); setTagFilter(NO_TAGS); }}>Скинути умови</button>
         </div>
       )}
       {groups.map(({ g, list }) => {

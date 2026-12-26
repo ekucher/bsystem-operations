@@ -1,6 +1,6 @@
 import { memo, useState, type ComponentType, type KeyboardEvent } from 'react';
 import { getFleetStatus } from '../api';
-import { matches, nameOf } from '../fleet';
+import { matches, matchesInstitution, nameOf } from '../fleet';
 import { age, stamp } from '../fmt';
 import { IconArchive, IconBaseRepair, IconCloudUp, IconDisk, IconFiles, IconFolder, IconGear, IconLog, IconNumber, IconRuler, IconSignal } from '../icons';
 import { useStore } from '../store';
@@ -121,7 +121,7 @@ export default function StatusPage({ query, onQuery, filters, onFilters }: { que
     return server ? [{ row, server }] : [];
   });
   const shown = rows
-    .filter(({ server: s }) => matchesTags(s, tagFilter) && matches(s, query) && (filters.product === 'all' || s.product_type === filters.product))
+    .filter(({ server: s }) => matchesTags(s, tagFilter) && matches(s, query) && matchesInstitution(s, filters.institution, filters.code) && (filters.product === 'all' || s.product_type === filters.product))
     .sort((a, b) => (byName ? 0 : RANK[a.row.state] - RANK[b.row.state]) || nameOf(a.server).localeCompare(nameOf(b.server), 'uk', { numeric: true }) || a.server.hostname.localeCompare(b.server.hostname));
   const count = (state: StatusState) => shown.filter(({ row }) => row.state === state).length;
   const picked = open && rows.find(({ row }) => row.serverId === open.serverId);
@@ -142,6 +142,14 @@ export default function StatusPage({ query, onQuery, filters, onFilters }: { que
           </ul>
         </div>
         <div className="selects open">
+          <label className="select">
+            <span>Назва установи</span>
+            <input type="search" value={filters.institution} onChange={(e) => onFilters({ ...filters, institution: e.target.value })} />
+          </label>
+          <label className="select">
+            <span>Код</span>
+            <input type="search" inputMode="numeric" value={filters.code} onChange={(e) => onFilters({ ...filters, code: e.target.value })} />
+          </label>
           <TagFilterMenu />
           <label className="select">
             <span>Продукт</span>
@@ -162,7 +170,7 @@ export default function StatusPage({ query, onQuery, filters, onFilters }: { que
       {load.data && overview && (shown.length === 0 ? (
         <div className="empty">
           <p>{rows.length === 0 ? 'Серверів ще немає.' : 'За цими умовами серверів немає.'}</p>
-          {rows.length > 0 && <button type="button" className="btn" onClick={() => { onQuery(''); onFilters({ ...filters, product: 'all' }); setTagFilter(NO_TAGS); }}>Скинути умови</button>}
+          {rows.length > 0 && <button type="button" className="btn" onClick={() => { onQuery(''); onFilters({ ...filters, product: 'all', institution: '', code: '' }); setTagFilter(NO_TAGS); }}>Скинути умови</button>}
         </div>
       ) : (
         <div className="status-scroll">
