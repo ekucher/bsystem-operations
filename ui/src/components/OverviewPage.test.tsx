@@ -100,6 +100,36 @@ describe('огляд 1.1', () => {
     expect(screen.queryByText(/Свіжа копія/)).not.toBeInTheDocument();
   });
 
+  it('закрита справа: про це сказано, і взяти в роботу можна знову', async () => {
+    const closed = {
+      kind: 'work' as const, by: 'olena', at: '2026-12-24T10:00:00.000Z', until: '2026-12-30T10:00:00.000Z', note: null, problemKeys: ['backup:Архівація MODEL'],
+      active: false, closedAt: '2026-12-25T10:00:00.000Z', inactiveReason: 'resolved' as const, newProblemKeys: ['backup:Архівація MODEL'],
+    };
+    const again = server({
+      group: 'action', acknowledgement: closed,
+      attention: [
+        { key: 'backup:Архівація MODEL', level: 'critical', text: 'Резервна копія: MODEL', at: null },
+        { key: 'backup:Архівація BLOG', level: 'critical', text: 'Резервна копія: BLOG', at: null },
+        { key: 'зовсім:нова', level: 'warning', text: 'Незнайома причина', at: null },
+      ],
+    });
+    install(overview([again]));
+    render(<App />);
+    expect(await screen.findByText('Справу закрито: проблема минула')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Взяти в роботу' })).toBeEnabled();
+    expect(screen.queryByText(/В роботі/)).not.toBeInTheDocument();
+    expect(screen.getByText('Резервна копія: MODEL')).toBeInTheDocument();
+  });
+
+  it('порожня ніч минулого періоду — «без результату», а не готово', async () => {
+    const none = fleetNights([good.id], 'ON');
+    none.from = '2026-12-24';
+    none.stages.backup = { total: 1, counts: { ok: 0, warning: 0, error: 0, none: 1, off: 0 }, servers: { ok: [], warning: [], error: [], none: [good.id], off: [] } };
+    install(overview([good]), 'admin', (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(none)) : undefined));
+    render(<App />);
+    expect(await screen.findByRole('button', { name: '1 без результату' })).toBeInTheDocument();
+  });
+
   it('без копії й без даних ніщо не виглядає як успіх', async () => {
     const empty = server({
       group: 'review', attention: [{ key: 'first-signal', level: 'warning', text: 'Ще не було сигналу', at: null }],

@@ -21,11 +21,12 @@ export const CLASS_TITLE: Record<NightClass, string> = {
   full: 'повних', local: 'лише на сервері', partial: 'неповних', failed: 'помилок', nodata: 'немає даних', wait: 'немає результату',
 };
 
-export const resultText = (result: StageResult, n: number): string => ({
+// tonight — лише поточна ніч, результат якої ще може з'явитися.
+export const resultText = (result: StageResult, n: number, tonight = false): string => ({
   ok: 'готово',
   warning: 'з попередженням',
   error: form(n, 'помилка', 'помилки', 'помилок'),
-  none: 'ще немає результату',
+  none: tonight ? 'ще немає результату' : 'без результату',
   off: 'не очікується',
 })[result];
 

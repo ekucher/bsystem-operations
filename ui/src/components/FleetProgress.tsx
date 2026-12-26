@@ -13,6 +13,7 @@ const STAGE_ICON = { backup: IconArchive, offsite: IconCloudUp, maintenance: Ico
 // «Ця ніч»: чотири етапи. Без onPick (настінний екран) числа не натискаються.
 export function TonightRows({ data, selected, onPick }: { data: FleetNights; selected: Set<string>; onPick?: (p: Pick) => void }) {
   const noDetails = data.to < data.detailsFrom;
+  const tonight = data.from === data.latest;
   return (
     <ul className="tonight">
       {STAGES.map(([stage, title]) => {
@@ -25,7 +26,7 @@ export function TonightRows({ data, selected, onPick }: { data: FleetNights; sel
             <span className="tonight-name"><StageIcon />{title}</span>
             <span className="tonight-parts">
               {noDetails && (stage === 'maintenance' || stage === 'health') ? <span>немає подробиць за ці ночі</span> : parts.length === 0 ? <span>немає серверів</span> : parts.map((r, i) => {
-                const text = r === 'ok' ? `${count.ok} із ${total} готово` : `${count[r]} ${resultText(r, count[r])}`;
+                const text = r === 'ok' ? `${count.ok} із ${total} готово` : `${count[r]} ${resultText(r, count[r], tonight)}`;
                 return (
                   <Fragment key={r}>
                     {i > 0 && ' · '}
@@ -38,7 +39,7 @@ export function TonightRows({ data, selected, onPick }: { data: FleetNights; sel
             </span>
             <span className="bar" aria-hidden="true">
               {RESULTS.filter((r) => count[r] > 0).map((r) => (
-                <span key={r} className={`seg seg-${r}`} style={{ flexGrow: count[r] }} title={`${count[r]} ${resultText(r, count[r])}`}
+                <span key={r} className={`seg seg-${r}`} style={{ flexGrow: count[r] }} title={`${count[r]} ${resultText(r, count[r], tonight)}`}
                   onClick={onPick && (() => onPick({ kind: 'tonight', stage, result: r }))} />
               ))}
             </span>
@@ -95,7 +96,7 @@ export function NightsChart({ data, selected: ids, onPick }: { data: FleetNights
     <div className="chart">
       <div className="chart-head">
         <h3><IconCalendar /> {title}</h3>
-        <span className="muted">повні копії — знизу{weekly && ids && ', тиждень за найгіршою ніччю'}</span>
+        <span className="muted">повні копії — знизу{weekly && ids && ' · тиждень показано за найгіршою ніччю'}</span>
         <button type="button" className="link" aria-expanded={table} onClick={() => setTable(!table)}>{table ? 'Сховати таблицю' : 'Показати таблицею'}</button>
       </div>
       <div className="chart-body">

@@ -98,11 +98,16 @@ export function TakeControls({ server, primary }: { server: MonitorServer; prima
       <span className="taken">{text}</span>
     );
   }
-  if (!admin || server.group !== 'action') return null;
+  // Закрита позначка не оживає: якщо проблема повернулася, її беруть у роботу заново.
+  const closed = server.acknowledgement?.inactiveReason === 'resolved' && <span className="taken muted">Справу закрито: проблема минула</span>;
+  if (!admin || server.group !== 'action') return closed || null;
   return (
-    <button type="button" className={primary ? 'btn btn-primary' : 'btn'} disabled={offline} onClick={() => openTake(server)}>
-      Взяти в роботу
-    </button>
+    <>
+      {closed}
+      <button type="button" className={primary ? 'btn btn-primary' : 'btn'} disabled={offline} onClick={() => openTake(server)}>
+        Взяти в роботу
+      </button>
+    </>
   );
 }
 

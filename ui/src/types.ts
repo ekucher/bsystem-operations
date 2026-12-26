@@ -170,6 +170,8 @@ export interface Acknowledgement {
   note: string | null;
   problemKeys: string[];
   active: boolean;
+  // Коли взяті в роботу проблеми зникли: закрита позначка не оживає.
+  closedAt: string | null;
   inactiveReason: 'expired' | 'new_problem' | 'resolved' | null;
   newProblemKeys: string[];
 }
