@@ -109,37 +109,40 @@ function ViewSettings({ username, theme, onTheme }: Props) {
     <>
       <p>Зміни діють одразу й зберігаються лише в цьому браузері, для входу <b>{username}</b>.</p>
 
-      <div className="panel">
-        <h2>Загальне</h2>
-        <Select label="Перший екран — що відкривається після входу" value={view.startPage} onChange={(startPage) => save({ startPage })}
-          options={[['overview', 'Огляд'], ['status', 'Стан серверів']]} />
-        <Select label="Тема" value={theme ?? 'system'} onChange={(v) => told(onTheme(v === 'system' ? null : v))}
-          options={[['system', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']]} />
-      </div>
+      <div className="settings-grid view">
+        <div>
+          <div className="panel">
+            <h2>Загальне</h2>
+            <Select label="Перший екран — що відкривається після входу" value={view.startPage} onChange={(startPage) => save({ startPage })}
+              options={[['overview', 'Огляд'], ['status', 'Стан серверів']]} />
+            <Select label="Тема" value={theme ?? 'system'} onChange={(v) => told(onTheme(v === 'system' ? null : v))}
+              options={[['system', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']]} />
+          </div>
 
-      <div className="panel">
-        <h2>Огляд</h2>
-        <label className="choice">
-          <input type="checkbox" checked={view.overviewGroups} aria-describedby="groups-hint" onChange={(e) => save({ overviewGroups: e.target.checked })} />
-          Ділити «Потрібна дія» за видом проблеми
-        </label>
-        <p className="muted settings-hint" id="groups-hint">Якщо вимкнути, усі проблеми будуть одним списком.</p>
-        <Select label="Сервери «Гаразд»" value={view.overviewOk} onChange={(overviewOk) => save({ overviewOk })}
-          options={[['auto', 'Згортати, коли їх понад 12'], ['collapsed', 'Завжди згорнуті'], ['open', 'Завжди відкриті']]} />
-        <label className="choice">
-          <input type="checkbox" checked={view.overviewStats} onChange={(e) => save({ overviewStats: e.target.checked })} />
-          Одразу показувати статистику за ночі
-        </label>
-        <Select label="Порядок серверів" value={view.overviewSort} onChange={(overviewSort) => save({ overviewSort })}
-          options={[['urgency', 'Спершу термінові'], ['name', 'За назвою'], ['code', 'За кодом']]} />
-      </div>
-
-      <div className="panel">
-        <h2>Стан серверів</h2>
-        <Select label="Порядок серверів" value={view.statusSort} onChange={(statusSort) => save({ statusSort })}
-          options={[['state', 'Спершу збої'], ['name', 'За назвою']]} />
-        <h3>Стовпці — які показувати й у якому порядку</h3>
-        <Columns save={save} />
+          <div className="panel">
+            <h2>Огляд</h2>
+            <label className="choice">
+              <input type="checkbox" checked={view.overviewGroups} aria-describedby="groups-hint" onChange={(e) => save({ overviewGroups: e.target.checked })} />
+              Ділити «Потрібна дія» за видом проблеми
+            </label>
+            <p className="muted settings-hint" id="groups-hint">Якщо вимкнути, усі проблеми будуть одним списком.</p>
+            <Select label="Сервери «Гаразд»" value={view.overviewOk} onChange={(overviewOk) => save({ overviewOk })}
+              options={[['auto', 'Згортати, коли їх понад 12'], ['collapsed', 'Завжди згорнуті'], ['open', 'Завжди відкриті']]} />
+            <label className="choice">
+              <input type="checkbox" checked={view.overviewStats} onChange={(e) => save({ overviewStats: e.target.checked })} />
+              Одразу показувати статистику за ночі
+            </label>
+            <Select label="Порядок серверів" value={view.overviewSort} onChange={(overviewSort) => save({ overviewSort })}
+              options={[['urgency', 'Спершу термінові'], ['name', 'За назвою'], ['code', 'За кодом']]} />
+          </div>
+        </div>
+        <div className="panel">
+          <h2>Стан серверів</h2>
+          <Select label="Порядок серверів" value={view.statusSort} onChange={(statusSort) => save({ statusSort })}
+            options={[['state', 'Спершу збої'], ['name', 'За назвою']]} />
+          <h3>Стовпці — які показувати й у якому порядку</h3>
+          <Columns save={save} />
+        </div>
       </div>
 
       <div><button type="button" className="btn" onClick={() => setAsking(true)}>Повернути типові</button></div>

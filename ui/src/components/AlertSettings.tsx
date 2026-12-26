@@ -10,8 +10,10 @@ export default function AlertSettings() {
       <p className="picked">Спільні налаштування: зміни побачать і отримають усі. Зберігаються на сервері монітора.</p>
       {silent && <p role="status" className="picked">{SILENT_TEXT}</p>}
       {sends && uncovered > 0 && <p role="status" className="picked warn">Про зникнення цих серверів не дізнається ніхто: {uncovered}</p>}
-      <Channels state={channels} onChanged={groups.load.reload} />
-      <AlertGroups state={groups} />
+      <div className="settings-grid">
+        <div><Channels state={channels} onChanged={groups.load.reload} /></div>
+        <div><AlertGroups state={groups} /></div>
+      </div>
       <p><a href="#/alerts">Переглянути журнал доставки</a></p>
     </>
   );
