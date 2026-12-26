@@ -34,10 +34,14 @@ export function RunLines({ server }: { server: MonitorServer }) {
   const rows = nights[ROWS_QUERY];
   const good = server.copies.localOkAt;
   const run = server.latestByCategory.maintenance;
+  // Невдалий останній запуск і стара копія не виглядають як «готово».
+  const failed = server.attention.some((a) => a.key.startsWith('backup:failed'));
+  const last = rows ? lastCopyRun(rows, server.id) : null;
+  const copy = failed ? 'error' : last === 'ok' && !server.copies.fresh ? null : last;
   return (
     <>
       <span className="run-line">
-        <StateIcon state={rows ? lastCopyRun(rows, server.id) : null} label="останній запуск копії" />
+        <StateIcon state={copy} label="останній запуск копії" />
         <span>Копія <span className="num">{good ? `${stamp(good)} · ${age(good)}` : 'ще не було'}</span></span>
       </span>
       <span className="run-line">

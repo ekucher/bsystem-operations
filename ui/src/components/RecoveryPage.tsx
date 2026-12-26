@@ -25,13 +25,13 @@ function Command({ text }: { text: string }) {
 
 const sent = (state: Recovery['copies'][number]['sftp']): boolean => state === 'ok' || state === 'warning';
 const where = (c: Recovery['copies'][number]): string => ['на сервері', sent(c.sftp) && 'SFTP', sent(c.smb) && 'мережева папка'].filter(Boolean).join(' · ');
-const ID = /^\d{8}_\d{6}$/;
+const ID = /^\d{8}_\d{6}(?:_\d+)?$/;
 
 function Sheet({ data, at }: { data: Recovery; at: number }) {
   const [latest, ...older] = data.copies;
   const s = data.server;
   // Ідентифікатор потрапляє в команду, тож лише очікуваного вигляду.
-  const gen = latest && ID.test(latest.generationId) ? latest.generationId : null;
+  const gen = latest && ID.test(latest.generationId ?? '') ? latest.generationId : null;
   const failed = data.lastFailedRun;
   return (
     <>
@@ -43,7 +43,7 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
         </div>
         <button type="button" className="btn no-print" onClick={() => window.print()}>Надрукувати</button>
       </div>
-      {!latest || !gen ? (
+      {!latest ? (
         <div className="panel"><p>Повної копії в даних монітора немає. Перевірте на сервері кроком 1.</p><Command text={'.\\BRAVO_DATA_RESTORE.ps1 -ListGenerations'} /></div>
       ) : (
         <>
@@ -52,7 +52,7 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
             <p className="run-when"><strong className="num">{stamp(latest.finishedAt)}</strong> <span>({age(latest.finishedAt)} тому)</span></p>
             <p><strong>{latest.dataAt ? `Дані повернуться на ${stamp(latest.dataAt)}.` : 'Час, на який повернуться дані, невідомий.'}</strong> Роботу після цього часу з копії не відновити.</p>
             {failed && <p className="error">Пізніший запуск {stamp(failed.finishedAt)} повної копії не дав{failed.reason && `: ${failed.reason}`}.</p>}
-            <p className="muted">ID {gen} · {latest.enabled === null ? 'кількість частин невідома' : `частин ${latest.published ?? '?'} з ${latest.enabled}`}</p>
+            <p className="muted">ID {latest.generationId || 'невідомий'} · {latest.enabled === null ? 'кількість частин невідома' : `частин ${latest.published ?? '?'} з ${latest.enabled}`}</p>
             <ul className="places">
               <Place Type={IconServer} label="На сервері" at={latest.finishedAt} state="ok" staleHours={30} />
               <Place Type={IconCloudUp} label="SFTP" at={sent(latest.sftp) ? latest.finishedAt : null} state={latest.sftp} staleHours={30} />
@@ -80,8 +80,9 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
                 <Command text={'.\\BRAVO_DATA_RESTORE.ps1 -ListGenerations'} />
                 {latest.sftp !== 'off' && <Command text={'.\\BRAVO_DATA_RESTORE.ps1 -ListGenerations -Source SFTP'} />}
               </li>
-              <li>Перевірте копію, нічого не змінюючи.<Command text={`.\\BRAVO_RESTORE_TEST.ps1 -GenerationId "${gen}"`} /></li>
-              <li>Розпакуйте в порожній каталог і подивіться на дані.<Command text={`.\\BRAVO_DATA_RESTORE.ps1 -GenerationId "${gen}" -Mode OutOfPlace -TargetPath "D:\\RESTORE_CHECK"`} />
+              {!gen && <li>ID цієї копії незвичного вигляду, тому команд із ним тут немає: візьміть ID зі списку з кроку 1.</li>}
+              {gen && <li>Перевірте копію, нічого не змінюючи.<Command text={`.\\BRAVO_RESTORE_TEST.ps1 -GenerationId "${gen}"`} /></li>}
+              {gen && <li>Розпакуйте в порожній каталог і подивіться на дані.<Command text={`.\\BRAVO_DATA_RESTORE.ps1 -GenerationId "${gen}" -Mode OutOfPlace -TargetPath "D:\\RESTORE_CHECK"`} />
                 {sent(latest.sftp) && (
                   <>
                     <p>Якщо копії на сервері немає, беріть із SFTP:</p>
@@ -89,7 +90,7 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
                   </>
                 )}
                 {sent(latest.smb) && <p className="muted">Параметр -Source приймає лише Local або SFTP: файли з мережевої папки спершу скопіюйте на сервер.</p>}
-              </li>
+              </li>}
               <li>Повернення даних у робочі каталоги — лише за OPERATIONS.md, розділ «Відновлення на чистий сервер».</li>
             </ol>
           </div>

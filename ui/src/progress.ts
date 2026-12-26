@@ -41,11 +41,14 @@ const CELL: Record<string, [NightState, NightClass]> = {
   '.': ['pending', 'wait'],
 };
 
+// Незнайомий знак — даних немає, а не вчорашній успіх.
+const cellOf = (ch: string | undefined): [NightState, NightClass] | undefined => (ch === undefined || ch === '-' ? undefined : CELL[ch] ?? CELL.N);
+
 export const cellsOf = (data: FleetNights, id: string): string => data.servers.find((s) => s.serverId === id)?.cells ?? '';
 
 export function nightsOfServer(data: FleetNights, id: string): { night: string; state: NightState }[] {
   const cells = cellsOf(data, id);
-  return data.columns.flatMap((c, i) => (CELL[cells[i]] ? [{ night: c.from, state: CELL[cells[i]][0] }] : []));
+  return data.columns.flatMap((c, i) => (cellOf(cells[i]) ? [{ night: c.from, state: cellOf(cells[i])![0] }] : []));
 }
 
 // Підсумок останнього прогону копії; null — даних немає.
@@ -73,7 +76,7 @@ export function columnsFor(data: FleetNights, selected: Set<string> | null) {
     const counts: NightCounts = { full: 0, local: 0, partial: 0, failed: 0, nodata: 0, wait: 0 };
     let total = 0;
     for (const { cells } of rows) {
-      const cell = CELL[cells[i]];
+      const cell = cellOf(cells[i]);
       if (cell) {
         counts[cell[1]] += 1;
         total += 1;
@@ -87,7 +90,7 @@ export function matchesPick(s: MonitorServer, pick: Pick, data: FleetNights | un
   if (pick.kind === 'since') return s.since === pick.value;
   if (!data) return false;
   if (pick.kind === 'tonight') return data.stages[pick.stage].servers[pick.result].includes(s.id);
-  const cell = CELL[cellsOf(data, s.id)[data.columns.findIndex((c) => c.from === pick.date)]];
+  const cell = cellOf(cellsOf(data, s.id)[data.columns.findIndex((c) => c.from === pick.date)]);
   if (!cell) return false;
   return pick.cls === 'notfull' ? cell[1] !== 'full' : cell[1] === pick.cls;
 }
