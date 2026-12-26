@@ -409,7 +409,7 @@ button.row-more:hover { background: var(--surface-2); }
 .place-name, .place-state { display: flex; gap: 6px; align-items: flex-start; }
 .place .icon { width: 1.6em; height: 1.6em; margin-top: 0; }
 .place-name .icon { color: var(--accent); }
-.place-fresh .place-state .icon { color: var(--dot-ok); }
+.place-fresh .place-state { color: var(--dot-ok); font-weight: 600; }
 .place-old .place-state, .place-none .place-state { color: var(--text-muted); }
 .place-bad .place-state { color: var(--critical-text); font-weight: 600; }
 .run-failed { border: 2px solid var(--critical-text); }
