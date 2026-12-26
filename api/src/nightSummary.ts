@@ -41,11 +41,16 @@ function generationWall(id: string): number | null {
   return Number.isNaN(wall) || new Date(wall).toISOString() !== iso ? null : wall;
 }
 
-// Час, далекий від часу самої події, — збитий годинник: він створив би ніч у
-// майбутньому.
+// Прогін починається до своєї події. Пізніший або далекий від неї час —
+// збитий годинник: він створив би ніч, якої ще не було. Година запасу — на
+// осіннє переведення годинника.
 function plausibleWall(id: string | null, finishedMs: number): number | null {
   const wall = id === null ? null : generationWall(id);
-  return wall !== null && Math.abs(wall - kyivWall(finishedMs)) <= 2 * DAY_MS ? wall : null;
+  if (wall === null) {
+    return null;
+  }
+  const age = kyivWall(finishedMs) - wall;
+  return age >= -DAY_MS / 24 && age <= 2 * DAY_MS ? wall : null;
 }
 
 const SFTP_COPY = 'SFTP: резервні копії';

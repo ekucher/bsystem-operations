@@ -193,6 +193,12 @@ describe('добова таблиця', () => {
     expect(repository.listRecentEvents(id, 10)).toHaveLength(5);
   });
 
+  it('generationId, пізніший за подію, не створює ночі наперед', () => {
+    const { send, nights } = setup();
+    send({ ...OK, generationId: '20260114_230000' }, 'SUCCESS', '2026-01-13T22:00:00.000Z');
+    expect(nights().map(({ night }) => night)).toEqual(['2026-01-13']);
+  });
+
   it('події копіювання не створюють повідомлень', () => {
     const { send, db } = setup();
     send(FAILED, 'ERROR', '2026-01-13T21:05:00.000Z');

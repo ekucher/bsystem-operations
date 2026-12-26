@@ -169,6 +169,21 @@ describe('огляд', () => {
   });
 });
 
+describe('нове проти стану добу тому', () => {
+  it('інша критична проблема — нове; місця — за останнім прогоном', async () => {
+    const { add, backup, event, healthy, overview } = await setup();
+    const id = add();
+    healthy(id);
+    backup(id, '20260112_230000', '2026-01-12T22:00:00.000Z', [...LOCAL, SFTP_BAD]);
+    backup(id, '20260113_230000', '2026-01-13T21:40:00.000Z', [...LOCAL, SFTP_OK]);
+    backup(id, '20260114_010000', '2026-01-13T23:40:00.000Z', [...LOCAL, SFTP_BAD]);
+    const row = async () => (await overview()).servers[0];
+    expect(await row()).toMatchObject({ since: 'ongoing', copies: { sftp: { state: 'failed', at: '2026-01-13T21:40:00.000Z' } } });
+    event(id, 'maintenance', 'ERROR', '2026-01-14T01:00:00.000Z', { exitCode: 60 });
+    expect((await row()).since).toBe('new');
+  });
+});
+
 describe('незрозумілі події й пропущені запуски', () => {
   it('не стирають попереднього збою', async () => {
     const { add, backup, event, healthy, overview, get } = await setup();
