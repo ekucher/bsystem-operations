@@ -653,6 +653,13 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 21,
+    description: 'Власні налаштування вигляду кожного користувача',
+    up: (db) => {
+      db.exec("ALTER TABLE users ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'");
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

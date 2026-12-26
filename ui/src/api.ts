@@ -75,6 +75,10 @@ export function me(): Promise<AuthUser> {
   return request('/api/v1/auth/me');
 }
 
+export function saveSettings(username: string, settings: Record<string, unknown>): Promise<void> {
+  return request('/api/v1/auth/me/settings', { method: 'PATCH', body: JSON.stringify({ username, settings }) });
+}
+
 export const SERVERS_TIMEOUT_MS = 20_000;
 
 // Без обмеження запит, що завис, лишав би на екрані старі дані без жодної

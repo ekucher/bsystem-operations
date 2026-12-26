@@ -520,7 +520,7 @@ describe('міграція 20', () => {
     const tables = tableNames(db);
     const dump = () => Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM ${table}`).all()]));
     const before = dump();
-    runMigrations(db);
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 20));
     expect(db.pragma('user_version', { simple: true })).toBe(20);
     expect(dump()).toEqual(before);
     expect(tableNames(db).filter((table) => !tables.includes(table)).sort()).toEqual(['alert_group_tags', 'alert_groups']);
@@ -528,5 +528,17 @@ describe('міграція 20', () => {
     repository.removeAlertGroupLeftovers();
     expect([repository.listAlertGroups(), repository.isAlertChannelEnabled('discord'), repository.isAlertChannelEnabled('telegram')]).toEqual([[], false, true]);
     expect(dump()).toEqual(before);
+  });
+});
+
+describe('міграція 21', () => {
+  it('користувачі лишаються, у кожного — порожні власні налаштування', () => {
+    const db = new Database(':memory:');
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 20));
+    db.exec("INSERT INTO users (id, username, password_hash, role, created_at) VALUES ('u1', 'admin', 'x', 'admin', '2026-01-01T00:00:00.000Z')");
+    const before = db.prepare('SELECT * FROM users').get() as object;
+    runMigrations(db);
+    expect(db.prepare('SELECT * FROM users').get()).toEqual({ ...before, settings: '{}' });
+    expect(new OperationsRepository(db).getUserSettings('u1')).toEqual({});
   });
 });

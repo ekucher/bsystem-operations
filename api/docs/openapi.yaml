@@ -881,9 +881,54 @@ paths:
         - sessionCookie: []
       responses:
         '200':
-          description: username + role
+          description: username, role і settings — власні налаштування вигляду, лише змінені поля
         '401':
           description: Немає активної сесії
+
+  /auth/me/settings:
+    patch:
+      summary: Змінити власні налаштування вигляду
+      description: >
+        Доступно будь-якій ролі, лише для свого облікового запису. Передані поля
+        накладаються на збережені, null прибирає поле.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, settings]
+              properties:
+                username: { type: string, description: Кого показує сторінка }
+                settings:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    theme: { type: string, nullable: true, example: dark }
+                    palette: { type: string, nullable: true, example: ocean }
+                    fontSize: { type: string, nullable: true, example: large }
+                    startPage: { type: string, nullable: true, example: status }
+                    overviewGroups: { type: boolean, nullable: true }
+                    overviewOk: { type: string, nullable: true, example: auto }
+                    overviewStats: { type: boolean, nullable: true }
+                    overviewSort: { type: string, nullable: true, example: urgency }
+                    statusSort: { type: string, nullable: true, example: state }
+                    statusHidden: { type: array, nullable: true, maxItems: 50, items: { type: string, maxLength: 64 } }
+                    statusOrder: { type: array, nullable: true, maxItems: 50, items: { type: string, maxLength: 64 } }
+      responses:
+        '204':
+          description: Збережено
+        '400':
+          description: Невідоме поле або негодяще значення
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Запит не зі сторінки монітора
+        '409':
+          description: other_user — у цьому браузері вже ввійшов інший користувач
 
   /enroll:
     post:

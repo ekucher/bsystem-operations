@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { version } from '../package.json';
 import { logout, me, setSessionExpiredHandler } from './api';
 import LoginPage from './components/LoginPage';
@@ -26,14 +26,17 @@ import { StoreContext, type Store } from './store';
 import { isTagFilter, NO_TAGS, readTagFilter, writeTagFilter, type TagFilter } from './tags';
 import type { AuthUser, MonitorServer } from './types';
 import { useFleet } from './useFleet';
-import type { Palette } from './palettes';
-import { useTheme, type Theme } from './useTheme';
-import { clearView, readView, saveView, viewKey, type View } from './view';
+import { useLook, type Look } from './useTheme';
+import { useUserSettings, type SaveSettings, type UserSettings } from './useUserSettings';
+import { readView } from './view';
 
 export default function App() {
-  const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
+  const [user, setUserState] = useState<AuthUser | null | undefined>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
-  const { theme, choice, toggleTheme, setTheme, palette, setPalette } = useTheme();
+  const { settings, adopt, save } = useUserSettings();
+  const look = useLook(settings);
+  // Разом із користувачем міняються і його налаштування.
+  const setUser = (next: AuthUser | null) => { adopt(next); setUserState(next); };
   const signedIn = useRef(false);
   signedIn.current = !!user;
 
@@ -57,12 +60,12 @@ export default function App() {
     return <main className="page"><div className="skeleton" role="status" aria-label="Завантаження"><i /><i /><i /></div></main>;
   }
   if (!user) {
-    return <LoginPage onLoggedIn={(u) => { setNotice(null); setUser(u); }} theme={theme} onToggleTheme={toggleTheme} notice={notice} />;
+    return <LoginPage onLoggedIn={(u) => { setNotice(null); setUser(u); }} theme={look.theme} onToggleTheme={() => void save({ theme: look.theme === 'dark' ? 'light' : 'dark' })} notice={notice} />;
   }
   // Невдалий вихід не видаємо за вихід: сесія на сервері лишається чинною.
   // Адресу очищено: після нового входу відкриється перший екран з налаштувань.
   const onLogout = () => logout().then(() => { window.history.replaceState(null, '', window.location.pathname + window.location.search); setUser(null); });
-  return <Shell user={user} theme={theme} themeChoice={choice} onTheme={setTheme} palette={palette} onPalette={setPalette} onToggleTheme={toggleTheme} onLogout={onLogout} />;
+  return <Shell key={user.username} user={user} look={look} settings={settings} onSave={save} onLogout={onLogout} />;
 }
 
 // Відбір за тегами й період живуть в адресі огляду: посилання можна надіслати.
@@ -104,42 +107,24 @@ function useAddressState() {
   return { period, setPeriod, tagFilter, setTagFilter };
 }
 
-function Shell({ user, theme, themeChoice, onTheme, palette, onPalette, onToggleTheme, onLogout }: { user: AuthUser; theme: Theme; themeChoice: Theme | null; onTheme: (theme: Theme | null) => boolean; palette: Palette; onPalette: (palette: Palette) => boolean; onToggleTheme: () => void; onLogout: () => Promise<void> }) {
+function Shell({ user, look, settings, onSave, onLogout }: { user: AuthUser; look: Look; settings: UserSettings; onSave: SaveSettings; onLogout: () => Promise<void> }) {
   // Перший екран — лише коли адресу відкрито без «#»; стоїть до useRoute, щоб не блимав огляд.
-  const [view, setViewState] = useState(() => {
-    const initial = readView(user.username);
-    if (!window.location.hash && initial.startPage === 'status') window.history.replaceState(null, '', '#/status');
-    return initial;
+  useState(() => {
+    if (!window.location.hash && readView(settings).startPage === 'status') window.history.replaceState(null, '', '#/status');
   });
+  const view = useMemo(() => readView(settings), [settings]);
   const route = useRoute();
   const admin = user.role === 'admin';
   const { period, setPeriod, tagFilter, setTagFilter } = useAddressState();
   const { overview, nights, failed, updatedAt, offline, refresh } = useFleet(period);
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState(NO_FILTERS);
-  // Налаштування, змінене в іншій вкладці.
-  useEffect(() => {
-    const sync = (e: StorageEvent) => {
-      if (e.key === viewKey(user.username) || e.key === null) setViewState(readView(user.username));
-    };
-    window.addEventListener('storage', sync);
-    return () => window.removeEventListener('storage', sync);
-  }, [user.username]);
   // Новий порядок за замовчуванням знімає тимчасовий вибір на огляді.
-  const applyView = (patch: Partial<View>) => {
-    setViewState(readView(user.username));
+  const saveSettings: SaveSettings = (patch) => {
     if ('overviewSort' in patch) setFilters((f) => ({ ...f, sort: '' }));
+    return onSave(patch);
   };
-  const setView = (patch: Partial<View>) => {
-    const saved = saveView(user.username, patch);
-    applyView(patch);
-    return saved;
-  };
-  const resetView = () => {
-    const saved = clearView(user.username);
-    applyView({ overviewSort: 'urgency' });
-    return saved;
-  };
+  const onToggleTheme = () => void onSave({ theme: look.theme === 'dark' ? 'light' : 'dark' }).then((problem) => problem && setToast(problem));
   const [searchOpen, setSearchOpen] = useState(false);
   const [taken, setTaken] = useState<MonitorServer[]>([]);
   const [toast, setToast] = useState('');
@@ -183,7 +168,7 @@ function Shell({ user, theme, themeChoice, onTheme, palette, onPalette, onToggle
     overview, nights, failed, updatedAt, offline, admin, refresh, tagFilter, setTagFilter, period, setPeriod,
     openTake: (...list) => setTaken(list),
     notify: setToast,
-    view, setView, resetView,
+    view, look, saveSettings,
   };
   const nav = (hash: string, label: string, icon: ReactNode, active: boolean, badge?: number) => (
     <a href={hash} aria-current={active ? 'page' : undefined}>
@@ -225,7 +210,7 @@ function Shell({ user, theme, themeChoice, onTheme, palette, onPalette, onToggle
           </div>
           <button type="button" className="top-btn search-toggle" aria-expanded={searchOpen} aria-label="Пошук" onClick={() => { setSearchOpen(!searchOpen); requestAnimationFrame(() => search.current?.focus()); }}><IconSearch /></button>
           {admin && <a className="top-btn add-btn" href="#/add" aria-label="Додати сервер" title="Додати сервер"><IconPlus /> <span>Додати сервер</span></a>}
-          <UserMenu user={user} theme={theme} onToggleTheme={onToggleTheme} onLogout={() => void onLogout().catch(() => setToast('Вийти не вдалося: монітор не відповідає. Ви досі в системі.'))} />
+          <UserMenu user={user} theme={look.theme} onToggleTheme={onToggleTheme} onLogout={() => void onLogout().catch(() => setToast('Вийти не вдалося: монітор не відповідає. Ви досі в системі.'))} />
         </div>
       </header>
       {offline && (
@@ -243,7 +228,7 @@ function Shell({ user, theme, themeChoice, onTheme, palette, onPalette, onToggle
         {route.name === 'alerts' && <AlertsPage />}
         {route.name === 'add' && <AddServerPage key={route.serverId ?? ''} serverId={route.serverId} />}
         {route.name === 'tags' && <TagsPage />}
-        {route.name === 'settings' && <SettingsPage section={route.section} username={user.username} theme={themeChoice} onTheme={onTheme} shown={theme} palette={palette} onPalette={onPalette} />}
+        {route.name === 'settings' && <SettingsPage section={route.section} username={user.username} />}
         {route.name === 'upgrade' && <UpgradePage />}
         {route.name === 'recovery' && <RecoveryPage key={route.id} id={route.id} />}
         {route.name === 'server' && <ServerPage key={route.id} id={route.id} tab={route.tab} />}

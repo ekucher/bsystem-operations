@@ -277,6 +277,31 @@ export const RevokeRequest = z.object({
 });
 export type RevokeRequest = z.infer<typeof RevokeRequest>;
 
+// Вигляд монітора в одного користувача. Зміст перевіряє екран: невідоме значення
+// він замінить типовим. null прибирає поле.
+const choice = z.string().regex(/^[a-z-]{1,20}$/).nullable();
+const columnKeys = z.array(z.string().min(1).max(64)).max(50).nullable();
+export const UserSettingsPatch = z
+  .strictObject({
+    theme: choice,
+    palette: choice,
+    fontSize: choice,
+    startPage: choice,
+    overviewGroups: z.boolean().nullable(),
+    overviewOk: choice,
+    overviewStats: z.boolean().nullable(),
+    overviewSort: choice,
+    statusSort: choice,
+    statusHidden: columnKeys,
+    statusOrder: columnKeys,
+  })
+  .partial();
+export type UserSettingsPatch = z.infer<typeof UserSettingsPatch>;
+
+// username — кого бачить сторінка: у сусідній вкладці міг увійти хтось інший,
+// а cookie у вкладок спільна.
+export const UserSettingsUpdate = z.strictObject({ username: z.string(), settings: UserSettingsPatch });
+
 export const AlertChannelUpdate = z.object({ enabled: z.boolean() });
 
 export const AlertLevel = z.enum(['errors', 'warnings', 'all']);

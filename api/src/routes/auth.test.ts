@@ -33,18 +33,50 @@ describe('local accounts (Etap 3)', () => {
 
     const login = await agent.post('/api/v1/auth/login').send({ username: 'operator', password: 'test-password' });
     expect(login.status).toBe(200);
-    expect(login.body).toEqual({ username: 'operator', role: 'viewer' });
+    expect(login.body).toEqual({ username: 'operator', role: 'viewer', settings: {} });
     expect(login.headers['set-cookie']?.[0]).toMatch(/^ops_session=/);
 
     const me = await agent.get('/api/v1/auth/me');
     expect(me.status).toBe(200);
-    expect(me.body).toEqual({ username: 'operator', role: 'viewer' });
+    expect(me.body).toEqual({ username: 'operator', role: 'viewer', settings: {} });
 
     const logout = await agent.post('/api/v1/auth/logout');
     expect(logout.status).toBe(204);
 
     const meAfterLogout = await agent.get('/api/v1/auth/me');
     expect(meAfterLogout.status).toBe(401);
+  });
+
+  it('власні налаштування: у кожного свої, накладаються по полю, null прибирає, видно на іншому комп’ютері', async () => {
+    const { app, repository } = buildTestApp();
+    const enter = async (username: string) => {
+      const agent = request.agent(app);
+      const login = await agent.post('/api/v1/auth/login').send({ username, password: 'test-password' });
+      return { agent, settings: login.body.settings as object };
+    };
+    await createTestUser(repository, 'a', 'test-password', 'viewer');
+    await createTestUser(repository, 'b', 'test-password', 'admin');
+    const [{ agent: a }, { agent: b }] = [await enter('a'), await enter('b')];
+    const save = (agent: typeof a, username: string, settings: object) => agent.patch('/api/v1/auth/me/settings').send({ username, settings });
+
+    expect((await save(a, 'a', { theme: 'dark', fontSize: 'large' })).status).toBe(204);
+    expect((await save(b, 'b', { palette: 'ocean' })).status).toBe(204);
+    expect((await save(a, 'a', { theme: null, statusHidden: ['disk'], overviewStats: false })).status).toBe(204);
+    expect((await a.get('/api/v1/auth/me')).body.settings).toEqual({ fontSize: 'large', statusHidden: ['disk'], overviewStats: false });
+    expect((await enter('a')).settings).toEqual({ fontSize: 'large', statusHidden: ['disk'], overviewStats: false });
+    expect((await b.get('/api/v1/auth/me')).body.settings).toEqual({ palette: 'ocean' });
+
+    // Сторінка «a», а увійшов уже «b»: чужого не зачеплено.
+    const other = await save(b, 'a', { theme: 'dark' });
+    expect([other.status, other.body]).toEqual([409, { error: 'other_user' }]);
+    expect((await b.get('/api/v1/auth/me')).body.settings).toEqual({ palette: 'ocean' });
+
+    for (const bad of [{ role: 'admin' }, { theme: 'x'.repeat(21) }, { theme: 5 }, { statusHidden: Array(51).fill('a') }, { statusOrder: ['k'.repeat(65)] }]) {
+      expect((await save(a, 'a', bad)).status).toBe(400);
+    }
+    expect((await request(app).patch('/api/v1/auth/me/settings').send({ username: 'a', settings: {} })).status).toBe(401);
+    expect((await a.patch('/api/v1/auth/me/settings').set('Origin', 'https://evil.test').send({ username: 'a', settings: { theme: 'dark' } })).status).toBe(403);
+    expect((await a.get('/api/v1/auth/me')).body.settings).not.toHaveProperty('theme');
   });
 
   it('rejects /auth/me with no session at all', async () => {

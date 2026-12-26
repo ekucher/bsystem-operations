@@ -123,6 +123,8 @@ export interface ServerDetail {
 export interface AuthUser {
   username: string;
   role: UserRole;
+  // Лише змінені поля.
+  settings?: Record<string, unknown>;
 }
 
 export type AlertChannelName = 'discord' | 'telegram' | 'slack' | 'teams' | 'viber';

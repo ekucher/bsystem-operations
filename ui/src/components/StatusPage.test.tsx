@@ -31,7 +31,10 @@ let fail = false;
 let role = 'viewer';
 let saved: unknown = null;
 let calls: string[] = [];
+// Власні налаштування користувача.
+let settings: object = {};
 beforeEach(() => {
+  settings = {};
   fail = false;
   role = 'viewer';
   saved = null;
@@ -39,7 +42,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(url);
-    if (url.endsWith('/auth/me')) return json({ username: role, role });
+    if (url.endsWith('/auth/me')) return json({ username: role, role, settings });
     if (url === '/api/v1/admin/servers') return json(overview(servers));
     if (url === '/api/v1/admin/institutions/90000002/tags' && init?.method === 'PUT') { saved = JSON.parse(String(init.body)); return json({ tags: [] }); }
     if (url === '/api/v1/admin/fleet/status') return fail ? json({}, 500) : json(status);
@@ -221,7 +224,7 @@ describe('стан серверів', () => {
 });
 
 describe('стан серверів: налаштовані стовпці', () => {
-  const view = (patch: object) => localStorage.setItem('bsystem-ops-view:viewer', JSON.stringify(patch));
+  const view = (patch: object) => { settings = patch; };
   const heads = () => within(screen.getByRole('table')).getAllByRole('columnheader').slice(1, -1).map((th) => th.textContent);
 
   it('порядок і приховування; стрілки ходять по тому, що лишилось', async () => {

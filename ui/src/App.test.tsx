@@ -12,6 +12,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 interface MockState {
   loggedIn: boolean;
+  settings?: object;
 }
 
 function installFetchMock(state: MockState): void {
@@ -22,11 +23,11 @@ function installFetchMock(state: MockState): void {
       const method = init?.method ?? 'GET';
 
       if (url === '/api/v1/auth/me') {
-        return state.loggedIn ? jsonResponse({ username: 'admin', role: 'admin' }) : jsonResponse({ error: 'unauthorized' }, 401);
+        return state.loggedIn ? jsonResponse({ username: 'admin', role: 'admin', settings: state.settings }) : jsonResponse({ error: 'unauthorized' }, 401);
       }
       if (url === '/api/v1/auth/login' && method === 'POST') {
         state.loggedIn = true;
-        return jsonResponse({ username: 'admin', role: 'admin' });
+        return jsonResponse({ username: 'admin', role: 'admin', settings: state.settings });
       }
       if (url === '/api/v1/auth/logout' && method === 'POST') {
         state.loggedIn = false;
@@ -136,7 +137,7 @@ describe('App', () => {
     await user.type(screen.getByLabelText('Пароль'), 'test-password');
     await user.click(screen.getByRole('button', { name: 'Увійти' }));
   };
-  const startOnStatus = () => localStorage.setItem('bsystem-ops-view:admin', JSON.stringify({ startPage: 'status' }));
+  const startOnStatus = () => { state.settings = { startPage: 'status' }; };
 
   it('перший екран з налаштувань — без «#», і знову після виходу та входу', async () => {
     startOnStatus();
@@ -171,7 +172,8 @@ describe('App', () => {
   });
 
   it('зіпсовані налаштування не заважають: відкривається огляд', async () => {
-    localStorage.setItem('bsystem-ops-view:admin', '{не json');
+    localStorage.setItem('bsystem-ops-last', '{не json');
+    state.settings = { startPage: 7, theme: 'x', palette: null, fontSize: [] };
     state.loggedIn = true;
     render(<App />);
     expect(await screen.findByRole('link', { name: 'Лабораторія «Тест»' })).toBeInTheDocument();

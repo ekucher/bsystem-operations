@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { fleetNights, overview, server } from '../testData';
 import type { FleetStatus } from '../types';
-import { viewKey } from '../view';
+import { LAST_KEY } from '../useUserSettings';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const status: FleetStatus = {
@@ -13,11 +13,26 @@ const status: FleetStatus = {
 };
 
 let fail = false;
+// Обліковий запис на «сервері».
+let saved: Record<string, unknown> = {};
+let refuse = 0;
+const sent: Record<string, unknown>[] = [];
 beforeEach(() => {
   fail = false;
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  saved = {};
+  refuse = 0;
+  sent.length = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.endsWith('/auth/me')) return json({ username: 'viewer', role: 'viewer' });
+    if (url.endsWith('/auth/me')) return json({ username: 'viewer', role: 'viewer', settings: saved });
+    if (url.endsWith('/auth/me/settings')) {
+      const { username, settings } = JSON.parse(String(init!.body)) as { username: string; settings: Record<string, unknown> };
+      expect([username, init!.method]).toEqual(['viewer', 'PATCH']);
+      sent.push(settings);
+      if (refuse) return json({ error: 'x' }, refuse);
+      saved = Object.fromEntries(Object.entries({ ...saved, ...settings }).filter(([, v]) => v !== null));
+      return new Response(null, { status: 204 });
+    }
     if (url === '/api/v1/admin/servers') return json(overview([server({ id: 'a' })]));
     if (url === '/api/v1/admin/fleet/status') return fail ? json({}, 500) : json(status);
     if (url.startsWith('/api/v1/admin/fleet/nights')) return json(fleetNights(['a']));
@@ -31,7 +46,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const raw = () => JSON.parse(localStorage.getItem(viewKey('viewer')) ?? '{}') as Record<string, unknown>;
+const raw = () => saved;
 const box = (name: string) => screen.getByRole('checkbox', { name });
 const button = (name: string) => screen.getByRole('button', { name });
 
@@ -47,7 +62,7 @@ describe('налаштування', () => {
     expect(screen.getByText('Збережено')).toBeInTheDocument();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Світлий чи темний вигляд' }), 'dark');
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
-    expect(localStorage.getItem('bsystem-ops-theme')).toBe('dark');
+    expect(saved).toEqual({ startPage: 'status', theme: 'dark' });
   });
 
   it('стовпці: збій видно, «Резервну копію» не прибрати, перестановка лишає фокус', async () => {
@@ -74,62 +89,81 @@ describe('налаштування', () => {
     expect(screen.getByText('Хмара: місце 2 з 2')).toBeInTheDocument();
   });
 
-  it('«Повернути типові» з підтвердженням прибирає вигляд і тему', async () => {
-    localStorage.setItem(viewKey('viewer'), JSON.stringify({ startPage: 'status' }));
-    localStorage.setItem('bsystem-ops-theme', 'dark');
-    localStorage.setItem('bsystem-ops-palette', 'ocean');
+  it('«Повернути типові» з підтвердженням прибирає вигляд, кольори й шрифт', async () => {
+    saved = { startPage: 'status', theme: 'dark', palette: 'ocean', fontSize: 'huge' };
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Повернути типові' }));
-    expect(raw()).toEqual({ startPage: 'status' });
+    expect(saved.startPage).toBe('status');
+    expect(document.documentElement).toHaveAttribute('data-font', 'huge');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Так, повернути' }));
-    expect(localStorage.getItem(viewKey('viewer'))).toBeNull();
-    expect(localStorage.getItem('bsystem-ops-theme')).toBeNull();
-    expect(localStorage.getItem('bsystem-ops-palette')).toBeNull();
+    expect(await screen.findByText('Повернуто типові налаштування')).toBeInTheDocument();
+    expect(saved).toEqual({});
     expect(document.documentElement).toHaveAttribute('data-palette', 'emerald');
+    expect(document.documentElement).toHaveAttribute('data-font', 'normal');
     expect(screen.getByRole('combobox', { name: /Перший екран/ })).toHaveValue('overview');
-    expect(screen.getByText('Повернуто типові налаштування')).toBeInTheDocument();
   });
 
-  it('зміна з іншої вкладки підхоплюється', async () => {
-    render(<App />);
-    await screen.findByRole('heading', { level: 1, name: 'Налаштування' });
-    localStorage.setItem(viewKey('viewer'), JSON.stringify({ startPage: 'status' }));
-    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: viewKey('viewer') })); });
-    expect(screen.getByRole('combobox', { name: /Перший екран/ })).toHaveValue('status');
-  });
-
-  it('сховище недоступне навіть для читання: типовий вигляд, екран працює', async () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
-    render(<App />);
-    expect(await screen.findByRole('combobox', { name: /Перший екран/ })).toHaveValue('overview');
-    expect(await screen.findByRole('checkbox', { name: 'Хмара' })).toBeChecked();
-  });
-
-  it('кольорова тема діє одразу, не чіпає світлість і переживає перезавантаження', async () => {
+  it('тема й шрифт діють одразу, не чіпають світлість; на новому комп’ютері — ті самі', async () => {
     const user = userEvent.setup();
     const page = render(<App />);
     expect(await screen.findByRole('radio', { name: 'Смарагд' })).toBeChecked();
     const mode = document.documentElement.getAttribute('data-theme');
     await user.click(screen.getByRole('radio', { name: 'Океан' }));
-    expect(document.documentElement).toHaveAttribute('data-palette', 'ocean');
-    expect(document.documentElement).toHaveAttribute('data-theme', mode);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Розмір шрифту' }), 'Більший');
+    for (const [name, value] of [['data-palette', 'ocean'], ['data-font', 'large'], ['data-theme', mode]]) {
+      expect(document.documentElement).toHaveAttribute(name!, value);
+    }
     page.unmount();
+    localStorage.clear();
     render(<App />);
     expect(await screen.findByRole('radio', { name: 'Океан' })).toBeChecked();
-    act(() => {
-      localStorage.setItem('bsystem-ops-palette', 'невідома');
-      window.dispatchEvent(new StorageEvent('storage', { key: 'bsystem-ops-palette' }));
-    });
-    expect(screen.getByRole('radio', { name: 'Смарагд' })).toBeChecked();
+    expect(screen.getByRole('combobox', { name: 'Розмір шрифту' })).toHaveValue('large');
   });
 
-  it('тема з іншої вкладки підхоплюється', async () => {
+  it('вигляд попереднього користувача цього браузера не переходить до наступного', async () => {
+    localStorage.setItem(LAST_KEY, JSON.stringify({ username: 'інший', settings: { theme: 'dark', palette: 'plum', startPage: 'status' } }));
+    render(<App />);
+    expect(await screen.findByRole('radio', { name: 'Смарагд' })).toBeChecked();
+    expect(screen.getByRole('combobox', { name: 'Світлий чи темний вигляд' })).toHaveValue('system');
+    expect(screen.getByRole('combobox', { name: /Перший екран/ })).toHaveValue('overview');
+  });
+
+  it('сервер не зберіг: зміна діє, про це сказано, наступна забирає її з собою', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    refuse = 500;
+    await user.click(await screen.findByRole('radio', { name: 'Пісок' }));
+    expect(await screen.findByText(/Монітор не зберіг налаштування/)).toBeInTheDocument();
+    expect(document.documentElement).toHaveAttribute('data-palette', 'sand');
+    refuse = 0;
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Розмір шрифту' }), 'Дрібний');
+    expect(await screen.findByText('Збережено')).toBeInTheDocument();
+    expect(sent.at(-1)).toEqual({ palette: 'sand', fontSize: 'small' });
+    refuse = 409;
+    await user.click(screen.getByRole('radio', { name: 'Слива' }));
+    expect(await screen.findByText(/ввійшов інший користувач/)).toBeInTheDocument();
+  });
+
+  it('зміна з іншої вкладки: свого користувача — підхоплюється, чужого — ні', async () => {
     render(<App />);
     await screen.findByRole('heading', { level: 1, name: 'Налаштування' });
-    localStorage.setItem('bsystem-ops-theme', 'dark');
-    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'bsystem-ops-theme' })); });
+    const other = (username: string, settings: object) => act(() => {
+      localStorage.setItem(LAST_KEY, JSON.stringify({ username, settings }));
+      window.dispatchEvent(new StorageEvent('storage', { key: LAST_KEY }));
+    });
+    other('viewer', { startPage: 'status', theme: 'dark' });
+    expect(screen.getByRole('combobox', { name: /Перший екран/ })).toHaveValue('status');
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+    other('хтось', { startPage: 'overview', theme: 'light' });
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+  });
+
+  it('сховище браузера недоступне: типовий вигляд, екран працює', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    render(<App />);
+    expect(await screen.findByRole('combobox', { name: /Перший екран/ })).toHaveValue('overview');
+    expect(await screen.findByRole('checkbox', { name: 'Хмара' })).toBeChecked();
   });
 
   it('новий порядок «Огляду» діє, хоч би що вибрали там раніше', async () => {
@@ -143,16 +177,6 @@ describe('налаштування', () => {
     await user.click(within(screen.getByRole('navigation')).getByRole('link', { name: 'Огляд' }));
     if (!screen.queryByRole('combobox', { name: 'Сортування' })) await user.click(await screen.findByRole('button', { name: 'Фільтри' }));
     expect(screen.getByRole('combobox', { name: 'Сортування' })).toHaveValue('name');
-  });
-
-  it('браузер не записав: сказано, а вигляд діє', async () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole('heading', { level: 1, name: 'Налаштування' });
-    await user.click(box('Одразу показувати статистику за ночі'));
-    expect(screen.getByText('Браузер не зберіг налаштування')).toBeInTheDocument();
-    expect(box('Одразу показувати статистику за ночі')).toBeChecked();
   });
 
   it('список стовпців не прийшов — сказано, є повтор', async () => {

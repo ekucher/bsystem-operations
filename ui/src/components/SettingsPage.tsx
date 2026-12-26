@@ -4,9 +4,11 @@ import { form } from '../fmt';
 import { COLUMN_ICON } from '../icons';
 import { useStore } from '../store';
 import { useLoad } from '../useLoad';
-import { DEFAULT_PALETTE, PALETTES, type Palette } from '../palettes';
+import { FONT_SIZES, type FontSize } from '../fontSize';
+import { PALETTES, type Palette } from '../palettes';
 import type { Theme } from '../useTheme';
-import { ALWAYS_SHOWN, arrange, hiddenColumns, inState, type View } from '../view';
+import type { UserSettings } from '../useUserSettings';
+import { ALWAYS_SHOWN, arrange, DEFAULTS, hiddenColumns, inState, type View } from '../view';
 import AlertSettings from './AlertSettings';
 import LoadState from './Load';
 import Modal from './Modal';
@@ -93,16 +95,6 @@ function Columns({ save }: { save: (patch: Partial<View>) => void }) {
   );
 }
 
-type Props = {
-  username: string;
-  theme: Theme | null;
-  onTheme: (theme: Theme | null) => boolean;
-  // Що діє зараз, зокрема коли вибрано «як у системі».
-  shown: Theme;
-  palette: Palette;
-  onPalette: (palette: Palette) => boolean;
-};
-
 function Palettes({ shown, palette, onPick }: { shown: Theme; palette: Palette; onPick: (palette: Palette) => void }) {
   return (
     <fieldset className="palettes">
@@ -122,21 +114,18 @@ function Palettes({ shown, palette, onPick }: { shown: Theme; palette: Palette; 
   );
 }
 
-function ViewSettings({ username, theme, onTheme, shown, palette, onPalette }: Props) {
-  const { view, setView, resetView, notify } = useStore();
+function ViewSettings({ username }: { username: string }) {
+  const { view, look, saveSettings, notify } = useStore();
   const [asking, setAsking] = useState(false);
-  const told = (saved: boolean, text = 'Збережено') => notify(saved ? text : 'Браузер не зберіг налаштування');
-  const save = (patch: Partial<View>) => told(setView(patch));
+  const save = (patch: UserSettings, text = 'Збережено') => void saveSettings(patch).then((problem) => notify(problem ?? text));
   const reset = () => {
     setAsking(false);
-    const view = resetView();
-    const colours = onPalette(DEFAULT_PALETTE);
-    told(onTheme(null) && colours && view, 'Повернуто типові налаштування');
+    save(Object.fromEntries(['theme', 'palette', 'fontSize', ...Object.keys(DEFAULTS)].map((key) => [key, null])), 'Повернуто типові налаштування');
   };
 
   return (
     <>
-      <p>Зміни діють одразу й зберігаються лише в цьому браузері, для входу <b>{username}</b>.</p>
+      <p>Це ваші власні налаштування, <b>{username}</b>: вони діють одразу, на будь-якому комп’ютері, й інших користувачів не змінюють.</p>
 
       <div className="settings-grid view">
         <div>
@@ -144,9 +133,11 @@ function ViewSettings({ username, theme, onTheme, shown, palette, onPalette }: P
             <h2>Загальне</h2>
             <Select label="Перший екран — що відкривається після входу" value={view.startPage} onChange={(startPage) => save({ startPage })}
               options={[['overview', 'Огляд'], ['status', 'Стан серверів']]} />
-            <Select label="Світлий чи темний вигляд" value={theme ?? 'system'} onChange={(v) => told(onTheme(v === 'system' ? null : v))}
+            <Select label="Світлий чи темний вигляд" value={look.choice ?? 'system'} onChange={(theme) => save({ theme: theme === 'system' ? null : theme })}
               options={[['system', 'Як у системі'], ['light', 'Світлий'], ['dark', 'Темний']]} />
-            <Palettes shown={shown} palette={palette} onPick={(next) => told(onPalette(next))} />
+            <Select<FontSize> label="Розмір шрифту" value={look.fontSize} onChange={(fontSize) => save({ fontSize })}
+              options={FONT_SIZES.map(([id, title]) => [id, title])} />
+            <Palettes shown={look.theme} palette={look.palette} onPick={(palette) => save({ palette })} />
           </div>
 
           <div className="panel">
@@ -178,7 +169,7 @@ function ViewSettings({ username, theme, onTheme, shown, palette, onPalette }: P
       <div><button type="button" className="btn" onClick={() => setAsking(true)}>Повернути типові</button></div>
       {asking && (
         <Modal title="Повернути типові налаштування?" onClose={() => setAsking(false)}>
-          <p>Вигляд і кольори стануть такими, як на самому початку. Кольори спільні для всіх входів у цьому браузері.</p>
+          <p>Вигляд, кольори й шрифт стануть такими, як на самому початку. Інших користувачів це не змінить.</p>
           <div className="buttons"><button type="button" className="btn btn-primary" onClick={reset}>Так, повернути</button></div>
         </Modal>
       )}
@@ -187,11 +178,11 @@ function ViewSettings({ username, theme, onTheme, shown, palette, onPalette }: P
 }
 
 const SECTIONS = [
-  ['view', '#/settings', 'Вигляд', 'лише у вас, у цьому браузері'],
+  ['view', '#/settings', 'Вигляд', 'лише у вас'],
   ['alerts', '#/settings/alerts', 'Сповіщення', 'спільні для всіх'],
 ] as const;
 
-export default function SettingsPage({ section, ...props }: Props & { section: 'view' | 'alerts' }) {
+export default function SettingsPage({ section, username }: { section: 'view' | 'alerts'; username: string }) {
   const { admin } = useStore();
   return (
     <section className="settings">
@@ -206,7 +197,7 @@ export default function SettingsPage({ section, ...props }: Props & { section: '
           ))}
         </nav>
       )}
-      {section === 'view' ? <ViewSettings {...props} /> : admin ? <AlertSettings /> : (
+      {section === 'view' ? <ViewSettings username={username} /> : admin ? <AlertSettings /> : (
         <>
           <p>Сповіщення налаштовує адміністратор.</p>
           <p className="buttons"><a href="#/alerts">Журнал доставки</a><a href="#/settings">Мій вигляд</a></p>

@@ -15,6 +15,7 @@ import type {
   ServerStatus,
   Severity,
   UserRole,
+  UserSettingsPatch,
 } from './schemas.js';
 
 export interface ServerRow {
@@ -765,6 +766,19 @@ export class OperationsRepository {
 
   getUserById(id: string): UserRow | undefined {
     return this.db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
+  }
+
+  getUserSettings(id: string): Record<string, unknown> {
+    const { settings } = this.db.prepare('SELECT settings FROM users WHERE id = ?').get(id) as { settings: string };
+    return JSON.parse(settings) as Record<string, unknown>;
+  }
+
+  // Накладається поле за полем: дві вкладки не стирають змін одна одної.
+  updateUserSettings(id: string, patch: UserSettingsPatch): void {
+    this.db.transaction(() => {
+      const merged = Object.entries({ ...this.getUserSettings(id), ...patch }).filter(([, value]) => value !== null && value !== undefined);
+      this.db.prepare('UPDATE users SET settings = ? WHERE id = ?').run(JSON.stringify(Object.fromEntries(merged)), id);
+    })();
   }
 
   listUsers(): UserRow[] {

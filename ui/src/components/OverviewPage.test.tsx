@@ -14,6 +14,9 @@ const problem = server({
 });
 const good = server({ id: 'a', institution_name: 'Лабораторія «Гаразд»' });
 
+// Власні налаштування користувача.
+let settings: object = {};
+
 type Answer = (url: string, init?: RequestInit) => Promise<Response> | undefined;
 
 function install(data: Overview, role = 'admin', override: Answer = () => undefined) {
@@ -22,7 +25,7 @@ function install(data: Overview, role = 'admin', override: Answer = () => undefi
     const own = override(url, init);
     if (own) return own;
     if (url.includes('/admin/notifications')) return json({ notifications: [], nextBefore: null });
-    if (url.endsWith('/auth/me')) return json({ username: role, role });
+    if (url.endsWith('/auth/me')) return json({ username: role, role, settings });
     if (url === '/api/v1/admin/servers') return json(data);
     if (url.startsWith('/api/v1/admin/fleet/nights')) return json(fleetNights(data.servers.map((s) => s.id), 'OF'));
     if (url.endsWith('/acknowledgement')) return json({});
@@ -222,8 +225,8 @@ describe('огляд 1.1', () => {
 });
 
 describe('огляд за налаштуваннями', () => {
-  afterEach(() => vi.unstubAllGlobals());
-  const view = (patch: object) => localStorage.setItem('bsystem-ops-view:admin', JSON.stringify(patch));
+  afterEach(() => { vi.unstubAllGlobals(); settings = {}; });
+  const view = (patch: object) => { settings = patch; };
   const rowIds = () => [...document.querySelectorAll('[data-row]')].map((row) => row.getAttribute('data-row'));
 
   it('порядок із налаштувань лишається після «Скинути умови»; статистика відкрита одразу', async () => {

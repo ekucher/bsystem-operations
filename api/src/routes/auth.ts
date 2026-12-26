@@ -10,7 +10,7 @@ import {
   scheduleLoginLimiterCleanup,
 } from '../auth.js';
 import { generateSessionToken, getDummyPasswordHash, hashSecret, verifyPassword } from '../crypto.js';
-import { LoginRequest } from '../schemas.js';
+import { LoginRequest, UserSettingsUpdate } from '../schemas.js';
 import type { OperationsRepository } from '../repository.js';
 
 // A random-username flood from a single IP never crosses any individual
@@ -109,7 +109,7 @@ export function createAuthRouter(repository: OperationsRepository, config: AppCo
         path: '/',
         maxAge: config.sessionTtlHours * 60 * 60 * 1000,
       });
-      res.status(200).json({ username: user.username, role: user.role });
+      res.status(200).json({ username: user.username, role: user.role, settings: repository.getUserSettings(user.id) });
     }),
   );
 
@@ -123,7 +123,23 @@ export function createAuthRouter(repository: OperationsRepository, config: AppCo
   });
 
   router.get('/auth/me', requireSession(repository), (req, res) => {
-    res.status(200).json({ username: req.authUser!.username, role: req.authUser!.role });
+    const { id, username, role } = req.authUser!;
+    res.status(200).json({ username, role, settings: repository.getUserSettings(id) });
+  });
+
+  // Лише власні налаштування і для будь-якої ролі.
+  router.patch('/auth/me/settings', requireSession(repository), requireSameOrigin(), (req, res) => {
+    const parsed = UserSettingsUpdate.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'invalid_request' });
+      return;
+    }
+    if (parsed.data.username !== req.authUser!.username) {
+      res.status(409).json({ error: 'other_user' });
+      return;
+    }
+    repository.updateUserSettings(req.authUser!.id, parsed.data.settings);
+    res.status(204).end();
   });
 
   return router;
