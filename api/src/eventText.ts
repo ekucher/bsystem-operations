@@ -184,7 +184,9 @@ const bazaPart = (part: string): string => (part === 'WWW' ? 'BAZA WWW' : 'BAZA'
 
 // Ремонт бази обірвано посеред зміни файлів: доки базу не перевірять, BRAVO
 // нового ремонту не починає, а служби лишає зупиненими.
-const INTERRUPTED = /обірвано|не підтверджено/;
+export const INTERRUPTED = /обірвано|не підтверджено/;
+// Терміново, хоч би яким дрібним Toolkit назвав сам прогін.
+export const isInterruptedRepair = ({ tech }: { tech?: string }): boolean => /реставрацію обірвано/.test(tech ?? '');
 
 function repairStep(details: string): Step {
   const title = 'Ремонт бази';

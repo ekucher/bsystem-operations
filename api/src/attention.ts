@@ -10,6 +10,7 @@ import {
   stageCause,
   toLoosePayload,
   type ProblemCause,
+  isInterruptedRepair,
 } from './eventText.js';
 import { shortKyivTime } from './kyivTime.js';
 import type { AcknowledgementView, AttentionReason, CopyState, Group, RunOutcome, ServiceState } from './monitorViews.js';
@@ -129,7 +130,7 @@ function causeReasons(prefix: string, name: string, entry: LatestCategoryStatus,
 }
 
 function warningReason(prefix: string, name: string, entry: LatestCategoryStatus, causes: ProblemCause[]): AttentionReason {
-  return { key: `${prefix}:last`, level: 'warning', text: summary(name, causes), ...explained(causes), at: entry.occurredAt };
+  return { key: `${prefix}:last`, level: causes.some(isInterruptedRepair) ? 'critical' : 'warning', text: summary(name, causes), ...explained(causes), at: entry.occurredAt };
 }
 
 function backupReasons({ entry, causes, isOpen }: OpenProblem, failedNights: number): AttentionReason[] {

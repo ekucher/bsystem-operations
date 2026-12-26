@@ -5,7 +5,7 @@
 // пройдено, а сам журнал ні про який етап не свідчить.
 import { HEALTH_STALE_HOURS, MAINTENANCE_STALE_HOURS, openProblem, serviceState, staleAfterHours, type AttentionInput, type StateKey } from './attention.js';
 import { BAZA_PARTS, isStopped } from './bazaCloud.js';
-import { delayedRepair, eventTitle, isBlocked, problemCauses, rawStages, stageCause, STATUS_COLUMNS, STATUS_WORDS, toLoosePayload, type ProblemCause } from './eventText.js';
+import { delayedRepair, eventTitle, INTERRUPTED, isBlocked, isInterruptedRepair, problemCauses, rawStages, stageCause, STATUS_COLUMNS, STATUS_WORDS, toLoosePayload, type ProblemCause } from './eventText.js';
 import { DAY_MS, kyivWall, shortKyivTime } from './kyivTime.js';
 import type { AttentionReason, ServerStatusRow, StageView, StatusCell, StatusColumn, StatusState } from './monitorViews.js';
 import { isFailedCopy, isSkippedRun, namesAllStages, places, summarizeBackup } from './nightSummary.js';
@@ -75,8 +75,8 @@ function columnOf(key: StateKey, code: string, exitCode: unknown): StatusColumn 
 }
 
 const causeCell = ({ text, meaning, action, tech }: ProblemCause, bad: boolean, at: string): StatusCell => ({
-  // Зупинка захисту BAZA — завжди збій.
-  state: bad || isStopped({ tech }) ? 'error' : 'warning',
+  // Зупинка захисту BAZA й обірваний ремонт — завжди збій.
+  state: bad || isStopped({ tech }) || isInterruptedRepair({ tech }) ? 'error' : 'warning',
   text,
   ...(meaning && { meaning }),
   ...(action && { action }),
@@ -226,6 +226,22 @@ function maintenanceResult(run: Run, name: string): StatusCell | undefined {
   return absent ? OFF : stageCell(stage, run);
 }
 
+// Обірваний ремонт лишає слід, і доки його не прибрано, обслуговування служб
+// не зупиняє. Тож новіша «Зупинка служб» зі станом «готово» означає, що
+// сліду немає (або BRAVO не може його прочитати); саме лише «не заплановано» ним не є.
+function maintenanceReader(): typeof maintenanceResult {
+  let resolved = false;
+  return (run, name) => {
+    const step = (title: string) => run.stages.find((one) => one.name === title);
+    const interrupted = INTERRUPTED.test(step(REPAIR)?.details ?? '');
+    if (interrupted && resolved && (name === REPAIR || name === REPAIR_OR_DELAY)) {
+      return undefined;
+    }
+    resolved ||= !interrupted && step('Зупинка служб')?.status === 'ok';
+    return maintenanceResult(run, name);
+  };
+}
+
 const LOCAL = BAZA_PARTS.map((part) => `Локальна синхронізація ${part}`);
 const SENT = BAZA_PARTS.map((part) => `SFTP: ${part}`);
 
@@ -318,7 +334,7 @@ export function serverStatus(input: StatusInput): ServerStatusRow {
   const approved = server.status === 'approved';
   const backups = lastResults(approved ? events('backup') : [], ['sftp', 'smb', DISK, ...LOCAL, ...SENT], backupResult);
   const syncs = lastResults(approved ? events('bazaSync') : [], SENT, syncResult);
-  const upkeep = lastResults(approved ? events('maintenance') : [], MAINTENANCE, maintenanceResult);
+  const upkeep = lastResults(approved ? events('maintenance') : [], MAINTENANCE, maintenanceReader());
 
   const copyAt = server.last_backup_ok_at;
   // Збій, знайдений перевіркою стану, діє до її наступного справжнього

@@ -145,6 +145,21 @@ describe('стан серверів: ремонт бази', () => {
     expect((await row(id)).cells.repair).toMatchObject({ state: 'error', text: 'Ремонт бази не завершено', at: '2026-01-12T23:30:00.000Z', action: expect.stringContaining('Терміново') });
   });
 
+  it('обрив ремонту знімає лише новіша вдала «Зупинка служб»', async () => {
+    const { add, upkeep, row } = await setup();
+    const id = add();
+    const broken = 'не розпочато: попередню реставрацію обірвано, MODEL не підтверджено (OPERATIONS.md, код 43)';
+    upkeep(id, '2026-01-10T23:30:00.000Z', UPKEEP);
+    upkeep(id, '2026-01-11T23:30:00.000Z', replace(UPKEEP, [REPAIR, 'SKIPPED', broken]));
+    const cell = async () => (await row(id)).cells.repair;
+    const interrupted = { state: 'error', text: 'Попередній ремонт бази обірвався', at: '2026-01-11T23:30:00.000Z' };
+    expect(await cell()).toMatchObject(interrupted);
+    upkeep(id, '2026-01-12T23:30:00.000Z', replace(UPKEEP, NOT_PLANNED, ['Зупинка служб', 'SKIPPED', '']));
+    expect(await cell()).toMatchObject(interrupted);
+    upkeep(id, '2026-01-13T23:30:00.000Z', replace(UPKEEP, NOT_PLANNED));
+    expect(await cell()).toMatchObject({ state: 'ok', at: '2026-01-10T23:30:00.000Z' });
+  });
+
   it('пропущений запланований ремонт не затуляє попереднього збою', async () => {
     const { add, upkeep, row } = await setup();
     const id = add();

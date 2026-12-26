@@ -263,6 +263,8 @@ describe('монітор 1.1', () => {
   it('успіх із помилковим етапом — попередження', () => {
     const payload = { message: 'm', details: { stages: [stage('Реставрація моделі', 'FAIL')] } };
     expect(keys({ latestByCategory: { maintenance: entry('SUCCESS', payload) } })).toEqual(['maintenance:last warning']);
+    const broken = { message: 'm', details: { exitCode: 10, stages: [{ name: 'Реставрація моделі', status: 'SKIPPED', details: 'не розпочато: попередню реставрацію обірвано, MODEL не підтверджено (OPERATIONS.md, код 43)' }] } };
+    expect(keys({ latestByCategory: { maintenance: entry('WARNING', broken) } })).toEqual(['maintenance:last critical']);
   });
 
   it('етап відновлюваності OK ніде не стає «перевірено»', () => {
