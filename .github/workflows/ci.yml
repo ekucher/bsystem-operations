@@ -395,6 +395,15 @@ jobs:
         if: always()
         run: docker compose down -v --remove-orphans
 
+  docker-ingest-nginx:
+    # Той самий вхід, коли порт 443 займає власний nginx.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: OPERATIONS_BOOTSTRAP_SECRET=build-only docker compose build api
+      - run: bash .github/scripts/ingest-nginx.sh
+
   docker-ingest:
     # Вхід для закладів (профіль ingest): типово вимкнений, а ввімкнений
     # віддає назовні лише шість маршрутів. Сертифікат тут самопідписаний,
