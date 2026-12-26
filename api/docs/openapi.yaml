@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BSYSTEM Operations API
-  version: 1.0.0-rc.5
+  version: 1.1.0-dev.1
   description: >
     Fleet-моніторинг серверів BRAVO-Toolkit (backup, LIMS/VetOffice
     maintenance, health/статус служб). Standalone v1 — без інтеграції з
