@@ -12,7 +12,7 @@ function Icon({ children, ...props }: SVGProps<SVGSVGElement> & { children: Reac
       height="1em"
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={1.8}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -145,3 +145,45 @@ export function TierIcon({ tier, ...props }: { tier: IconTier } & SVGProps<SVGSV
   const Component = TIER_ICON[tier];
   return <Component {...props} />;
 }
+
+// Набір дашборду 1.1: один контур (сітка 24, currentColor), намальовано тут, без бібліотек і логотипів.
+function path(d: string) {
+  return function PathIcon(props: SVGProps<SVGSVGElement>) {
+    return (
+      <Icon {...props}>
+        <path d={d} />
+      </Icon>
+    );
+  };
+}
+
+export const IconSearch = path('M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4');
+export const IconPlus = path('M12 5v14M5 12h14');
+export const IconMore = path('M5 12h.01M12 12h.01M19 12h.01');
+export const IconMenu = path('M4 7h16M4 12h16M4 17h16');
+export const IconOverview = path('M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z');
+export const IconList = path('M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01');
+export const IconBell = path('M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4');
+export const IconMonitor = path('M3 5h18v11H3zM9 20h6M12 16v4');
+export const IconUser = path('M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20c1-4 4-5 8-5s7 1 8 5');
+export const IconLogout = path('M14 4H5v16h9M10 12h11M17 8l4 4-4 4');
+export const IconArchive = path('M3 4h18v4H3zM5 8v12h14V8M9 12h6');
+export const IconCloudUp = path('M7 18H6a4 4 0 0 1-.5-8 6 6 0 0 1 11.6-1.4A4.7 4.7 0 0 1 18 18h-1M12 20v-8M9 15l3-3 3 3');
+export const IconWrench = path('M14.5 6.5a4.5 4.5 0 0 0-5.8 5.8L3.5 17.5a2.1 2.1 0 0 0 3 3l5.2-5.2a4.5 4.5 0 0 0 5.8-5.8l-3 3-2.5-.5-.5-2.5z');
+export const IconPulse = path('M3 12h4l2.5-6 5 12 2.5-6h4');
+export const IconCalendar = path('M4 6h16v14H4zM4 10h16M8 3v5M16 3v5');
+export const IconFlask = path('M9 3h6M10 3v6l-5.2 8.5A2.3 2.3 0 0 0 6.8 21h10.4a2.3 2.3 0 0 0 2-3.5L14 9V3M7.5 15h9');
+export const IconPaw = path('M12 12c-3 0-6 4-5 6.5 1 2 3 .5 5 .5s4 1.5 5-.5c1-2.5-2-6.5-5-6.5zM5 9.5a1.5 2 0 1 0 .01 0M9.3 4.5a1.5 2 0 1 0 .01 0M14.7 4.5a1.5 2 0 1 0 .01 0M19 9.5a1.5 2 0 1 0 .01 0');
+export const IconEye = path('M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM12 9.500a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z');
+export const IconDisk = path('M5 4h14l2 10v6H3v-6zM3 14h18M7 17h.01M11 17h.01');
+export const IconNoNetwork = path('M3 3l18 18M8.5 16a5 5 0 0 1 7 0M5 12.500a10 10 0 0 1 5-2.700M14 9.800a10 10 0 0 1 5 2.700M2 9a15 15 0 0 1 4-2.600M11 5.100A15 15 0 0 1 22 9M12 19.500h.01');
+export const IconGear = path('M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2');
+export const IconFolder = path('M3 6h6l2 3h10v11H3z');
+export const IconServer = path('M4 4h16v7H4zM4 13h16v7H4zM8 7.500h.01M8 16.500h.01');
+export const IconClock = path('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2');
+export const IconChat = path('M4 5h16v11H10l-5 4v-4H4z');
+export const IconSend = path('M21 3L3 10.500l7 3 3 7zM10 13.500L21 3');
+export const IconCopy = path('M9 9h11v11H9zM5 15H4V4h11v1');
+export const IconEdit = path('M4 20h4L19 9l-4-4L4 16zM13 7l4 4');
+export const IconLink = path('M4 12h16M14 6l6 6-6 6');
+export const IconTag = path('M3 11V4h7l11 11-6 6zM7.5 7.5h.01');

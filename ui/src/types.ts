@@ -143,3 +143,131 @@ export interface AlertTestResult {
   reason?: DeliveryFailure;
   status?: number | null;
 }
+
+// ===== Монітор 1.1 (docs/monitor-1.1-api.md, api/src/monitorViews.ts) =====
+
+export type Group = 'action' | 'review' | 'ok' | 'revoked';
+export type Since = 'new' | 'ongoing' | 'resolved' | null;
+export type NightOutcome = 'ok' | 'warning' | 'local_only' | 'partial' | 'failed';
+export type NightState = NightOutcome | 'nodata' | 'pending';
+export type CopyState = 'ok' | 'warning' | 'failed' | 'off' | 'unknown';
+export type RunOutcome = 'ok' | 'warning' | 'error';
+export type StageResult = RunOutcome | 'none' | 'off';
+export type StageKey = 'backup' | 'offsite' | 'maintenance' | 'health';
+
+export interface AttentionReason {
+  key: string;
+  level: 'critical' | 'warning';
+  text: string;
+  at: string | null;
+}
+
+export interface Acknowledgement {
+  kind: 'work' | 'planned';
+  by: string;
+  at: string;
+  until: string;
+  note: string | null;
+  problemKeys: string[];
+  active: boolean;
+  inactiveReason: 'expired' | 'new_problem' | 'resolved' | null;
+  newProblemKeys: string[];
+}
+
+export interface Tag {
+  id: string;
+  name: string;
+  color: number;
+}
+
+export interface Copies {
+  localOkAt: string | null;
+  fresh: boolean;
+  sftp: { state: CopyState; at: string | null };
+  smb: { state: CopyState; at: string | null };
+  localOnly: boolean;
+  parts: { published: number | null; enabled: number | null } | null;
+}
+
+export interface MonitorServer extends ServerSummary {
+  institution_name: string | null;
+  attention: AttentionReason[];
+  group: Group;
+  since: Since;
+  acknowledgement: Acknowledgement | null;
+  copies: Copies;
+  failedNightsInRow: number;
+  tags: Tag[];
+}
+
+export interface CommonCause {
+  key: string;
+  title: string;
+  total: number;
+  serverIds: string[];
+  groupedServerIds: string[];
+}
+
+export interface FleetSummary {
+  total: number;
+  fresh: number;
+  groups: Record<Group, number>;
+  since: { new: number; ongoing: number; resolved: number };
+  inWork: number;
+  pending: number;
+  silent: { silent: number; total: number } | null;
+  commonCauses: CommonCause[];
+  lastSignalAt: string | null;
+  versions: { version: string | null; servers: number; notFresh: number }[];
+}
+
+export interface Overview {
+  servers: MonitorServer[];
+  summary: FleetSummary;
+  tags: (Tag & { institutions: number })[];
+  heartbeatExpectedIntervalMinutes: number;
+  heartbeatMissedThreshold: number;
+  backupOverdueHours: number;
+}
+
+export interface NightCounts {
+  full: number;
+  local: number;
+  partial: number;
+  failed: number;
+  nodata: number;
+  wait: number;
+}
+
+export interface FleetNights {
+  from: string;
+  to: string;
+  latest: string;
+  granularity: 'night' | 'week';
+  detailsFrom: string;
+  stages: Record<StageKey, { total: number; counts: Record<StageResult, number>; servers: Record<StageResult, string[]> }>;
+  columns: { from: string; to: string; counts: NightCounts; total: number }[];
+  servers: { serverId: string; cells: string; results: Record<StageKey, StageResult | null> }[];
+}
+
+export interface RunStage {
+  name: string;
+  status: 'ok' | 'warning' | 'error' | 'skipped' | 'unknown';
+  details: string | null;
+  durationMs: number | null;
+}
+
+export interface Run {
+  startedAt: string | null;
+  finishedAt: string;
+  durationMs: number | null;
+  reasons: string[];
+  stages: RunStage[] | null;
+}
+
+// Частина картки сервера, потрібна розгорнутому рядку огляду.
+export interface ServerRuns {
+  lastBackup: Run | null;
+  lastAttempt: Run | null;
+  lastMaintenance: Run | null;
+}

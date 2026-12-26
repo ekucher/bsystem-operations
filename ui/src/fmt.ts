@@ -1,0 +1,55 @@
+// Форматування часу й чисел. Час показуємо київський, як і готові тексти API.
+const parts = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+function kyiv(iso: string | number): Record<string, string> {
+  return Object.fromEntries(parts.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
+}
+
+export const time = (iso: string | number): string => {
+  const d = kyiv(iso);
+  return `${d.hour}:${d.minute}`;
+};
+export const dayMonth = (iso: string | number): string => {
+  const d = kyiv(iso);
+  return `${d.day}.${d.month}`;
+};
+export const stamp = (iso: string | number): string => `${dayMonth(iso)}, ${time(iso)}`;
+
+// Момент «о hour:00 за Києвом» через days днів.
+export function kyivAt(days: number, hour: number, now = Date.now()): Date {
+  const d = kyiv(now);
+  const wall = Date.UTC(Number(d.year), Number(d.month) - 1, Number(d.day) + days, hour);
+  const p = kyiv(wall);
+  const offset = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute)) - wall;
+  return new Date(wall - offset);
+}
+
+export function age(iso: string, now = Date.now()): string {
+  const min = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  if (min < 60) return `${min} хв`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} год`;
+  const d = Math.floor(h / 24);
+  const rest = h % 24;
+  return rest ? `${plural(d, 'день', 'дні', 'днів')} ${rest} год` : plural(d, 'день', 'дні', 'днів');
+}
+
+export function form(n: number, one: string, few: string, many: string): string {
+  const a = n % 10;
+  const b = n % 100;
+  if (a === 1 && b !== 11) return one;
+  if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return few;
+  return many;
+}
+export const plural = (n: number, one: string, few: string, many: string): string => `${n} ${form(n, one, few, many)}`;
+
+// «ніч 25→26.12»
+export function nightLabel(date: string): string {
+  const a = new Date(`${date}T12:00:00Z`);
+  const b = new Date(a.getTime() + 86_400_000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  const from = a.getUTCMonth() === b.getUTCMonth() ? p(a.getUTCDate()) : `${p(a.getUTCDate())}.${p(a.getUTCMonth() + 1)}`;
+  return `ніч ${from}→${p(b.getUTCDate())}.${p(b.getUTCMonth() + 1)}`;
+}
+export const nightShort = (date: string): string => `${date.slice(8, 10)}.${date.slice(5, 7)}`;

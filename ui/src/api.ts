@@ -1,4 +1,4 @@
-import type { AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, ServerDetail, ServerSummary } from './types';
+import type { AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, FleetNights, Overview, ServerDetail, ServerRuns } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -70,23 +70,46 @@ export function me(): Promise<AuthUser> {
   return request('/api/v1/auth/me');
 }
 
-export interface ServersOverviewResponse {
-  servers: ServerSummary[];
-  heartbeatExpectedIntervalMinutes: number;
-  heartbeatMissedThreshold: number;
-  backupOverdueHours: number;
-}
-
 export const SERVERS_TIMEOUT_MS = 20_000;
 
 // Без обмеження запит, що завис, лишав би на екрані старі дані без жодної
 // ознаки.
-export function listServers(): Promise<ServersOverviewResponse> {
+function timed<T>(path: string): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), SERVERS_TIMEOUT_MS);
-  return request<ServersOverviewResponse>('/api/v1/admin/servers', { signal: controller.signal }).finally(() =>
-    window.clearTimeout(timer),
-  );
+  return request<T>(path, { signal: controller.signal }).finally(() => window.clearTimeout(timer));
+}
+
+export function getOverview(): Promise<Overview> {
+  return timed('/api/v1/admin/servers');
+}
+
+// query: '' — лише остання ніч, інакше days=N або from=…&to=….
+export function getFleetNights(query: string): Promise<FleetNights> {
+  return timed(`/api/v1/admin/fleet/nights${query ? `?${query}` : ''}`);
+}
+
+export function getServerRuns(id: string): Promise<ServerRuns> {
+  return timed(`/api/v1/admin/servers/${encodeURIComponent(id)}`);
+}
+
+export interface TakeBody {
+  kind: 'work' | 'planned';
+  problemKeys: string[];
+  until: string;
+  note?: string;
+}
+
+export function takeServer(id: string, body: TakeBody): Promise<unknown> {
+  return request(`/api/v1/admin/servers/${encodeURIComponent(id)}/acknowledgement`, { method: 'PUT', body: JSON.stringify(body) });
+}
+
+export function releaseServer(id: string): Promise<void> {
+  return request(`/api/v1/admin/servers/${encodeURIComponent(id)}/acknowledgement`, { method: 'DELETE' });
+}
+
+export function acceptParts(id: string): Promise<void> {
+  return request(`/api/v1/admin/servers/${encodeURIComponent(id)}/parts-accepted`, { method: 'POST' });
 }
 
 export function getServer(id: string): Promise<ServerDetail> {

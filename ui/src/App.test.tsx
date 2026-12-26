@@ -106,24 +106,24 @@ describe('App', () => {
   it('shows the login page when there is no session', async () => {
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'BRAVO Монітор' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Вхід' })).toBeInTheDocument();
     });
-    expect(screen.getByLabelText('Логін')).toBeInTheDocument();
+    expect(screen.getByLabelText('Ім’я')).toBeInTheDocument();
   });
 
   it('logs in and shows the overview with the server from the mock API', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await waitFor(() => expect(screen.getByLabelText('Логін')).toBeInTheDocument());
-    await user.type(screen.getByLabelText('Логін'), 'admin');
+    await waitFor(() => expect(screen.getByLabelText('Ім’я')).toBeInTheDocument());
+    await user.type(screen.getByLabelText('Ім’я'), 'admin');
     await user.type(screen.getByLabelText('Пароль'), 'test-password');
     await user.click(screen.getByRole('button', { name: 'Увійти' }));
 
     await waitFor(() => {
       expect(screen.getByText('HOUSE-LIMS-01')).toBeInTheDocument();
     });
-    expect(screen.getByText(/admin \(admin\)/)).toBeInTheDocument();
+    expect(screen.getByText('admin (адміністратор)')).toBeInTheDocument();
   });
 
   it('navigates to the server detail page and back', async () => {
@@ -154,7 +154,7 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Вийти' }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Логін')).toBeInTheDocument();
+      expect(screen.getByLabelText('Ім’я')).toBeInTheDocument();
     });
   });
 
@@ -194,7 +194,6 @@ describe('App', () => {
     expect(screen.getByText(/копія вважається простроченою через 30 год/)).toBeInTheDocument();
     expect(first).toHaveTextContent('BRAVO: зупинена');
     expect(first).toHaveTextContent('невідома');
-    expect(screen.getByRole('contentinfo')).toHaveTextContent(/BRAVO Монітор \d+\.\d+\.\d+/);
     expect(second).toHaveTextContent('зауважень немає');
     expect(second).toHaveTextContent('5.3.0');
 
@@ -415,7 +414,7 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Оновити зараз' }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Логін')).toBeInTheDocument();
+      expect(screen.getByLabelText('Ім’я')).toBeInTheDocument();
     });
     expect(screen.getByText(/Сесія закінчилась/)).toBeInTheDocument();
   });

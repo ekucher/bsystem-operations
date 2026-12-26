@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, approveServer, listServers, SERVERS_TIMEOUT_MS } from '../api';
+import { ApiError, approveServer, getOverview, SERVERS_TIMEOUT_MS } from '../api';
 import { IconCritical, IconPending, IconRack, IconRefresh, IconSkipped, IconSuccess, IconWarning, TierIcon } from '../icons';
 import ServicePills from './ServicePills';
 import { attentionReasons, compareByAttention, needsAttention, staleAfterHours } from '../problems';
@@ -64,7 +64,7 @@ export default function OverviewPage({ user, onOpenServer, onHeartbeatConfig }: 
   const [backupOverdueHours, setBackupOverdueHours] = useState<number | null>(null);
 
   const refresh = useCallback(() => {
-    listServers()
+    getOverview()
       .then((res) => {
         setServers(res.servers);
         setError(null);

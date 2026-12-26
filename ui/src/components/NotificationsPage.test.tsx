@@ -47,7 +47,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 async function openPage() {
   render(<App />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Сповіщення' }));
+  await userEvent.click((await screen.findAllByRole('link', { name: 'Сповіщення' }))[0]);
   return within(await screen.findByRole('group', { name: 'Telegram' }));
 }
 

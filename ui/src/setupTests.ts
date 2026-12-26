@@ -7,4 +7,7 @@ import { cleanup } from '@testing-library/react';
 // `afterEach`) never registers — without this, DOM from one test's
 // render() call was still mounted when the next test's render() ran in
 // the same file, producing duplicate-element query failures.
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.location.hash = '';
+});
