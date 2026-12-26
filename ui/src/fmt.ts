@@ -6,6 +6,7 @@ function kyiv(iso: string | number): Record<string, string> {
   return Object.fromEntries(parts.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
 }
 
+export const year = (iso: string | number): string => kyiv(iso).year;
 export const time = (iso: string | number): string => {
   const d = kyiv(iso);
   return `${d.hour}:${d.minute}`;

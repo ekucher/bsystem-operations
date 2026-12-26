@@ -31,8 +31,9 @@ export default function TakeDialog({ servers, onClose }: { servers: MonitorServe
   const ack = activeAck(server);
   const [planned, setPlanned] = useState(() => activeAck(server)?.kind === 'planned');
   const options = terms(planned);
-  const [chosen, setTerm] = useState(() => Math.max(0, options.findIndex((o) => o.label === 'До завтра 08:00')));
-  const term = Math.min(chosen, options.length - 1);
+  // Пам'ятаємо підпис, а не номер: у планових робіт список інший.
+  const [chosen, setTerm] = useState('До завтра 08:00');
+  const term = options.find((o) => o.label === chosen) ?? options.find((o) => o.label === 'До завтра 08:00')!;
   const [note, setNote] = useState(ack?.note ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +45,7 @@ export default function TakeDialog({ servers, onClose }: { servers: MonitorServe
       // Ключі — ті, що людина бачить у діалозі, а не з пізнішого опитування.
       for (const s of servers) {
         if (method === 'DELETE') await releaseServer(s.id);
-        else await takeServer(s.id, { kind: planned ? 'planned' : 'work', until: options[term].until.toISOString(), note: note.trim() || undefined, problemKeys: criticalKeys(s) });
+        else await takeServer(s.id, { kind: planned ? 'planned' : 'work', until: term.until.toISOString(), note: note.trim() || undefined, problemKeys: criticalKeys(s) });
       }
       await refresh();
       notify(`${method === 'DELETE' ? 'Позначку знято' : planned ? 'Планові роботи записано' : 'Взято в роботу'}: ${many ? `серверів ${servers.length}` : nameOf(server)}`);
@@ -74,9 +75,9 @@ export default function TakeDialog({ servers, onClose }: { servers: MonitorServe
         )}
         <fieldset>
           <legend>Строк</legend>
-          {options.map((o, i) => (
+          {options.map((o) => (
             <label key={o.label} className="choice">
-              <input type="radio" name="term" data-autofocus={term === i || undefined} checked={term === i} onChange={() => setTerm(i)} />
+              <input type="radio" name="term" data-autofocus={term === o || undefined} checked={term === o} onChange={() => setTerm(o.label)} />
               {o.label}
             </label>
           ))}

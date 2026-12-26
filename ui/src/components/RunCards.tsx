@@ -1,10 +1,10 @@
-import { age, stamp } from '../fmt';
+import { age, stamp, year } from '../fmt';
 import { IconArchive, IconClock, IconCloudUp, IconCritical, IconFolder, IconServer, IconSuccess, IconWrench } from '../icons';
 import type { BackupRun, CopyState, MaintenanceRun, RunStage, ServerCard } from '../types';
 import { NIGHT_TEXT } from './NightBar';
 import StageList, { duration, stageSummary, usePhone } from './StageList';
 
-const fullStamp = (iso: string): string => stamp(iso).replace(',', `.${new Date(iso).getFullYear()},`);
+const fullStamp = (iso: string): string => stamp(iso).replace(',', `.${year(iso)},`);
 
 // Де лежить копія. Зелений лише свіжий результат: стара копія сіра й завжди з датою та віком.
 export function Place({ Type, label, at, state, staleHours }: { Type: typeof IconServer; label: string; at: string | null; state: CopyState; staleHours: number }) {

@@ -34,6 +34,10 @@ export function RunLines({ server }: { server: MonitorServer }) {
   const rows = nights[ROWS_QUERY];
   const good = server.copies.localOkAt;
   const run = server.latestByCategory.maintenance;
+  // Підсумок обслуговування з відповіді, якщо API його вже дає: там є час початку й немає пропущених запусків.
+  const done = server.maintenance !== undefined
+    ? server.maintenance && { state: server.maintenance.outcome, at: server.maintenance.startedAt ?? server.maintenance.finishedAt }
+    : run && { state: stateOf(run.severity), at: run.occurredAt };
   // Невдалий останній запуск і стара копія не виглядають як «готово».
   const failed = server.attention.some((a) => a.key.startsWith('backup:failed'));
   const last = rows ? lastCopyRun(rows, server.id) : null;
@@ -45,8 +49,8 @@ export function RunLines({ server }: { server: MonitorServer }) {
         <span>Копія <span className="num">{good ? `${stamp(good)} · ${age(good)}` : 'ще не було'}</span></span>
       </span>
       <span className="run-line">
-        <StateIcon state={run ? stateOf(run.severity) : null} label="обслуговування" />
-        <span>Обслуговування <span className="num">{run ? stamp(run.occurredAt) : 'ще не було'}</span></span>
+        <StateIcon state={done ? done.state : null} label="обслуговування" />
+        <span>Обслуговування <span className="num">{done ? stamp(done.at) : 'ще не було'}</span></span>
       </span>
     </>
   );

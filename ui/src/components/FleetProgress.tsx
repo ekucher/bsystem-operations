@@ -2,7 +2,7 @@ import { Fragment, useState, type KeyboardEvent } from 'react';
 import { nightLabel, nightShort } from '../fmt';
 import { IconArchive, IconCalendar, IconCloudUp, IconPulse, IconWrench } from '../icons';
 import { chartQuery, periodLabel, periodQuery } from '../period';
-import { CLASS_TITLE, columnsFor, NIGHT_CLASSES, RESULTS, resultText, stageCount, STAGES, type NightClass, type Pick } from '../progress';
+import { CLASS_TITLE, columnsFor, NIGHT_CLASSES, noneText, RESULTS, resultText, stageCount, STAGES, type NightClass, type Pick } from '../progress';
 import { useStore } from '../store';
 import type { FleetNights, MonitorServer, StageResult } from '../types';
 import { ROWS_QUERY } from '../useFleet';
@@ -21,12 +21,15 @@ export function TonightRows({ data, selected, onPick }: { data: FleetNights; sel
         const parts: StageResult[] = RESULTS.filter((r) => (r === 'ok' && total > 0) || count[r] > 0);
         if (count.off) parts.push('off');
         const StageIcon = STAGE_ICON[stage];
+        const words = (r: StageResult): string => (r === 'ok' ? `${count.ok} із ${total} готово`
+          : r === 'none' && tonight ? noneText(data, data.stages[stage].servers.none.filter((id) => selected.has(id)))
+          : `${count[r]} ${resultText(r, count[r])}`);
         return (
           <li key={stage} data-stage={stage}>
             <span className="tonight-name"><StageIcon />{title}</span>
             <span className="tonight-parts">
               {noDetails && (stage === 'maintenance' || stage === 'health') ? <span>немає подробиць за ці ночі</span> : parts.length === 0 ? <span>немає серверів</span> : parts.map((r, i) => {
-                const text = r === 'ok' ? `${count.ok} із ${total} готово` : `${count[r]} ${resultText(r, count[r], tonight)}`;
+                const text = words(r);
                 return (
                   <Fragment key={r}>
                     {i > 0 && ' · '}
@@ -39,7 +42,7 @@ export function TonightRows({ data, selected, onPick }: { data: FleetNights; sel
             </span>
             <span className="bar" aria-hidden="true">
               {RESULTS.filter((r) => count[r] > 0).map((r) => (
-                <span key={r} className={`seg seg-${r}`} style={{ flexGrow: count[r] }} title={`${count[r]} ${resultText(r, count[r], tonight)}`}
+                <span key={r} className={`seg seg-${r}`} style={{ flexGrow: count[r] }} title={words(r)}
                   onClick={onPick && (() => onPick({ kind: 'tonight', stage, result: r }))} />
               ))}
             </span>

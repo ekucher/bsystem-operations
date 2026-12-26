@@ -55,11 +55,8 @@ export default function App() {
   if (!user) {
     return <LoginPage onLoggedIn={(u) => { setNotice(null); setUser(u); }} theme={theme} onToggleTheme={toggleTheme} notice={notice} />;
   }
-  const onLogout = () => {
-    logout()
-      .catch(() => undefined)
-      .finally(() => { setUser(null); go('#/'); });
-  };
+  // Невдалий вихід не видаємо за вихід: сесія на сервері лишається чинною.
+  const onLogout = () => logout().then(() => { setUser(null); go('#/'); });
   return <Shell user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={onLogout} />;
 }
 
@@ -70,7 +67,7 @@ function useAddressState() {
   const current = useRef({ period, tagFilter });
   current.current = { period, tagFilter };
   // Огляд, події й екран на стіну ділять той самий відбір в адресі.
-  const onOverview = () => /^(#\/?|#\/events|#\/wall|#\/upgrade)?(\?.*)?$/.test(window.location.hash);
+  const onOverview = () => /^(#\/?|#\/events|#\/wall|#\/upgrade|#\/server\/[^/?]+\/services)?(\?.*)?$/.test(window.location.hash);
   const write = (next: string) => {
     if (next !== (window.location.hash || '#/')) window.history.replaceState(null, '', next);
   };
@@ -102,7 +99,7 @@ function useAddressState() {
   return { period, setPeriod, tagFilter, setTagFilter };
 }
 
-function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme: Theme; onToggleTheme: () => void; onLogout: () => void }) {
+function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme: Theme; onToggleTheme: () => void; onLogout: () => Promise<void> }) {
   const route = useRoute();
   const admin = user.role === 'admin';
   const { period, setPeriod, tagFilter, setTagFilter } = useAddressState();
@@ -191,7 +188,7 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
           </div>
           <button type="button" className="top-btn search-toggle" aria-expanded={searchOpen} aria-label="Пошук" onClick={() => { setSearchOpen(!searchOpen); requestAnimationFrame(() => search.current?.focus()); }}><IconSearch /></button>
           {admin && <a className="top-btn add-btn" href="#/add"><IconPlus /> <span>Додати сервер</span></a>}
-          <UserMenu user={user} theme={theme} onToggleTheme={onToggleTheme} onLogout={onLogout} />
+          <UserMenu user={user} theme={theme} onToggleTheme={onToggleTheme} onLogout={() => void onLogout().catch(() => setToast('Вийти не вдалося: монітор не відповідає. Ви досі в системі.'))} />
         </div>
       </header>
       {offline && (

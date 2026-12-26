@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { createCode, listCodes, revokeCode } from '../api';
+import { ApiError, createCode, listCodes, revokeCode } from '../api';
 import { nameOf } from '../fleet';
-import { dayMonth } from '../fmt';
+import { dayMonth, year } from '../fmt';
 import { IconSuccess } from '../icons';
 import { go } from '../router';
 import { useStore } from '../store';
@@ -13,7 +13,17 @@ import Modal from './Modal';
 interface Issued { link: string | null; code: string; view: EnrollmentCode }
 
 const WAIT_MS = 5_000;
-const expires = (iso: string): string => `${dayMonth(iso)}.${new Date(iso).getFullYear()}`;
+const expires = (iso: string): string => `${dayMonth(iso)}.${year(iso)}`;
+
+function createError(error: unknown): string {
+  const status = error instanceof ApiError ? error.status : 0;
+  const reason = status === 400 ? 'монітор не прийняв дані, перевірте назву й код закладу'
+    : status === 403 ? 'дія доступна лише адміністратору'
+    : status === 404 ? 'сервер не знайдено, можливо, його вилучено'
+    : status ? `монітор повернув помилку ${status}`
+    : 'монітор не відповідає';
+  return `Не вдалося створити код: ${reason}.`;
+}
 
 // Коди, якими ще не скористалися.
 function Codes({ version }: { version: string }) {
@@ -51,7 +61,7 @@ function Codes({ version }: { version: string }) {
         <Modal title="Скасувати код?" onClose={() => setAsk(null)}>
           <p>Підключитися кодом для «{ask.institutionName}» уже не вийде.</p>
           <div className="buttons">
-            <button type="button" className="btn btn-danger" onClick={() => void revoke(ask)}>Скасувати код</button>
+            <button type="button" className="btn btn-danger" disabled={offline} onClick={() => void revoke(ask)}>Скасувати код</button>
             <button type="button" className="btn" data-autofocus onClick={() => setAsk(null)}>Лишити</button>
           </div>
         </Modal>
@@ -98,8 +108,8 @@ export default function AddServerPage({ serverId }: { serverId: string | null })
       const result = await createCode(serverId ? { serverId } : { institutionName: form.name.trim(), institutionCode: form.code.trim(), productType: form.product });
       setIssued({ link: result.connectionString, code: result.code, view: result.enrollmentCode });
       setCopied('');
-    } catch {
-      setErrors({ form: 'Не вдалося створити код: монітор не відповідає.' });
+    } catch (failure) {
+      setErrors({ form: createError(failure) });
     }
     setBusy(false);
   };

@@ -40,6 +40,7 @@ export default function WallScreen({ version }: { version: string }) {
   const stale = !!overview && (offline || (updatedAt !== null && now - updatedAt > 120_000));
   const heading = !overview ? (offline ? 'Дані не завантажено' : 'Завантаження…')
     : !all.length ? 'Серверів ще немає'
+    : tagged && servers.length === 0 ? 'Серверів за відбором немає'
     : tagged ? `Серед відібраних: ${answerText(total, fresh).replace(/^С/, 'с')}` : answerText(total, fresh);
   return (
     <main className="wall" id="content" tabIndex={-1}>

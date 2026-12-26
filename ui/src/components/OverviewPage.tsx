@@ -28,7 +28,7 @@ const maintenanceFailed = (s: MonitorServer): boolean => ['ERROR', 'CRITICAL'].i
 const maintenanceStale = (s: MonitorServer): boolean => s.attention.some((a) => a.key === 'stale:maintenance');
 
 export default function OverviewPage({ query, onQuery, filters, onFilters }: { query: string; onQuery: (q: string) => void; filters: Filters; onFilters: (f: Filters) => void }) {
-  const { overview, nights, offline, admin, tagFilter, setTagFilter, period, setPeriod } = useStore();
+  const { overview, nights, failed, offline, admin, tagFilter, setTagFilter, period, setPeriod } = useStore();
   const [okOpen, setOkOpen] = useState(false);
   const [panel, setPanel] = useState(false);
   const loaded = !!overview;
@@ -62,7 +62,10 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
   const rows = nights[ROWS_QUERY];
   const latestVersion = summary.versions.find((v) => v.version !== null)?.version ?? null;
   // Відбір «натиснута ніч» читає знаки саме тієї ночі.
-  const pickData = filters.pick?.kind === 'night' && !own?.columns.some((c) => c.from === (filters.pick as { date: string }).date) ? rows : own;
+  const night = filters.pick?.kind === 'night' ? filters.pick.date : null;
+  const pickData = night ? [own, rows].find((d) => d?.columns.some((c) => c.from === night)) : own;
+  // Доки знаків ночі немає, «0 серверів» було б неправдою.
+  const waiting = !!filters.pick && filters.pick.kind !== 'since' && !pickData;
   const shown = selected.filter((s) =>
     (!filters.pick || matchesPick(s, filters.pick, pickData)) &&
     matches(s, query) &&
@@ -75,10 +78,10 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
     ? nameOf(a).localeCompare(nameOf(b), 'uk', { numeric: true })
     : filters.sort === 'code' ? a.institution_code.localeCompare(b.institution_code) : byUrgency(a, b);
   // Спільна причина збирає рядки лише в звичайному перегляді, без пошуку й відбору.
-  const causes = summary.silent ? [] : summary.commonCauses.filter((c) => selected.some((s) => c.serverIds.includes(s.id)));
+  const causes = summary.silent ? [] : summary.commonCauses.filter((c) => shown.some((s) => c.serverIds.includes(s.id)));
   const grouping = causes.length > 0 && !query && !filters.pick && (filters.tab === 'all' || filters.tab === 'action');
   const grouped = new Set(grouping ? causes.flatMap((c) => c.groupedServerIds) : []);
-  const inCards = selected.filter((s) => s.group === 'action' && grouped.has(s.id)).length;
+  const inCards = shown.filter((s) => s.group === 'action' && grouped.has(s.id)).length;
   const groups = (['action', 'review', 'ok', 'revoked'] as const)
     .filter((g) => filters.tab === 'all' || filters.tab === g)
     .map((g) => ({ g, list: shown.filter((s) => s.group === g && !(g === 'action' && grouped.has(s.id))).sort(order) }))
@@ -134,15 +137,15 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
       </div>
 
       <SilentCard silent={summary.silent} />
-      {grouping && causes.map((c) => <CauseCard key={c.title} cause={c} servers={selected} />)}
+      {grouping && causes.map((c) => <CauseCard key={c.title} cause={c} servers={shown} />)}
       {filters.pick && (
         <p className="picked" role="status">
-          <span>{filters.pick.kind !== 'since' && !pickData ? 'Завантажуємо відбір…' : `Показано ${shown.length}: ${pickLabel(filters.pick, own ? periodLabel(period, own.from, own.to) : '')}`}</span>
+          <span>{waiting ? (failed.has(periodQuery(period)) ? 'Не вдалося отримати дані за цю ніч.' : 'Завантажуємо відбір…') : `Показано ${shown.length}: ${pickLabel(filters.pick, own ? periodLabel(period, own.from, own.to) : '')}`}</span>
           <button type="button" className="btn" onClick={() => set({ pick: null })}>Скинути</button>
         </p>
       )}
 
-      {groups.length === 0 && inCards === 0 && (
+      {groups.length === 0 && inCards === 0 && !waiting && (
         <div className="empty">
           <p>{query ? `За запитом «${query}» серверів немає.` : 'У цій групі серверів немає.'}</p>
           <button type="button" className="btn" onClick={() => { onQuery(''); onFilters(NO_FILTERS); setTagFilter(NO_TAGS); }}>Скинути умови</button>

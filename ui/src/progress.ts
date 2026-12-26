@@ -21,12 +21,11 @@ export const CLASS_TITLE: Record<NightClass, string> = {
   full: 'повних', local: 'лише на сервері', partial: 'неповних', failed: 'помилок', nodata: 'немає даних', wait: 'немає результату',
 };
 
-// tonight — лише поточна ніч, результат якої ще може з'явитися.
-export const resultText = (result: StageResult, n: number, tonight = false): string => ({
+export const resultText = (result: StageResult, n: number): string => ({
   ok: 'готово',
   warning: 'з попередженням',
   error: form(n, 'помилка', 'помилки', 'помилок'),
-  none: tonight ? 'ще немає результату' : 'без результату',
+  none: 'без результату',
   off: 'не очікується',
 })[result];
 
@@ -45,6 +44,14 @@ const CELL: Record<string, [NightState, NightClass]> = {
 const cellOf = (ch: string | undefined): [NightState, NightClass] | undefined => (ch === undefined || ch === '-' ? undefined : CELL[ch] ?? CELL.N);
 
 export const cellsOf = (data: FleetNights, id: string): string => data.servers.find((s) => s.serverId === id)?.cells ?? '';
+
+// Ніч ще триває лише там, де знак «.»; решта без результату — без даних.
+export function noneText(data: FleetNights, ids: string[]): string {
+  const column = data.columns.findIndex((c) => c.from === data.latest);
+  const waiting = ids.filter((id) => cellsOf(data, id)[column] === '.').length;
+  const rest = ids.length - waiting;
+  return [waiting && `${waiting} ще немає результату`, rest && `${rest} немає даних`].filter(Boolean).join(', ');
+}
 
 export function nightsOfServer(data: FleetNights, id: string): { night: string; state: NightState }[] {
   const cells = cellsOf(data, id);

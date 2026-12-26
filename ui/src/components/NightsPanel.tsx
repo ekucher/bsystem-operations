@@ -11,7 +11,7 @@ import StageList, { duration, usePhone } from './StageList';
 
 const OUTCOME: Record<RunOutcome, string> = { ok: 'готово', warning: 'з попередженням', error: 'з помилкою' };
 const outcome = (value: RunOutcome | null): string => (value ? OUTCOME[value] : '—');
-const minutes = (n: NightCell): number => Math.round((n.durationMs ?? 0) / 60_000);
+const toMinutes = (ms: number | null | undefined): number => Math.round((ms ?? 0) / 60_000);
 
 const sentence = (n: NightCell): string => [
   NIGHT_TEXT[n.state],
@@ -39,9 +39,12 @@ export default function NightsPanel({ serverId, nights: all }: { serverId: strin
   const nights = phone ? all.slice(-14) : all;
   const [date, setDate] = useState<string | null>(null);
   const [table, setTable] = useState(false);
-  const [show, setShow] = useState<'result' | 'backup'>('result');
+  const [show, setShow] = useState<'result' | 'backup' | 'maintenance'>('result');
   const [stages, setStages] = useState(false);
   if (!nights.length) return <section className="panel"><h2><IconCalendar /> Ночі</h2><p className="muted">Даних про ночі ще немає.</p></section>;
+  // Графік обслуговування — лише коли API дає тривалість по ночах.
+  const upkeep = all.some((n) => n.maintenanceDurationMs != null);
+  const minutes = (n: NightCell): number => toMinutes(show === 'maintenance' ? n.maintenanceDurationMs : n.durationMs);
   const longest = Math.max(1, ...nights.map(minutes));
   const found = date ? nights.findIndex((n) => n.night === date) : -1;
   const lastKnown = nights.reduce((last, n, i) => (n.state === 'pending' ? last : i), nights.length - 1);
@@ -60,7 +63,7 @@ export default function NightsPanel({ serverId, nights: all }: { serverId: strin
       <div className="panel-head">
         <h2 id="nights-title"><IconCalendar /> Ночей: {nights.length}</h2>
         <div className="night-show" role="group" aria-label="Що показувати на графіку">
-          {([['result', 'Результат'], ['backup', 'Тривалість копії']] as const).map(([key, label]) => (
+          {([['result', 'Результат'], ['backup', 'Тривалість копії'], ...(upkeep ? [['maintenance', 'Тривалість обслуговування'] as const] : [])] as const).map(([key, label]) => (
             <button key={key} type="button" className="tab" aria-pressed={show === key} onClick={() => setShow(key)}>{label}</button>
           ))}
           {show !== 'result' && <span className="muted">висота — хвилини, найбільше {longest} хв</span>}
@@ -96,10 +99,10 @@ export default function NightsPanel({ serverId, nights: all }: { serverId: strin
       {table && (
         <div className="table-scroll" tabIndex={0} role="region" aria-label="Таблиця ночей">
           <table className="night-table">
-            <thead><tr><th>Ніч</th><th>Результат</th><th>Копія, хв</th><th>Обслуговування</th><th>Причина</th></tr></thead>
+            <thead><tr><th>Ніч</th><th>Результат</th><th>Копія, хв</th><th>Обслуговування</th>{upkeep && <th>Обсл., хв</th>}<th>Причина</th></tr></thead>
             <tbody>
               {[...all].reverse().map((n) => (
-                <tr key={n.night}><td className="num">{nightLabel(n.night)}</td><td>{NIGHT_TEXT[n.state]}</td><td className="num">{n.durationMs === null ? '—' : minutes(n)}</td><td>{outcome(n.maintenance)}</td><td>{n.reason ?? ''}</td></tr>
+                <tr key={n.night}><td className="num">{nightLabel(n.night)}</td><td>{NIGHT_TEXT[n.state]}</td><td className="num">{n.durationMs === null ? '—' : toMinutes(n.durationMs)}</td><td>{outcome(n.maintenance)}</td>{upkeep && <td className="num">{n.maintenanceDurationMs == null ? '—' : toMinutes(n.maintenanceDurationMs)}</td>}<td>{n.reason ?? ''}</td></tr>
               ))}
             </tbody>
           </table>

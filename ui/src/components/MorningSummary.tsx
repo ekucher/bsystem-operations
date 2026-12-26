@@ -25,7 +25,8 @@ export default function MorningSummary({ servers, selected }: { servers: Monitor
   const pending = selected ? servers.filter((s) => s.status === 'pending').length : overview!.summary.pending;
   const worst = approved.filter((s) => !s.copies.fresh).sort((a, b) => (a.copies.localOkAt ?? '').localeCompare(b.copies.localOkAt ?? ''))[0];
   const answer = answerText(total, fresh);
-  const heading = selected ? `Серед відібраних: ${answer.charAt(0).toLocaleLowerCase('uk')}${answer.slice(1)}` : answer;
+  const empty = selected && servers.length === 0;
+  const heading = empty ? 'Серверів за відбором немає' : selected ? `Серед відібраних: ${answer.charAt(0).toLocaleLowerCase('uk')}${answer.slice(1)}` : answer;
   // Спокійний вигляд — лише коли дані свіжі й діяти справді нічого.
   const calm = action === 0 && total > 0 && fresh === total && !selected && !offline;
   return (
@@ -44,7 +45,7 @@ export default function MorningSummary({ servers, selected }: { servers: Monitor
           </button>
         </div>
       </div>
-      <p className="summary-sub">
+      {!empty && <p className="summary-sub">
         {action === 0 ? (
           <>{selected ? 'Серед відібраних діяти не треба.' : calm ? 'Усе гаразд, діяти не треба.' : 'Серверів із критичними проблемами немає.'}</>
         ) : (
@@ -61,7 +62,7 @@ export default function MorningSummary({ servers, selected }: { servers: Monitor
         {pending > 0 && (
           <span className="muted"> Не враховано: {pending} {form(pending, 'очікує', 'очікують', 'очікують')} підтвердження.</span>
         )}
-      </p>
+      </p>}
     </section>
   );
 }

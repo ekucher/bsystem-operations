@@ -59,7 +59,7 @@ function TagLine({ tag, ask }: { tag: Tag; ask: (c: Confirm) => void }) {
 }
 
 export default function TagsPage() {
-  const { overview, admin, refresh, notify } = useStore();
+  const { overview, admin, offline, refresh, notify } = useStore();
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   if (!overview) return null;
   if (!admin) return <div className="empty"><h1>Теги</h1><p>Тегами керує адміністратор.</p></div>;
@@ -93,7 +93,7 @@ export default function TagsPage() {
               : `Тег «${confirm.tag.name}» (${institutions(confirm.tag.institutions)}) стане тегом «${confirm.into.name}». Скасувати це не можна.`}
           </p>
           <div className="buttons">
-            <button type="button" className={confirm.kind === 'delete' ? 'btn btn-danger' : 'btn btn-primary'} onClick={() => void run()}>{confirm.kind === 'delete' ? 'Видалити' : 'Об’єднати'}</button>
+            <button type="button" className={confirm.kind === 'delete' ? 'btn btn-danger' : 'btn btn-primary'} disabled={offline} onClick={() => void run()}>{confirm.kind === 'delete' ? 'Видалити' : 'Об’єднати'}</button>
             <button type="button" className="btn" data-autofocus onClick={() => setConfirm(null)}>Скасувати</button>
           </div>
         </Modal>

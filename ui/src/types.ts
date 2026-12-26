@@ -200,6 +200,8 @@ export interface MonitorServer extends ServerSummary {
   copies: Copies;
   failedNightsInRow: number;
   contact: Contact | null;
+  // Відсутнє, доки API його не дає.
+  maintenance?: { outcome: RunOutcome; startedAt: string | null; finishedAt: string; durationMs: number | null } | null;
   tags: Tag[];
 }
 
@@ -307,6 +309,7 @@ export interface NightCell {
   sftp: CopyState;
   smb: CopyState;
   maintenance: RunOutcome | null;
+  maintenanceDurationMs?: number | null;
   health: RunOutcome | null;
 }
 
