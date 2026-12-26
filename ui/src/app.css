@@ -303,6 +303,11 @@ button.tag { cursor: pointer; }
 .status-name a { overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }
 .status-name a:hover { text-decoration: underline; }
 .status-name .dot-btn { flex: none; }
+.status-name .row-tags { flex-wrap: nowrap; margin-top: 0; }
+.status-name .tag { max-width: 130px; line-height: 16px; }
+.tag-edit { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 6px; border: 1px dashed var(--border-strong); border-radius: 12px; background: none; color: var(--text-muted); font-size: 13px; cursor: pointer; }
+.tag-edit:hover { background: var(--border); color: var(--text); }
+.tag-edit svg { width: 13px; height: 13px; }
 
 /* Групи й рядки */
 .group { margin-top: 12px; }
@@ -701,7 +706,8 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .status-who { flex-direction: column; align-items: flex-start; gap: 0; }
   .status-code { font-size: 11px; line-height: 13px; }
   .status-name a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 14px; white-space: normal; }
-  .status-name > .muted { display: none; }
+  /* Вузька назва: теги тут — у відборі й на картці сервера. */
+  .status-name > .muted, .status-name .row-tags, .tag-edit { display: none; }
   .dot-btn { width: 44px; height: 44px; }
   .status-name .dot-btn { width: 28px; }
   .filters > .tabs { display: contents; }

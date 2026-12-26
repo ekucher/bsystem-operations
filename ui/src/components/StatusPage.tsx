@@ -2,7 +2,7 @@ import { memo, useState, type ComponentType, type KeyboardEvent } from 'react';
 import { getFleetStatus } from '../api';
 import { matches, matchesInstitution, nameOf } from '../fleet';
 import { age, stamp } from '../fmt';
-import { IconArchive, IconBaseRepair, IconCloudUp, IconDisk, IconFiles, IconFolder, IconGear, IconLog, IconNumber, IconRuler, IconSignal } from '../icons';
+import { IconArchive, IconBaseRepair, IconCloudUp, IconDisk, IconFiles, IconFolder, IconGear, IconLog, IconNumber, IconRuler, IconSignal, IconTag } from '../icons';
 import { useStore } from '../store';
 import { matchesTags, NO_TAGS } from '../tags';
 import type { FleetStatus, MonitorServer, ServerStatusRow, StatusCell, StatusState } from '../types';
@@ -12,7 +12,8 @@ import HeadIcon from './HeadIcon';
 import LoadState from './Load';
 import Modal from './Modal';
 import type { Filters } from './OverviewPage';
-import { TagFilterMenu, TagSelection } from './Tags';
+import { RowTags, TagFilterMenu, TagSelection } from './Tags';
+import { TagsDialog } from './TagsCard';
 
 const STATE_TEXT: Record<StatusState, string> = { error: 'збій', warning: 'попередження', ok: 'гаразд', none: 'немає даних або вимкнено' };
 const GLYPH: Record<StatusState, string> = { ok: 'M2.500 6.300l2.400 2.400 4.600-5', warning: 'M6 2.200v4.300M6 9.300v.1', error: 'M3 3l6 6M9 3l-6 6', none: '' };
@@ -47,8 +48,8 @@ function Mark({ cell, column, row, first, onOpen }: { cell: StatusCell; column: 
 // Без назви заклад уже названо за кодом.
 const Code = ({ server }: { server: MonitorServer }) => (server.institution_name ? <span className="muted num status-code">{server.institution_code}</span> : null);
 
-interface RowProps { server: MonitorServer; row: ServerStatusRow; columns: Column[]; several: boolean; onOpen: (serverId: string, key: string) => void }
-const Row = memo(function Row({ server, row, columns, several, onOpen }: RowProps) {
+interface RowProps { server: MonitorServer; row: ServerStatusRow; columns: Column[]; several: boolean; onOpen: (serverId: string, key: string) => void; onTags?: (server: MonitorServer) => void }
+const Row = memo(function Row({ server, row, columns, several, onOpen, onTags }: RowProps) {
   return (
     <tr>
       <th scope="row">
@@ -59,6 +60,8 @@ const Row = memo(function Row({ server, row, columns, several, onOpen }: RowProp
           </span>
           {several && <span className="muted">{server.hostname}</span>}
           {row.other && <Mark cell={row.other} column={OTHER} row={row} first onOpen={onOpen} />}
+          <RowTags tags={server.tags} pointerOnly />
+          {onTags && <button type="button" className="tag-edit" aria-haspopup="dialog" title="Додати або змінити теги" aria-label={`Теги: ${nameOf(server)}`} onClick={() => onTags(server)}><IconTag />+</button>}
         </span>
       </th>
       {columns.map((column, i) => <td key={column.key}><Mark cell={row.cells[column.key]} column={column} row={row} first={i === 0} onOpen={onOpen} /></td>)}
@@ -106,10 +109,11 @@ function onArrows(e: KeyboardEvent<HTMLTableElement>) {
 }
 
 export default function StatusPage({ query, onQuery, filters, onFilters }: { query: string; onQuery: (q: string) => void; filters: Filters; onFilters: (f: Filters) => void }) {
-  const { overview, tagFilter, setTagFilter } = useStore();
+  const { overview, admin, offline, tagFilter, setTagFilter } = useStore();
   const load = useLoad(getFleetStatus, 'status');
   const [byName, setByName] = useState(false);
   const [open, setOpen] = useState<{ serverId: string; key: string } | null>(null);
+  const [tagging, setTagging] = useState<MonitorServer | null>(null);
   const [onOpen] = useState(() => (serverId: string, key: string) => setOpen({ serverId, key }));
 
   const servers = overview?.servers ?? [];
@@ -183,12 +187,13 @@ export default function StatusPage({ query, onQuery, filters, onFilters }: { que
               })}<th scope="col">Останній зв’язок</th></tr>
             </thead>
             <tbody>
-              {shown.map(({ row, server }) => <Row key={row.serverId} row={row} server={server} columns={load.data!.columns} several={total.get(server.institution_code)! > 1} onOpen={onOpen} />)}
+              {shown.map(({ row, server }) => <Row key={row.serverId} row={row} server={server} columns={load.data!.columns} several={total.get(server.institution_code)! > 1} onOpen={onOpen} onTags={admin && !offline ? setTagging : undefined} />)}
             </tbody>
           </table>
         </div>
       ))}
       {picked && cell && column && <CellDialog server={picked.server} cell={cell} column={column} onClose={() => setOpen(null)} />}
+      {tagging && <TagsDialog server={tagging} onClose={() => setTagging(null)} />}
     </section>
   );
 }

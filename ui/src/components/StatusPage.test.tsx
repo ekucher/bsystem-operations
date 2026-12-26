@@ -28,15 +28,20 @@ const status: FleetStatus = {
 };
 
 let fail = false;
+let role = 'viewer';
+let saved: unknown = null;
 let calls: string[] = [];
 beforeEach(() => {
   fail = false;
+  role = 'viewer';
+  saved = null;
   calls = [];
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(url);
-    if (url.endsWith('/auth/me')) return json({ username: 'viewer', role: 'viewer' });
+    if (url.endsWith('/auth/me')) return json({ username: role, role });
     if (url === '/api/v1/admin/servers') return json(overview(servers));
+    if (url === '/api/v1/admin/institutions/90000002/tags' && init?.method === 'PUT') { saved = JSON.parse(String(init.body)); return json({ tags: [] }); }
     if (url === '/api/v1/admin/fleet/status') return fail ? json({}, 500) : json(status);
     if (url.startsWith('/api/v1/admin/fleet/nights')) return json(fleetNights(servers.map((s) => s.id)));
     if (url.includes('/admin/notifications')) return json({ notifications: [], nextBefore: null });
@@ -188,6 +193,23 @@ describe('стан серверів', () => {
     await user.click(within(screen.getByRole('navigation')).getByRole('link', { name: 'Стан серверів' }));
     await screen.findByRole('table');
     expect(names()).toEqual(['Клініка «Нива»']);
+  });
+
+  it('тег закладу додає адміністратор просто з таблиці; глядач лише бачить', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<App />);
+    await screen.findByRole('table');
+    expect(screen.getByRole('button', { name: 'Відібрати за тегом Північ' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Теги: / })).not.toBeInTheDocument();
+    unmount();
+    role = 'admin';
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Теги: Клініка «Нива»' }));
+    const dialog = screen.getByRole('dialog', { name: 'Теги закладу' });
+    await user.type(within(dialog).getByRole('combobox'), 'Новий{Enter}');
+    await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(saved).toEqual({ names: ['Новий'] });
   });
 
   it('дані не прийшли — так і сказано, зеленого немає', async () => {

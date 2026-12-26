@@ -67,38 +67,44 @@ function TagInput({ value, onChange }: { value: string[]; onChange: (names: stri
   );
 }
 
-export default function TagsCard({ server, onSaved }: { server: MonitorServer; onSaved: () => void }) {
-  const { admin, offline, refresh, notify } = useStore();
-  const [names, setNames] = useState<string[] | null>(null);
+export function TagsDialog({ server, onSaved, onClose }: { server: MonitorServer; onSaved?: () => void; onClose: () => void }) {
+  const { offline, refresh, notify } = useStore();
+  const [names, setNames] = useState(() => server.tags.map((t) => t.name));
   const [error, setError] = useState('');
   const save = async () => {
     try {
-      await saveTags(server.institution_code, names!);
+      await saveTags(server.institution_code, names);
       await refresh();
-      onSaved();
+      onSaved?.();
       notify('Теги збережено');
-      setNames(null);
+      onClose();
     } catch {
       setError('Не вдалося зберегти: монітор не відповідає.');
     }
   };
   return (
+    <Modal title="Теги закладу" onClose={onClose}>
+      <p><strong>{nameOf(server)}</strong></p>
+      <p className="muted">Тег отримають усі сервери закладу з кодом {server.institution_code}.</p>
+      <TagInput value={names} onChange={setNames} />
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="buttons">
+        <button type="button" className="btn btn-primary" disabled={offline} onClick={() => void save()}>Зберегти</button>
+        <button type="button" className="btn" onClick={onClose}>Скасувати</button>
+      </div>
+    </Modal>
+  );
+}
+
+export default function TagsCard({ server, onSaved }: { server: MonitorServer; onSaved: () => void }) {
+  const { admin, offline } = useStore();
+  const [open, setOpen] = useState(false);
+  return (
     <section className="panel tags-card">
       <h2><IconTag /> Теги закладу</h2>
       {server.tags.length ? <p className="selection-tags">{server.tags.map((t) => <TagChip key={t.id} tag={t} />)}</p> : <p className="muted">Тегів немає.</p>}
-      {admin && <button type="button" className="btn" disabled={offline} onClick={() => { setError(''); setNames(server.tags.map((t) => t.name)); }}><IconEdit />Змінити теги</button>}
-      {names && (
-        <Modal title="Теги закладу" onClose={() => setNames(null)}>
-          <p><strong>{nameOf(server)}</strong></p>
-          <p className="muted">Тег отримають усі сервери закладу з кодом {server.institution_code}.</p>
-          <TagInput value={names} onChange={setNames} />
-          {error && <p role="alert" className="error">{error}</p>}
-          <div className="buttons">
-            <button type="button" className="btn btn-primary" disabled={offline} onClick={() => void save()}>Зберегти</button>
-            <button type="button" className="btn" onClick={() => setNames(null)}>Скасувати</button>
-          </div>
-        </Modal>
-      )}
+      {admin && <button type="button" className="btn" disabled={offline} onClick={() => setOpen(true)}><IconEdit />Змінити теги</button>}
+      {open && <TagsDialog server={server} onSaved={onSaved} onClose={() => setOpen(false)} />}
     </section>
   );
 }

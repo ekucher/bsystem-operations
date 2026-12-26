@@ -14,14 +14,15 @@ export function TagChip({ tag, children }: { tag: Tag; children?: ReactNode }) {
 }
 
 // Теги в рядку огляду: до двох і «ще N». Натискання вмикає відбір.
-export function RowTags({ tags }: { tags: Tag[] }) {
+// pointerOnly — у таблиці Tab не має ставати на кожному тегу: для клавіатури є меню «Теги».
+export function RowTags({ tags, pointerOnly }: { tags: Tag[]; pointerOnly?: boolean }) {
   const { tagFilter, setTagFilter } = useStore();
   if (!tags.length) return null;
   const rest = tags.slice(2);
   return (
     <span className="row-tags">
       {tags.slice(0, 2).map((t) => (
-        <button key={t.id} type="button" className={`tag tag-c${t.color}`} aria-label={`Відібрати за тегом ${t.name}`}
+        <button key={t.id} type="button" tabIndex={pointerOnly ? -1 : undefined} className={`tag tag-c${t.color}`} aria-label={`Відібрати за тегом ${t.name}`}
           onClick={() => setTagFilter({ ...tagFilter, ids: tagFilter.ids.includes(t.id) ? tagFilter.ids : [...tagFilter.ids, t.id] })}>
           <span className="tag-name">{t.name}</span>
         </button>
