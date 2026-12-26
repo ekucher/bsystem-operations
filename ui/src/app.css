@@ -129,8 +129,8 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--accent); width
 .summary-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .updated { display: flex; align-items: center; gap: 12px; color: var(--text-muted); font-size: 13px; }
 .summary-sub { margin: 2px 0 0; }
-.strip { width: 100%; min-width: 0; }
-.strip svg { display: block; }
+.strip-wall { width: 100%; min-width: 0; }
+.strip-wall svg { display: block; }
 .shares { display: flex; gap: 3px; }
 .share { flex-basis: 0; min-width: 32px; display: flex; align-items: center; justify-content: center; border-radius: 4px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .share-bad { background: repeating-linear-gradient(135deg, var(--critical-bg) 0 8px, transparent 8px 12px); border: 2px dashed var(--critical-text); color: var(--critical-text); }

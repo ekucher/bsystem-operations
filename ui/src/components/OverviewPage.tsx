@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { activeAck, byUrgency, matches, nameOf } from '../fleet';
 import { form } from '../fmt';
-import { IconCritical, IconEye, IconSkipped, IconSuccess } from '../icons';
+import { IconCritical, IconEye, IconPlus, IconSkipped, IconSuccess } from '../icons';
 import { periodLabel, periodQuery } from '../period';
 import { matchesPick, pickLabel, type Pick } from '../progress';
+import { go } from '../router';
 import { useStore } from '../store';
 import { isTagFilter, matchesTags, NO_TAGS } from '../tags';
 import type { Group, MonitorServer } from '../types';
@@ -27,7 +28,7 @@ const maintenanceFailed = (s: MonitorServer): boolean => ['ERROR', 'CRITICAL'].i
 const maintenanceStale = (s: MonitorServer): boolean => s.attention.some((a) => a.key === 'stale:maintenance');
 
 export default function OverviewPage({ query, onQuery, filters, onFilters }: { query: string; onQuery: (q: string) => void; filters: Filters; onFilters: (f: Filters) => void }) {
-  const { overview, nights, offline, tagFilter, setTagFilter, period, setPeriod } = useStore();
+  const { overview, nights, offline, admin, tagFilter, setTagFilter, period, setPeriod } = useStore();
   const [okOpen, setOkOpen] = useState(false);
   const [panel, setPanel] = useState(false);
   const loaded = !!overview;
@@ -48,7 +49,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
         <Illustration size={200} />
         <h1>{offline ? 'За останніми даними серверів не було' : 'Підключіть перший сервер'}</h1>
         <p>Після підключення тут буде видно, чи є свіжа копія.</p>
-        <p className="muted">Сервер додає адміністратор.</p>
+        {admin ? <button type="button" className="btn btn-primary" onClick={() => go('#/add')}><IconPlus />Додати сервер</button> : <p className="muted">Сервер додає адміністратор.</p>}
       </section>
     );
   }

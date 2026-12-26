@@ -2,15 +2,22 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { version } from '../package.json';
 import { logout, me, setSessionExpiredHandler } from './api';
 import LoginPage from './components/LoginPage';
-import NotificationsPage from './components/NotificationsPage';
 import OrgPage from './components/OrgPage';
+import AddServerPage from './components/AddServerPage';
+import AlertsPage from './components/AlertsPage';
+import EventsPage from './components/EventsPage';
 import { MonitorLine } from './components/Insights';
 import OverviewPage, { NO_FILTERS } from './components/OverviewPage';
+import RecoveryPage from './components/RecoveryPage';
 import ServerPage from './components/ServerPage';
+import TagsPage from './components/TagsPage';
 import TakeDialog from './components/TakeDialog';
+import UpgradePage from './components/UpgradePage';
 import UserMenu from './components/UserMenu';
+import WallScreen from './components/WallScreen';
+import { getNotifications } from './api';
 import { time } from './fmt';
-import { IconBell, IconOverview, IconRack, IconSearch } from './icons';
+import { IconBell, IconList, IconOverview, IconPlus, IconRack, IconSearch } from './icons';
 import { NIGHT, readPeriod, writePeriod, type Period } from './period';
 import { go, useRoute } from './router';
 import { StoreContext, type Store } from './store';
@@ -62,7 +69,8 @@ function useAddressState() {
   const [tagFilter, setTagState] = useState<TagFilter>(() => readTagFilter(window.location.hash) ?? NO_TAGS);
   const current = useRef({ period, tagFilter });
   current.current = { period, tagFilter };
-  const onOverview = () => /^(#\/?)?(\?.*)?$/.test(window.location.hash);
+  // Огляд, події й екран на стіну ділять той самий відбір в адресі.
+  const onOverview = () => /^(#\/?|#\/events|#\/wall|#\/upgrade)?(\?.*)?$/.test(window.location.hash);
   const write = (next: string) => {
     if (next !== (window.location.hash || '#/')) window.history.replaceState(null, '', next);
   };
@@ -118,6 +126,15 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  // Лічильник на вкладці: серед 50 останніх повідомлень.
+  const [undelivered, setUndelivered] = useState(0);
+  useEffect(() => {
+    getNotifications('limit=50').then(
+      ({ notifications }) => setUndelivered(notifications.filter((n) => n.status === 'failed' || n.status === 'partial').length),
+      () => undefined,
+    );
+  }, [updatedAt]);
+
   // «/» — пошук.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -136,9 +153,21 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
     openTake: (...list) => setTaken(list),
     notify: setToast,
   };
-  const nav = (hash: string, label: string, icon: ReactNode, active: boolean) => (
-    <a href={hash} aria-current={active ? 'page' : undefined}>{icon}{label}</a>
+  const nav = (hash: string, label: string, icon: ReactNode, active: boolean, badge?: number) => (
+    <a href={hash} aria-current={active ? 'page' : undefined}>
+      {icon}
+      {label}
+      {!!badge && <span className="badge">{badge}<span className="visually-hidden"> не доставлено</span></span>}
+    </a>
   );
+
+  if (route.name === 'wall') {
+    return (
+      <StoreContext.Provider value={store}>
+        <WallScreen version={version} />
+      </StoreContext.Provider>
+    );
+  }
 
   return (
     <StoreContext.Provider value={store}>
@@ -147,8 +176,9 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
         <div className="top-inner">
           <a className="brand" href="#/" aria-label="BRAVO Монітор, на огляд"><IconRack /> <span>BRAVO<span className="brand-more"> Монітор</span></span></a>
           <nav aria-label="Розділи">
-            {nav('#/', 'Огляд', <IconOverview />, route.name !== 'alerts')}
-            {admin && nav('#/alerts', 'Сповіщення', <IconBell />, route.name === 'alerts')}
+            {nav('#/', 'Огляд', <IconOverview />, route.name === 'overview' || route.name === 'server')}
+            {nav('#/events', 'Події', <IconList />, route.name === 'events')}
+            {nav('#/alerts', 'Сповіщення', <IconBell />, route.name === 'alerts', undelivered)}
           </nav>
           <div className="search">
             <IconSearch />
@@ -160,6 +190,7 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
               }} />
           </div>
           <button type="button" className="top-btn search-toggle" aria-expanded={searchOpen} aria-label="Пошук" onClick={() => { setSearchOpen(!searchOpen); requestAnimationFrame(() => search.current?.focus()); }}><IconSearch /></button>
+          {admin && <a className="top-btn add-btn" href="#/add"><IconPlus /> <span>Додати сервер</span></a>}
           <UserMenu user={user} theme={theme} onToggleTheme={onToggleTheme} onLogout={onLogout} />
         </div>
       </header>
@@ -173,7 +204,12 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
         {route.name === 'overview' && !overview && !offline && <div className="skeleton" role="status" aria-label="Завантаження"><i /><i /><i /><i /><i /></div>}
         {route.name === 'overview' && !overview && offline && <div className="empty"><h1>Дані не завантажено</h1><p>Монітор не відповідає.</p></div>}
         {route.name === 'overview' && <OverviewPage query={query} onQuery={setQuery} filters={filters} onFilters={setFilters} />}
-        {route.name === 'alerts' && admin && <NotificationsPage onBack={() => go('#/')} />}
+        {route.name === 'events' && <EventsPage />}
+        {route.name === 'alerts' && <AlertsPage />}
+        {route.name === 'add' && <AddServerPage key={route.serverId ?? ''} serverId={route.serverId} />}
+        {route.name === 'tags' && <TagsPage />}
+        {route.name === 'upgrade' && <UpgradePage />}
+        {route.name === 'recovery' && <RecoveryPage key={route.id} id={route.id} />}
         {route.name === 'server' && <ServerPage key={route.id} id={route.id} tab={route.tab} />}
         {route.name === 'org' && <OrgPage key={route.code} code={route.code} />}
         <MonitorLine version={version} />

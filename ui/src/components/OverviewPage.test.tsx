@@ -20,6 +20,7 @@ function install(data: Overview, role = 'admin', override: Answer = () => undefi
     const url = String(input);
     const own = override(url, init);
     if (own) return own;
+    if (url.includes('/admin/notifications')) return json({ notifications: [], nextBefore: null });
     if (url.endsWith('/auth/me')) return json({ username: role, role });
     if (url === '/api/v1/admin/servers') return json(data);
     if (url.startsWith('/api/v1/admin/fleet/nights')) return json(fleetNights(data.servers.map((s) => s.id), 'OF'));

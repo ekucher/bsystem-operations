@@ -6,7 +6,7 @@ import { useStore } from '../store';
 import type { MonitorServer } from '../types';
 import { Illustration } from './marks';
 
-function answerText(total: number, fresh: number): string {
+export function answerText(total: number, fresh: number): string {
   if (total === 0) return 'Свіжих копій поки немає';
   if (fresh === total) {
     return total === 1 ? 'Свіжа копія є на єдиному сервері' : `Свіжа копія є на всіх ${total} ${form(total, 'сервері', 'серверах', 'серверах')}`;

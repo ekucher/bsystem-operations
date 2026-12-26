@@ -1,0 +1,103 @@
+import { useState, type FormEvent } from 'react';
+import { ApiError, deleteTag, mergeTag, updateTag } from '../api';
+import { plural } from '../fmt';
+import { IconTag } from '../icons';
+import { useStore } from '../store';
+import { TAG_LIMIT } from '../tags';
+import type { Overview } from '../types';
+import Modal from './Modal';
+import { TagChip } from './Tags';
+
+export const TAG_COLORS = ['синій', 'блакитний', 'індиговий', 'фіолетовий', 'сливовий', 'графітовий'];
+type Tag = Overview['tags'][number];
+type Confirm = { kind: 'delete'; tag: Tag } | { kind: 'merge'; tag: Tag; into: Tag };
+const institutions = (n: number): string => plural(n, 'заклад', 'заклади', 'закладів');
+
+function TagLine({ tag, ask }: { tag: Tag; ask: (c: Confirm) => void }) {
+  const { overview, offline, refresh, notify } = useStore();
+  const [name, setName] = useState(tag.name);
+  const [into, setInto] = useState('');
+  const [error, setError] = useState('');
+  const others = overview!.tags.filter((t) => t.id !== tag.id);
+  const save = async (change: { name?: string; color?: number }) => {
+    setError('');
+    try {
+      await updateTag(tag.id, change);
+      await refresh();
+      notify('Тег збережено');
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.message === 'tag_exists') {
+        // Пропонуємо об'єднати з тегом, що вже має таку назву.
+        const same = others.find((t) => t.name.toLocaleLowerCase('uk') === change.name?.toLocaleLowerCase('uk'));
+        if (same) setInto(same.id);
+        setError('Тег із такою назвою вже є: їх можна об’єднати.');
+      } else {
+        setError('Не вдалося зберегти: монітор не відповідає.');
+      }
+    }
+  };
+  const rename = (e: FormEvent) => { e.preventDefault(); if (name.trim()) void save({ name: name.trim() }); };
+  return (
+    <li>
+      <div className="tag-line-head"><TagChip tag={tag} /><span className="muted">{institutions(tag.institutions)}</span></div>
+      <form className="tag-line-form" onSubmit={rename}>
+        <input aria-label={`Нова назва тегу ${tag.name}`} maxLength={TAG_LIMIT} value={name} onChange={(e) => setName(e.target.value)} />
+        <button type="submit" className="btn" disabled={offline || !name.trim() || name.trim() === tag.name}>Перейменувати</button>
+        <select aria-label={`Колір тегу ${tag.name}`} value={tag.color} disabled={offline} onChange={(e) => void save({ color: Number(e.target.value) })}>
+          {TAG_COLORS.map((c, i) => <option key={c} value={i}>{c}</option>)}
+        </select>
+        <select aria-label={`Об’єднати тег ${tag.name} з`} value={into} disabled={offline} onChange={(e) => setInto(e.target.value)}>
+          <option value="">об’єднати з…</option>
+          {others.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+        <button type="button" className="btn" disabled={offline || !others.some((t) => t.id === into)} onClick={() => ask({ kind: 'merge', tag, into: others.find((t) => t.id === into)! })}>Об’єднати</button>
+        <button type="button" className="btn btn-danger" disabled={offline} onClick={() => ask({ kind: 'delete', tag })}>Видалити</button>
+      </form>
+      {error && <p role="alert" className="error">{error}</p>}
+    </li>
+  );
+}
+
+export default function TagsPage() {
+  const { overview, admin, refresh, notify } = useStore();
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  if (!overview) return null;
+  if (!admin) return <div className="empty"><h1>Теги</h1><p>Тегами керує адміністратор.</p></div>;
+  const run = async () => {
+    const c = confirm!;
+    setConfirm(null);
+    try {
+      if (c.kind === 'delete') await deleteTag(c.tag.id);
+      else await mergeTag(c.tag.id, c.into.id);
+      notify(c.kind === 'delete' ? 'Тег видалено' : 'Теги об’єднано');
+    } catch {
+      notify('Не вдалося: монітор не відповідає.');
+    }
+    await refresh();
+  };
+  return (
+    <section>
+      <h1><IconTag /> Керувати тегами</h1>
+      {overview.tags.length === 0 ? (
+        <div className="empty"><p>Тегів ще немає. Додайте перший на сторінці сервера.</p></div>
+      ) : (
+        <ul className="panel flush tag-lines">
+          {overview.tags.map((t) => <TagLine key={`${t.id}-${t.name}`} tag={t} ask={setConfirm} />)}
+        </ul>
+      )}
+      {confirm && (
+        <Modal title={confirm.kind === 'delete' ? 'Видалити тег?' : 'Об’єднати теги?'} onClose={() => setConfirm(null)}>
+          <p>
+            {confirm.kind === 'delete'
+              ? `Тег «${confirm.tag.name}» мають ${institutions(confirm.tag.institutions)}. Заклади лишаться, тег із них зникне.`
+              : `Тег «${confirm.tag.name}» (${institutions(confirm.tag.institutions)}) стане тегом «${confirm.into.name}». Скасувати це не можна.`}
+          </p>
+          <div className="buttons">
+            <button type="button" className={confirm.kind === 'delete' ? 'btn btn-danger' : 'btn btn-primary'} onClick={() => void run()}>{confirm.kind === 'delete' ? 'Видалити' : 'Об’єднати'}</button>
+            <button type="button" className="btn" data-autofocus onClick={() => setConfirm(null)}>Скасувати</button>
+          </div>
+        </Modal>
+      )}
+    </section>
+  );
+}

@@ -45,6 +45,9 @@ beforeEach(() => {
     if (url.endsWith('/auth/me')) {
       return json({ username: 'u', role });
     }
+    if (url.includes('/admin/notifications')) {
+      return json({ notifications: [], nextBefore: null });
+    }
     if (url.includes('/fleet/nights')) {
       return json(fleetNights(['a']));
     }

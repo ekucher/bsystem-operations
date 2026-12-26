@@ -32,6 +32,9 @@ function installFetchMock(state: MockState): void {
         state.loggedIn = false;
         return new Response(null, { status: 204 });
       }
+      if (url.startsWith('/api/v1/admin/notifications')) {
+        return jsonResponse({ notifications: [], nextBefore: null });
+      }
       if (url === '/api/v1/admin/servers') {
         return jsonResponse(overview([server()]));
       }
@@ -138,6 +141,9 @@ describe('App', () => {
         }
         if (url.startsWith('/api/v1/admin/fleet/nights')) {
           return jsonResponse(fleetNights([SERVER_ID]));
+        }
+        if (url.startsWith('/api/v1/admin/notifications')) {
+          return jsonResponse({ notifications: [], nextBefore: null });
         }
         calls += 1;
         return calls > 1 ? jsonResponse({ error: 'unauthorized' }, 401) : jsonResponse(overview([server()]));

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { IconBell, IconLogout, IconMenu, IconMoon, IconSun, IconUser } from '../icons';
+import { IconBell, IconList, IconLogout, IconMenu, IconMonitor, IconMoon, IconPlus, IconRefresh, IconSun, IconTag, IconUser } from '../icons';
 import type { AuthUser } from '../types';
 import type { Theme } from '../useTheme';
 import ThemeToggle from './ThemeToggle';
@@ -22,7 +22,12 @@ export default function UserMenu({ user, theme, onToggleTheme, onLogout }: { use
         <summary className="top-btn" aria-label="Меню"><span className="user-name"><IconUser /> {user.username} ▾</span><span className="user-icon"><IconMenu /></span></summary>
         <div className="menu-list" onClick={close}>
           <span className="muted">{user.username} ({user.role === 'admin' ? 'адміністратор' : 'лише перегляд'})</span>
-          {user.role === 'admin' && <a className="only-phone" href="#/alerts"><IconBell />Сповіщення</a>}
+          <a className="only-phone" href="#/events"><IconList />Події</a>
+          <a className="only-phone" href="#/alerts"><IconBell />Сповіщення</a>
+          {user.role === 'admin' && <a className="only-phone" href="#/add"><IconPlus />Додати сервер</a>}
+          {user.role === 'admin' && <a href="#/tags"><IconTag />Керувати тегами</a>}
+          <a href="#/upgrade"><IconRefresh />Оновлення версій</a>
+          <a href="#/wall"><IconMonitor />Настінний екран</a>
           <button type="button" className="only-phone" onClick={onToggleTheme}>{theme === 'dark' ? <IconSun /> : <IconMoon />}{theme === 'dark' ? 'Світла тема' : 'Темна тема'}</button>
           <button type="button" onClick={onLogout}><IconLogout />Вийти</button>
         </div>

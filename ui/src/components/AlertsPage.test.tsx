@@ -41,6 +41,7 @@ beforeEach(() => {
       if (init?.method === 'PUT') telegramOn = (JSON.parse(String(init.body)) as { enabled: boolean }).enabled;
       return json(state());
     }
+    if (url.includes('/admin/notifications')) return json({ notifications: [], nextBefore: null });
     return json(url.includes('/fleet/nights') ? fleetNights([]) : overview([]));
   }));
 });
@@ -100,7 +101,7 @@ it.each([
 
 it('показує, що після запуску ще нічого не надсилалося', async () => {
   const row = await openPage();
-  expect(row.getByText(/Після запуску dashboard ще не надсилалося/)).toBeInTheDocument();
+  expect(row.getByText(/Після запуску монітора ще не надсилалося/)).toBeInTheDocument();
   expect(within(screen.getByRole('group', { name: 'Slack' })).queryByText(/ще не надсилалося/)).toBeNull();
 });
 
