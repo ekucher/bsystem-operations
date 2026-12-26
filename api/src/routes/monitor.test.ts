@@ -82,6 +82,21 @@ describe('огляд', () => {
     expect(JSON.stringify(server)).not.toMatch(/hash/);
   });
 
+  it('неповна копія, передана на SFTP, не оновлює дати останньої переданої копії', async () => {
+    const { add, backup, healthy, overview } = await setup();
+    const id = add();
+    healthy(id);
+    const SMB_OK = stage('Копіювання архівів на NAS/SMB', 'OK');
+    backup(id, '20260112_230000', '2026-01-12T22:00:00.000Z', [...LOCAL, SFTP_OK, SMB_OK]);
+    backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, stage('Архівація BLOG', 'ERROR', 'файл зайнято'), SFTP_OK, SMB_OK],
+      { status: 'INCOMPLETE', exitCode: 40, publishedComponentCount: 2 });
+    const { servers: [server] } = await overview();
+    expect(server.copies).toMatchObject({
+      localOkAt: '2026-01-12T22:00:00.000Z', fresh: false,
+      sftp: { at: '2026-01-12T22:00:00.000Z' }, smb: { at: '2026-01-12T22:00:00.000Z' },
+    });
+  });
+
   it('30+ годин збоїв SFTP не роблять копію простроченою; поле 1.0 лишається яким було', async () => {
     const { add, backup, healthy, overview } = await setup();
     const id = add();
