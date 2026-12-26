@@ -2,7 +2,7 @@ import { memo, useState, type ComponentType, type KeyboardEvent } from 'react';
 import { getFleetStatus } from '../api';
 import { matches, matchesInstitution, nameOf } from '../fleet';
 import { age, stamp } from '../fmt';
-import { IconArchive, IconBaseRepair, IconCloudUp, IconDisk, IconFiles, IconFolder, IconGear, IconLog, IconNumber, IconRuler, IconSignal, IconTag } from '../icons';
+import { IconArchive, IconBaseRepair, IconCloudUp, IconDisk, IconFiles, IconFolder, IconGear, IconLog, IconNumber, IconRuler, IconServer, IconSignal, IconTag } from '../icons';
 import { useStore } from '../store';
 import { matchesTags, NO_TAGS } from '../tags';
 import type { FleetStatus, MonitorServer, ServerStatusRow, StatusCell, StatusState } from '../types';
@@ -54,6 +54,7 @@ const Row = memo(function Row({ server, row, columns, several, onOpen, onTags }:
     <tr>
       <th scope="row">
         <span className="status-name">
+          <IconServer className="icon status-server" />
           <span className="status-who">
             <a href={`#/server/${server.id}`} data-row={server.id} title={`${nameOf(server)} · ${server.institution_code} · ${server.hostname}`}>{nameOf(server)}</a>
             <Code server={server} />

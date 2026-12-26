@@ -1,4 +1,4 @@
-import { IconArchive, IconClock, IconCloudUp, IconDisk, IconFlask, IconGear, IconNoNetwork, IconPaw, IconPulse, IconWarning, IconWrench, TierIcon, type IconTier } from '../icons';
+import { IconArchive, IconClock, IconCloudUp, IconDisk, IconGear, IconNoNetwork, IconPulse, IconServer, IconWarning, IconWrench, TierIcon, type IconTier } from '../icons';
 import type { AttentionReason, MonitorServer } from '../types';
 
 // Ключів не розбираємо: значок вибирає лише частина до двокрапки, невідома — загальний.
@@ -21,17 +21,17 @@ const STATE: Record<string, [IconTier, string]> = {
   revoked: ['skipped', 'відкликано'],
 };
 
-// Головний акцент рядка: тип продукту в круглій плашці, стан — мала позначка на куті.
+// Головний акцент рядка: сервер у круглій плашці, стан — мала позначка на куті.
 export function ProductMark({ server }: { server: MonitorServer }) {
   const { group } = server;
   const state = server.status === 'pending' ? 'pending' : group;
   const [tier, text] = STATE[state];
-  const lims = server.product_type === 'LIMS';
+  const product = server.product_type === 'LIMS' ? 'LIMS' : 'VetOffice';
   return (
-    <span className={`mark mark-${state}`}>
-      {lims ? <IconFlask /> : <IconPaw />}
+    <span className={`mark mark-${state}`} title={`Сервер ${product}: ${text}`}>
+      <IconServer />
       <span className="mark-badge"><TierIcon tier={tier} /></span>
-      <span className="visually-hidden">{lims ? 'LIMS' : 'VetOffice'}, {text}</span>
+      <span className="visually-hidden">Сервер {product}, {text}</span>
     </span>
   );
 }
