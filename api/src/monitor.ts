@@ -16,6 +16,7 @@ import type {
   FleetNightsView,
   FleetSummary,
   Group,
+  MaintenanceSummary,
   NightCell,
   RecoveryView,
   Since,
@@ -25,7 +26,7 @@ import { NightStore, type BackupNightRow, type CopyTotals } from './nightStore.j
 import { isCompleteCopy, isFailedCopy, isSkippedRun, summarizeBackup, type BackupRun } from './nightSummary.js';
 import { toPublicServer, type OperationsRepository, type PublicServer, type ServerRow } from './repository.js';
 import { NIGHTS_LIMIT, type AcknowledgementRequest, type EventPageQuery, type FleetEventsQuery, type PeriodQuery } from './schemas.js';
-import { periodRange, ServerActivity, type TimeRange } from './serverActivity.js';
+import { periodRange, ServerActivity, summarizeMaintenance, type TimeRange } from './serverActivity.js';
 import {
   connectionState,
   groupLatestEventsByServer,
@@ -67,6 +68,7 @@ export interface MonitoredServer extends PublicServer {
   acknowledgement: AcknowledgementView | null;
   copies: CopiesView;
   failedNightsInRow: number;
+  maintenance: MaintenanceSummary | null;
   contact: ContactView | null;
   tags: TagView[];
   // Диски, Windows, IP, конфігурація, розклад: BRAVO-Toolkit їх ще не надсилає.
@@ -258,6 +260,7 @@ export class Monitor {
           ...places(nights, total, lastRun),
         },
         failedNightsInRow,
+        maintenance: state.maintenance ? summarizeMaintenance(state.maintenance) : null,
         contact: contacts.get(server.institution_code) ?? null,
         tags: tags.get(server.institution_code) ?? [],
         passport: null,
@@ -318,14 +321,14 @@ export class Monitor {
     const period = resolvePeriod(query, now, this.config.eventRetentionDays);
     const backups = new Map(this.nights.backupNights(server.id, period.from, period.to).map((row) => [row.night, row]));
     const streams = new Map(
-      this.nights.streamNights(server.id, period.from, period.to).map(({ night, stream, outcome }) => [`${night} ${stream}`, outcome]),
+      this.nights.streamNights(server.id, period.from, period.to).map(({ night, stream, ...result }) => [`${night} ${stream}`, result]),
     );
     const first = server.approved_at === null ? '9' : firstExpectedNight(server.approved_at);
     const nights = nightsOf(period.from, period.to).flatMap((night): NightCell[] => {
       const row = backups.get(night);
-      const maintenance = streams.get(`${night} maintenance`) ?? null;
-      const health = streams.get(`${night} health`) ?? null;
-      if (!row && night < first && maintenance === null && health === null) {
+      const maintenance = streams.get(`${night} maintenance`);
+      const health = streams.get(`${night} health`);
+      if (!row && night < first && !maintenance && !health) {
         return [];
       }
       return [
@@ -342,8 +345,9 @@ export class Monitor {
           reason: row?.reason ?? null,
           sftp: row?.sftp ?? 'unknown',
           smb: row?.smb ?? 'unknown',
-          maintenance,
-          health,
+          maintenance: maintenance?.outcome ?? null,
+          maintenanceDurationMs: maintenance?.duration_ms ?? null,
+          health: health?.outcome ?? null,
         },
       ];
     });

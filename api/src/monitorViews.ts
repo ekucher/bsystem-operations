@@ -85,7 +85,16 @@ export interface NightCell {
   sftp: CopyState;
   smb: CopyState;
   maintenance: RunOutcome | null;
+  maintenanceDurationMs: number | null;
   health: RunOutcome | null;
+}
+
+// Останнє обслуговування, крім пропущених запусків; null у часі — невідомо.
+export interface MaintenanceSummary {
+  outcome: RunOutcome;
+  startedAt: string | null;
+  finishedAt: string;
+  durationMs: number | null;
 }
 
 export interface StageView {

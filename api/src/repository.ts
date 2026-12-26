@@ -163,6 +163,7 @@ export class OperationsRepository {
     private readonly db: Db,
     private readonly keyIssueWindowMs: number = KEY_ISSUE_WINDOW_MS,
     private readonly signalGapMs: number = 2 * 60 * 60 * 1000,
+    private readonly eventRetentionDays: number = 90,
   ) {}
 
   private keyIssueUntil(now: string): string {
@@ -437,7 +438,10 @@ export class OperationsRepository {
       }
       return result;
     });
-    return run();
+    const result = run();
+    // Прострочений ключ зник без жодного сигналу від сервера.
+    this.afterReport(input.id, input.now);
+    return result;
   }
 
   // ===== D4: admin action audit trail =====
@@ -555,7 +559,7 @@ export class OperationsRepository {
           )
           .run(at, input.serverId, at);
       }
-      this.nightWriter ??= new NightWriter(this.db);
+      this.nightWriter ??= new NightWriter(this.db, this.eventRetentionDays);
       this.nightWriter.record(
         { id: Number(lastInsertRowid), serverId: input.serverId, stream, severity: input.severity, payload, at },
         input.now,

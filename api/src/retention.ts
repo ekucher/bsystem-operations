@@ -10,12 +10,20 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 // Добові підсумки переживають події, з яких їх складено.
 export function scheduleNightCleanup(nights: NightStore, writer: NightWriter): NodeJS.Timeout {
+  let minute = 0;
   const run = (): void => {
+    // Щохвилини — чергова частина ночей, підсумок яких не вдався; щогодини —
+    // повтор тих, де не вдався і перерахунок, та прибирання.
+    const hourly = minute % 60 === 0;
+    minute += 1;
     try {
-      const recounted = writer.recount(new Date().toISOString());
+      const recounted = writer.recount(new Date().toISOString(), { retryFailed: hourly });
       if (recounted > 0) {
         // eslint-disable-next-line no-console
         console.log(`nights: recounted ${recounted} night(s) after a failed summary`);
+      }
+      if (!hourly) {
+        return;
       }
       const deleted = nights.deleteOlderThan(addDays(latestNight(new Date()), 1 - NIGHTS_LIMIT));
       if (deleted > 0) {
@@ -28,8 +36,7 @@ export function scheduleNightCleanup(nights: NightStore, writer: NightWriter): N
     }
   };
   run();
-  // Щогодини: ніч, підсумок якої не вдався, доти показано без даних.
-  return setInterval(run, ONE_DAY_MS / 24);
+  return setInterval(run, 60_000);
 }
 
 // Grilling Q15: keep 90 days of event history. Runs once at startup (so a

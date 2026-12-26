@@ -54,6 +54,7 @@ export function buildTestApp(
     db,
     config.enrollmentKeyWindowHours * 3_600_000,
     config.heartbeatExpectedIntervalMinutes * config.heartbeatMissedThreshold * 60_000,
+    config.eventRetentionDays,
   );
   const monitor = new MonitorState();
   return {

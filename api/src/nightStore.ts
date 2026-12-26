@@ -1,6 +1,6 @@
 import type { Db } from './db.js';
 import { eventTime, type EventStream } from './eventStream.js';
-import { DAY_MS, nightOf, nightStartMs } from './kyivTime.js';
+import { DAY_MS, nightOf, nightStartMs, oldestDetailedNight } from './kyivTime.js';
 import type { CopyState, RunOutcome } from './monitorViews.js';
 import { isCompleteCopy, summarizeBackup, summarizeStreamNight, type BackupRun } from './nightSummary.js';
 
@@ -77,7 +77,10 @@ export class NightWriter {
   private readonly upsertBackup;
   private readonly upsertStream;
 
-  constructor(private readonly db: Db) {
+  constructor(
+    private readonly db: Db,
+    private readonly eventRetentionDays = 90,
+  ) {
     this.selectBackup = db.prepare('SELECT * FROM backup_nights WHERE server_id = ? AND night = ?');
     this.upsertBackup = db.prepare(
       `INSERT OR REPLACE INTO backup_nights
@@ -87,8 +90,9 @@ export class NightWriter {
           @published_count, @enabled_count, @reason, @attempts, @updated_at)`,
     );
     this.upsertStream = db.prepare(
-      `INSERT INTO stream_nights (server_id, night, stream, outcome, at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (server_id, night, stream) DO UPDATE SET outcome = excluded.outcome, at = excluded.at
+      `INSERT INTO stream_nights (server_id, night, stream, outcome, at, duration_ms) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (server_id, night, stream)
+       DO UPDATE SET outcome = excluded.outcome, at = excluded.at, duration_ms = excluded.duration_ms
        WHERE excluded.at >= stream_nights.at`,
     );
   }
@@ -103,6 +107,11 @@ export class NightWriter {
       // eslint-disable-next-line no-console
       console.error(`nights: summary failed, server=${event.serverId} event=${event.id}: ${err instanceof Error ? err.message : 'unknown error'}`);
       const night = nightOfEvent(event);
+      if (night < oldestDetailedNight(new Date(now), this.eventRetentionDays)) {
+        // Подій тієї ночі вже немає: з чого її перерахувати, невідомо, а
+        // збережений підсумок відновити було б нічим.
+        return;
+      }
       for (const table of ['backup_nights', 'stream_nights']) {
         this.db.prepare(`DELETE FROM ${table} WHERE server_id = ? AND night = ?`).run(event.serverId, night);
       }
@@ -110,10 +119,14 @@ export class NightWriter {
     }
   }
 
-  // Ночі, підсумок яких не вдався, — заново з подій. Викликається під час
-  // запуску й раз на добу.
-  recount(now: string): number {
-    const pending = this.db.prepare('SELECT server_id, night FROM night_recounts').all() as { server_id: string; night: string }[];
+  // Ночі, підсумок яких не вдався, — заново з подій, щонайбільше limit за раз:
+  // API тим часом стоїть. Ті, що не вдалися й тут, — лише з retryFailed і
+  // після решти, щоб не займали чергу.
+  recount(now: string, { limit = 50, retryFailed = true } = {}): number {
+    this.db.prepare('DELETE FROM night_recounts WHERE night < ?').run(oldestDetailedNight(new Date(now), this.eventRetentionDays));
+    const pending = this.db
+      .prepare(`SELECT server_id, night FROM night_recounts ${retryFailed ? '' : 'WHERE attempts = 0'} ORDER BY attempts, night DESC LIMIT ?`)
+      .all(limit) as { server_id: string; night: string }[];
     let done = 0;
     for (const { server_id: serverId, night } of pending) {
       try {
@@ -140,6 +153,7 @@ export class NightWriter {
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error(`nights: recount failed, server=${serverId} night=${night}: ${err instanceof Error ? err.message : 'unknown error'}`);
+        this.db.prepare('UPDATE night_recounts SET attempts = attempts + 1 WHERE server_id = ? AND night = ?').run(serverId, night);
       }
     }
     return done;
@@ -150,7 +164,7 @@ export class NightWriter {
     if (event.stream === 'maintenance' || event.stream === 'health') {
       const result = summarizeStreamNight(event);
       if (result && (only === null || result.night === only)) {
-        this.upsertStream.run(event.serverId, result.night, event.stream, result.outcome, event.at);
+        this.upsertStream.run(event.serverId, result.night, event.stream, result.outcome, event.at, result.durationMs);
       }
       return;
     }
@@ -252,10 +266,14 @@ export class NightStore {
     return row.night;
   }
 
-  streamNights(serverId: string, from: string, to: string): { night: string; stream: string; outcome: RunOutcome }[] {
+  streamNights(
+    serverId: string,
+    from: string,
+    to: string,
+  ): { night: string; stream: string; outcome: RunOutcome; duration_ms: number | null }[] {
     return this.db
-      .prepare('SELECT night, stream, outcome FROM stream_nights WHERE server_id = ? AND night BETWEEN ? AND ?')
-      .all(serverId, from, to) as { night: string; stream: string; outcome: RunOutcome }[];
+      .prepare('SELECT night, stream, outcome, duration_ms FROM stream_nights WHERE server_id = ? AND night BETWEEN ? AND ?')
+      .all(serverId, from, to) as { night: string; stream: string; outcome: RunOutcome; duration_ms: number | null }[];
   }
 
   // Масивами, а не об'єктами: за 400 ночей рядків десятки тисяч.
@@ -287,6 +305,16 @@ export class NightStore {
       worst: number;
       settled: number;
     }[];
+  }
+
+  fleetStreamNights(serverIds: string[], from: string, to: string): IterableIterator<[string, 'maintenance' | 'health', string]> {
+    return this.db
+      .prepare(
+        `SELECT n.server_id, n.stream, n.night FROM json_each(?) AS wanted CROSS JOIN stream_nights n
+         WHERE n.server_id = wanted.value AND n.night BETWEEN ? AND ?`,
+      )
+      .raw()
+      .iterate(JSON.stringify(serverIds), from, to) as IterableIterator<[string, 'maintenance' | 'health', string]>;
   }
 
   deleteOlderThan(night: string): number {

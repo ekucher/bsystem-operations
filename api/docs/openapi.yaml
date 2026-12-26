@@ -203,7 +203,7 @@ components:
         color: { type: integer, minimum: 0, maximum: 5 }
     NightCell:
       type: object
-      required: [night, state, startedAt, finishedAt, durationMs, generationId, published, enabled, attempts, reason, sftp, smb, maintenance, health]
+      required: [night, state, startedAt, finishedAt, durationMs, generationId, published, enabled, attempts, reason, sftp, smb, maintenance, maintenanceDurationMs, health]
       properties:
         night: { type: string, format: date }
         state: { type: string, enum: [ok, warning, local_only, partial, failed, nodata, pending] }
@@ -218,6 +218,7 @@ components:
         sftp: { $ref: '#/components/schemas/CopyState' }
         smb: { $ref: '#/components/schemas/CopyState' }
         maintenance: { type: string, nullable: true, enum: [ok, warning, error, null] }
+        maintenanceDurationMs: { type: integer, nullable: true }
         health: { type: string, nullable: true, enum: [ok, warning, error, null] }
     MonitorEvent:
       type: object
@@ -854,7 +855,8 @@ paths:
         серверів, підключених через /enroll); registered_by_code — ключ
         міняють новим кодом, а не reissue. Монітор 1.1 додає до кожного
         сервера attention, group, since, acknowledgement, copies, contact,
-        tags, failedNightsInRow, passport (поки завжди null), а до
+        tags, failedNightsInRow, maintenance (останнє обслуговування:
+        outcome, startedAt, finishedAt, durationMs), passport (поки завжди null), а до
         відповіді — summary й tags (docs/monitor-1.1-api.md). Доступно
         admin і viewer.
       security:
@@ -1133,7 +1135,7 @@ paths:
   /admin/servers/{serverId}/runs:
     get:
       summary: >
-        Фактичні запуски завдань за період, з подій. План невідомий (plan null).
+        Фактичні запуски завдань за період, з подій, від найновішого. План невідомий (plan null).
       security:
         - sessionCookie: []
       parameters:

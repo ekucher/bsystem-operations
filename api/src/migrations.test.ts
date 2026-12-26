@@ -410,7 +410,7 @@ describe('міграція 18', () => {
       ['2026-01-12', 'ok', 2],
       ['2026-01-13', 'ok', 1],
     ]);
-    expect(store.streamNights('s1', '2026-01-01', '2026-02-01')).toEqual([{ night: '2026-01-13', stream: 'maintenance', outcome: 'error' }]);
+    expect(store.streamNights('s1', '2026-01-01', '2026-02-01')).toEqual([{ night: '2026-01-13', stream: 'maintenance', outcome: 'error', duration_ms: null }]);
     const repository = new OperationsRepository(db);
     expect(repository.listAdminActions('s1')).toMatchObject([{ id: 1, action: 'approve', reason: 'перше', institution_code: null }]);
     repository.recordAdminAction({ action: 'contact_update', institutionCode: '90000001', adminUserId: 'u1', now: START });

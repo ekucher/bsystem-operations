@@ -37,12 +37,13 @@ const repository = new OperationsRepository(
   db,
   config.enrollmentKeyWindowHours * 3_600_000,
   config.heartbeatExpectedIntervalMinutes * config.heartbeatMissedThreshold * 60_000,
+  config.eventRetentionDays,
 );
 const monitor = new MonitorState();
 const app = createApp(repository, config, db, monitor);
 
 const retentionTimer = scheduleRetentionCleanup(repository, config.eventRetentionDays);
-const nightTimer = scheduleNightCleanup(new NightStore(db), new NightWriter(db));
+const nightTimer = scheduleNightCleanup(new NightStore(db), new NightWriter(db, config.eventRetentionDays));
 const notifications = new NotificationStore(db);
 const notificationTimer = scheduleNotificationCleanup(notifications, config);
 const notificationWorker = new NotificationWorker(notifications, repository, config, monitor);

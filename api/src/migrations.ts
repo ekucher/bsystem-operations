@@ -499,6 +499,7 @@ export const MIGRATIONS: Migration[] = [
           stream TEXT NOT NULL CHECK (stream IN ('maintenance', 'health')),
           outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'warning', 'error')),
           at TEXT NOT NULL,
+          duration_ms INTEGER,
           PRIMARY KEY (server_id, night, stream)
         ) WITHOUT ROWID;
         CREATE INDEX idx_stream_nights_night ON stream_nights (night, server_id, stream, outcome);
@@ -507,6 +508,7 @@ export const MIGRATIONS: Migration[] = [
         CREATE TABLE night_recounts (
           server_id TEXT NOT NULL REFERENCES servers(id),
           night TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (server_id, night)
         ) WITHOUT ROWID;
 
@@ -568,7 +570,8 @@ export const MIGRATIONS: Migration[] = [
           ON events (server_id, COALESCE(occurred_at, created_at) DESC, id DESC, stream, severity);
       `);
 
-      const writer = new NightWriter(db);
+      // Тут проходять усі збережені події, тож строк їх зберігання неважливий.
+      const writer = new NightWriter(db, 400);
       const now = new Date().toISOString();
       // Сторінками: усі тіла подій разом — сотні мегабайтів.
       const page = db.prepare(

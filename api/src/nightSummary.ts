@@ -165,10 +165,11 @@ export function streamOutcome(severity: string, payload: unknown): RunOutcome {
 export function summarizeStreamNight(event: { severity: string; payload: unknown; at: string }): {
   night: string;
   outcome: RunOutcome;
+  durationMs: number | null;
 } | null {
   if (isSkippedRun(event.payload)) {
     return null;
   }
-  const duration = runDuration(toLoosePayload(event.payload).details) ?? 0;
-  return { night: nightOf(Date.parse(event.at) - duration), outcome: streamOutcome(event.severity, event.payload) };
+  const durationMs = runDuration(toLoosePayload(event.payload).details);
+  return { night: nightOf(Date.parse(event.at) - (durationMs ?? 0)), outcome: streamOutcome(event.severity, event.payload), durationMs };
 }

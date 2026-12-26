@@ -1,4 +1,4 @@
-import { addDays, isNightAwaited, latestNight, nightOf, DAY_MS } from './kyivTime.js';
+import { addDays, DAY_MS, isNightAwaited, latestNight, oldestDetailedNight } from './kyivTime.js';
 import type { FleetNightsView, NightCounts, StageKey, StageResult } from './monitorViews.js';
 import type { NightStore } from './nightStore.js';
 import { NIGHTS_LIMIT, type PeriodQuery } from './schemas.js';
@@ -16,7 +16,7 @@ export function resolvePeriod(query: PeriodQuery, now: Date, retentionDays: numb
   const clamp = (night: string): string => (night > latest ? latest : night < floor ? floor : night);
   const to = clamp(query.to ?? latest);
   const from = clamp(query.from ?? addDays(to, 1 - (query.days ?? 1)));
-  return { from, to, latest, detailsFrom: addDays(nightOf(now.getTime() - retentionDays * DAY_MS), 1) };
+  return { from, to, latest, detailsFrom: oldestDetailedNight(now, retentionDays) };
 }
 
 export function nightsOf(from: string, to: string): string[] {
@@ -40,11 +40,11 @@ export interface FleetServer {
 const LETTER: Record<string, string> = { ok: 'O', warning: 'W', local_only: 'L', partial: 'P', failed: 'F', skipped: '' };
 const CLASS: Record<string, keyof NightCounts> = { O: 'full', W: 'full', L: 'local', P: 'partial', F: 'failed', N: 'nodata', '.': 'wait' };
 // Від найгіршого: знак тижня — найгірша з його ночей.
-const WORST = 'FPLWN.O-';
+const WORST = 'FPNLWO.-';
 const RESULTS: StageResult[] = ['ok', 'warning', 'error', 'none', 'off'];
 const BACKUP_RANK: Record<string, number> = { ok: 1, local_only: 1, warning: 2, partial: 3, failed: 3, skipped: 0 };
-// Скільки ночей без жодного результату робить тишу сервера робочого часу
-// помітною: окремі порожні ночі для нього звичайні.
+// Скільки порожніх ночей поспіль роблять тишу сервера робочого часу помітною:
+// окремі порожні ночі для нього звичайні.
 const WORKING_HOURS_SILENT_NIGHTS = 7;
 
 function offsiteRank(outcome: string, sftp: string | null, smb: string | null): number {
@@ -58,15 +58,38 @@ function offsiteRank(outcome: string, sftp: string | null, smb: string | null): 
   return outcome === 'partial' || sent.includes('warning') ? 2 : 1;
 }
 
-// Найгірше за період: помилка, попередження, очікувана ніч без результату, успіх.
-function periodResult(worst: number, settled: number, expected: number, workingHours: boolean): StageResult {
-  if (worst >= 2) {
-    return worst === 3 ? 'error' : 'warning';
+interface Tally {
+  worst: number;
+  // Скільки очікуваних ночей мають результат.
+  settled: number;
+  // Які саме; лише для сервера робочого часу.
+  nights: Uint8Array;
+}
+
+// Чи бракує результату так, що це вже проблема. expected — межі очікуваних
+// ночей: від першої включно до другої не включно.
+function isMissing({ settled, nights }: Tally, [from, to]: [number, number], workingHours: boolean): boolean {
+  if (!workingHours) {
+    return settled < to - from;
   }
-  if (workingHours) {
-    return worst === 1 ? 'ok' : expected >= WORKING_HOURS_SILENT_NIGHTS ? 'none' : 'off';
+  for (let i = from, silent = 0; i < to; i += 1) {
+    silent = nights[i] === 1 ? 0 : silent + 1;
+    if (silent >= WORKING_HOURS_SILENT_NIGHTS) {
+      return true;
+    }
   }
-  return worst === 1 && settled >= expected ? 'ok' : 'none';
+  return false;
+}
+
+// Найгірше за період: помилка, брак результату, попередження, успіх.
+function periodResult(tally: Tally, expected: [number, number], workingHours: boolean): StageResult {
+  if (tally.worst === 3) {
+    return 'error';
+  }
+  if (isMissing(tally, expected, workingHours)) {
+    return 'none';
+  }
+  return tally.worst === 2 ? 'warning' : tally.worst === 1 ? 'ok' : workingHours ? 'off' : 'none';
 }
 
 export function fleetNights(store: NightStore, servers: FleetServer[], period: Period, now: Date): FleetNightsView {
@@ -76,7 +99,7 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
   // Ночі, результат яких уже мав бути: від firstIndex до settledCount.
   const settledCount = awaited.includes(true) ? awaited.indexOf(true) : nights.length;
   const first = Object.fromEntries(servers.map(({ id, approvedAt }) => [id, firstExpectedNight(approvedAt)]));
-  const tally = () => ({ worst: 0, settled: 0 });
+  const tally = (): Tally => ({ worst: 0, settled: 0, nights: new Uint8Array(nights.length) });
   const rows = new Map(
     servers.map((server) => {
       const firstIndex = nights.findIndex((night) => night >= first[server.id]);
@@ -99,9 +122,14 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
     const i = nightIndex.get(night)!;
     row.letters[i] = LETTER[outcome];
     const expected = i >= row.firstIndex && i < settledCount;
-    const note = (stage: { worst: number; settled: number }, rank: number, done: boolean): void => {
+    const note = (stage: Tally, rank: number, done: boolean): void => {
       stage.worst = Math.max(stage.worst, rank);
-      stage.settled += expected && done ? 1 : 0;
+      if (expected && done) {
+        stage.settled += 1;
+        if (row.server.workingHours) {
+          stage.nights[i] = 1;
+        }
+      }
     };
     const backup = BACKUP_RANK[outcome];
     const offsite = offsiteRank(outcome, sftp, smb);
@@ -111,7 +139,11 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
   }
   const settledTo = settledCount > 0 ? nights[settledCount - 1] : '';
   for (const { server_id: serverId, stream, ...tallied } of store.fleetStreamResults(period.from, period.to, first, settledTo)) {
-    rows.get(serverId)!.stages[stream] = tallied;
+    Object.assign(rows.get(serverId)!.stages[stream], tallied);
+  }
+  const workingHours = servers.filter((server) => server.workingHours).map(({ id }) => id);
+  for (const [serverId, stream, night] of store.fleetStreamNights(workingHours, period.from, period.to)) {
+    rows.get(serverId)!.stages[stream].nights[nightIndex.get(night)!] = 1;
   }
 
   const weekly = nights.length > 90;
@@ -140,7 +172,6 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
 
   const list = [...rows.values()].map(({ server, firstIndex, letters, stages: tallies }) => {
     const filled = letters.map((letter, i) => letter || (i < firstIndex ? '-' : awaited[i] ? '.' : 'N'));
-    const expected = Math.max(0, settledCount - firstIndex);
     const cells = columns.map((column, c) => {
       let worst = '-';
       for (let i = column.first; i <= column.last; i += 1) {
@@ -160,9 +191,10 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
         results[key] = null;
         continue;
       }
-      const { worst, settled } = tallies[key];
       const result =
-        worst === 0 && filled.every((letter) => letter === '-') ? 'off' : periodResult(worst, settled, expected, server.workingHours);
+        tallies[key].worst === 0 && filled.every((letter) => letter === '-')
+          ? 'off'
+          : periodResult(tallies[key], [firstIndex, settledCount], server.workingHours);
       results[key] = result;
       stages[key].counts[result] += 1;
       stages[key].servers[result].push(server.id);
