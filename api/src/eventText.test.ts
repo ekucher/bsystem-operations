@@ -168,7 +168,7 @@ describe('обірваний ремонт бази', () => {
   const words = {
     text: 'Попередній ремонт бази обірвався',
     meaning: 'Чи справна база, не підтверджено. Нового ремонту BRAVO не починає.',
-    action: expect.stringMatching(/^Терміново! Ремонту повторно не запускайте, копій не видаляйте\. Натисніть/),
+    action: expect.stringMatching(/^Терміново! Ремонту повторно не запускайте, служб самі не запускайте, копій не видаляйте\. Натисніть/),
   };
   const causes = (stages: object[], exitCode = 10) => problemCauses({ message: 'm', component: 'Maintenance', details: { exitCode, stages } });
 
