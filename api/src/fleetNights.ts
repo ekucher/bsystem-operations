@@ -74,8 +74,10 @@ function backupNote(outcome: string, sftp: string | null, smb: string | null): R
 
 // Сервери робочого часу, від яких до кінця періоду вже кілька ночей немає
 // результату. Дивиться й раніше за період: одна ніч тиші не показує.
-function silentTails(store: NightStore, serverIds: string[], first: Record<string, string>, to: string): (id: string, stage: StageKey) => boolean {
-  const from = addDays(to, 1 - WORKING_HOURS_TAIL_NIGHTS);
+function silentTails(store: NightStore, serverIds: string[], first: Record<string, string>, settledTo: string, to: string): (id: string, stage: StageKey) => boolean {
+  // Ночі рахуємо до останньої, що вже мала результат, а готовий результат
+  // пізнішої ночі тишу перериває.
+  const from = addDays(settledTo, 1 - WORKING_HOURS_TAIL_NIGHTS);
   const heard = new Set<string>();
   for (const [serverId, , outcome, sftp, smb] of store.fleetBackupNights(from, to)) {
     const notes = backupNote(outcome, sftp, smb);
@@ -176,7 +178,7 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
   for (const [serverId, stream, night] of store.fleetStreamNights(workingHours, period.from, period.to)) {
     rows.get(serverId)!.stages[stream].nights[nightIndex.get(night)!] = 1;
   }
-  const silent = silentTails(store, workingHours, first, settledTo || addDays(period.from, -1));
+  const silent = silentTails(store, workingHours, first, settledTo || addDays(period.from, -1), period.to);
 
   const weekly = nights.length > 90;
   // Стовпчик кожної ночі: сама ніч або тиждень від понеділка.

@@ -302,9 +302,12 @@ describe('ночі', () => {
     expect(await results('from=2026-01-11&to=2026-01-11')).toEqual(silent);
     expect(await results('days=7')).toEqual(silent);
     expect(await results('days=1')).toEqual(silent);
-    // До 08:00 тиша минулих ночей теж видна.
+    // До 08:00 тиша минулих ночей теж видна, доки нової копії немає.
     vi.setSystemTime('2026-01-14T05:00:00.000Z');
     expect((await results('days=1')).backup).toBe('none');
+    backup(id, '20260113_170000', '2026-01-13T15:30:00.000Z', [...LOCAL, SFTP_OK]);
+    expect((await results('days=1')).backup).toBe('ok');
+    db.exec("DELETE FROM backup_nights WHERE night = '2026-01-13'");
     vi.setSystemTime('2026-01-15T07:00:00.000Z');
     expect(await results('days=8')).toEqual(silent);
     // Успіх посередині двох коротких пауз тиші не робить; довга пауза перед ним — робить.
