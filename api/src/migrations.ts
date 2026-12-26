@@ -593,19 +593,23 @@ export const MIGRATIONS: Migration[] = [
     version: 19,
     description: 'Перерахунок ночей: спокійна перевірка стану — успіх, причини простими словами',
     up: (db) => {
-      // Лише черга: самі ночі частинами перерахує NightWriter.recount. Без тих,
-      // події яких уже могли видалити: збереженого підсумку не було б з чого
-      // відновити. Подія надходить після початку своєї ночі, тож ночі, пізніші
-      // за день найдавнішої події сервера, мають усі свої події.
+      // Лише черга: самі ночі частинами перерахує NightWriter.recount. Ніч
+      // рахується заново вся, тож кожен її збережений підсумок мусить мати
+      // подію, з якої його зроблено: інакше його не було б з чого відновити.
       db.exec(`
         INSERT OR IGNORE INTO night_recounts (server_id, night)
         SELECT changed.server_id, changed.night FROM (
           SELECT server_id, night FROM stream_nights WHERE stream = 'health' AND outcome = 'warning'
           UNION SELECT server_id, night FROM backup_nights WHERE reason IS NOT NULL
         ) AS changed
-        JOIN (SELECT id, (SELECT MIN(created_at) FROM events WHERE server_id = servers.id) AS oldest FROM servers) AS kept
-          ON kept.id = changed.server_id
-        WHERE changed.night > substr(kept.oldest, 1, 10);
+        WHERE NOT EXISTS (
+          SELECT 1 FROM stream_nights AS n WHERE n.server_id = changed.server_id AND n.night = changed.night AND NOT EXISTS (
+            SELECT 1 FROM events AS e WHERE e.server_id = n.server_id AND e.stream = n.stream AND COALESCE(e.occurred_at, e.created_at) = n.at)
+        ) AND NOT EXISTS (
+          SELECT 1 FROM backup_nights AS n WHERE n.server_id = changed.server_id AND n.night = changed.night AND NOT EXISTS (
+            SELECT 1 FROM events AS e WHERE e.server_id = n.server_id AND e.stream IN ('backup', 'backup_notice')
+              AND COALESCE(e.occurred_at, e.created_at) = n.finished_at)
+        );
 
         -- Записи в журналі останніх перевірок (listHealthLogWarnings) — з самого
         -- індексу: огляд читає їх для кожного сервера.

@@ -436,7 +436,14 @@ describe('міграція 19', () => {
       insert.run('s1', kind, severity, JSON.stringify({ message: 'm', component: kind === 'health' ? 'Health' : 'Archive', details }), at, at, kind);
     const stages = [{ name: 'Керовані служби', status: 'OK' }];
     const quiet = { stages, exitCode: 10, warnCount: 0, errorCount: 0, logWarningCount: 3, toolIntegrityShouldBlock: false };
-    // Подій ночі 01-05 уже немає, найдавніша збережена — вдень 01-06.
+    // Подій ночі 01-05 уже немає, хоч давніша остання подія іншого потоку
+    // лишилася: очищення зберігає останню кожного. Від 01-09 лишилася перевірка
+    // стану, а подію копії видалено.
+    event('maintenance', 'SUCCESS', '2025-12-20T01:00:00.000Z', {});
+    stream.run('s1', '2025-12-19', 'maintenance', 'ok', '2025-12-20T01:00:00.000Z');
+    stream.run('s1', '2026-01-09', 'health', 'warning', '2026-01-09T20:00:00.000Z');
+    event('health', 'WARNING', '2026-01-09T20:00:00.000Z', quiet);
+    backup.run('2026-01-09', '2026-01-09T22:00:00.000Z', START);
     for (const night of ['2026-01-05', '2026-01-06', '2026-01-07', '2026-01-08']) {
       stream.run('s1', night, 'health', 'warning', `${night}T20:00:00.000Z`);
     }
@@ -452,20 +459,22 @@ describe('міграція 19', () => {
     runMigrations(db);
     expect(db.pragma('user_version', { simple: true })).toBe(19);
     expect(db.prepare('SELECT server_id, night, attempts FROM night_recounts').all()).toEqual([
+      { server_id: 's1', night: '2026-01-06', attempts: 0 },
       { server_id: 's1', night: '2026-01-07', attempts: 0 },
       { server_id: 's1', night: '2026-01-08', attempts: 0 },
     ]);
     // Сама міграція ночей не змінює: доти їх видно, як були.
     const store = new NightStore(db);
     expect(store.streamNights('s1', '2026-01-07', '2026-01-07')[0].outcome).toBe('warning');
-    expect(new NightWriter(db).recount('2026-01-10T10:00:00.000Z')).toBe(2);
+    expect(new NightWriter(db).recount('2026-01-10T10:00:00.000Z')).toBe(3);
     expect(store.streamNights('s1', '2026-01-01', '2026-02-01').map(({ night, outcome }) => [night, outcome])).toEqual([
-      ['2026-01-05', 'warning'], ['2026-01-06', 'warning'], ['2026-01-07', 'ok'], ['2026-01-08', 'warning'],
+      ['2026-01-05', 'warning'], ['2026-01-06', 'ok'], ['2026-01-07', 'ok'], ['2026-01-08', 'warning'], ['2026-01-09', 'warning'],
     ]);
     expect(store.streamNights('s2', '2026-01-08', '2026-01-08')[0].outcome).toBe('warning');
     expect(store.backupNights('s1', '2026-01-01', '2026-02-01').map(({ night, outcome, reason, attempts }) => [night, outcome, reason, attempts])).toEqual([
       ['2026-01-05', 'failed', 'архів не пройшов перевірку цілісності (код 41)', 1],
       ['2026-01-07', 'failed', 'Копія не пройшла перевірку', 1],
+      ['2026-01-09', 'failed', 'архів не пройшов перевірку цілісності (код 41)', 1],
     ]);
     expect(db.prepare('SELECT * FROM events').all()).toEqual(events);
     expect(db.pragma('foreign_key_check')).toEqual([]);
