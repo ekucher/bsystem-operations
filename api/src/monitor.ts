@@ -1,8 +1,7 @@
 import { acknowledgementState, attentionReasons, criticalKeys, groupOf, type AttentionInput } from './attention.js';
-import { CaseStore } from './cases.js';
+import { CaseStore, type AcknowledgementRecord } from './cases.js';
 import type { AppConfig } from './config.js';
 import type { Db } from './db.js';
-import { describeProblems } from './eventText.js';
 import { firstExpectedNight, fleetNights, nightsOf, resolvePeriod, type Period } from './fleetNights.js';
 import { InstitutionStore } from './institutions.js';
 import { addDays, isNightAwaited, latestNight } from './kyivTime.js';
@@ -23,15 +22,16 @@ import type {
   TagView,
 } from './monitorViews.js';
 import { NightStore, type BackupNightRow, type CopyTotals } from './nightStore.js';
-import { isCompleteCopy, isFailedCopy, summarizeBackup } from './nightSummary.js';
+import { isCompleteCopy, isFailedCopy, isSkippedRun, summarizeBackup, type BackupRun } from './nightSummary.js';
 import { toPublicServer, type OperationsRepository, type PublicServer, type ServerRow } from './repository.js';
-import { NIGHTS_LIMIT, type EventPageQuery, type FleetEventsQuery, type PeriodQuery } from './schemas.js';
+import { NIGHTS_LIMIT, type AcknowledgementRequest, type EventPageQuery, type FleetEventsQuery, type PeriodQuery } from './schemas.js';
 import { periodRange, ServerActivity, type TimeRange } from './serverActivity.js';
 import {
   connectionState,
   groupLatestEventsByServer,
   isBackupOverdue,
   parseEventPayload,
+  toLatestStatus,
   type Connection,
   type LatestCategoryStatus,
   type StatusConfig,
@@ -40,6 +40,9 @@ import {
 const HOUR_MS = 3_600_000;
 // За скільки ночей шукати серію збоїв і день, відколи частин стало менше.
 const RECENT_NIGHTS = 60;
+// Скільки незрозумілих подій поспіль переглянути, шукаючи зрозумілу.
+const LOOK_BACK_EVENTS = 50;
+const STATE_STREAMS = [['backup', 'backup'], ['maintenance', 'maintenance'], ['health', 'health'], ['bazaSync', 'baza_sync']] as const;
 const CARD_NIGHTS = 30;
 const CARD_EVENTS = 100;
 // Спільна причина й «мовчать майже всі»: скільки серверів уже не збіг.
@@ -70,6 +73,22 @@ export interface MonitoredServer extends PublicServer {
   passport: null;
 }
 
+// Прострочення після вже відомого збою — його наслідок, а не нова проблема.
+const isConsequence = (key: string, before: string[]): boolean =>
+  key === 'backup:overdue' && before.some((known) => known === 'offline' || known.startsWith('backup:failed'));
+
+function sinceOf(critical: string[], before: string[]): Since {
+  if (critical.length === 0) {
+    return before.length > 0 ? 'resolved' : null;
+  }
+  return critical.some((key) => !before.includes(key) && !isConsequence(key, before)) ? 'new' : 'ongoing';
+}
+
+function toAcknowledgementView(record: AcknowledgementRecord, attention: AttentionReason[], now: Date): AcknowledgementView {
+  const { openKeys: _openKeys, ...view } = record;
+  return { ...view, ...acknowledgementState(record, attention, now) };
+}
+
 const later = (a: string | null | undefined, b: string | null | undefined): string | null =>
   (a ?? '') > (b ?? '') ? a! : (b ?? null);
 
@@ -88,6 +107,41 @@ export class Monitor {
     this.institutions = new InstitutionStore(db, repository);
     this.cases = new CaseStore(db, repository);
     this.activity = new ServerActivity(db);
+    repository.onReport = (serverId, now) => this.closeResolved(serverId, now);
+  }
+
+  // Проблеми зникають лише тоді, коли сервер озвався, тож перевіряти досить
+  // після його події чи сигналу. Інакше взята в роботу справа ожила б, коли та
+  // сама проблема повернеться згодом.
+  private closeResolved(serverId: string, now: string): void {
+    const server = this.cases.hasOpenAcknowledgement(serverId, now) ? this.repository.getServer(serverId) : undefined;
+    if (server) {
+      this.cases.closeResolved(serverId, criticalKeys(this.build([server], new Date(now), serverId)[0].attention), now);
+    }
+  }
+
+  // Стан кожного потоку — за останнім прогоном, результат якого зрозумілий:
+  // незнайома подія чи пропущений запуск попереднього збою не скасовують.
+  private recognized(serverId: string, latest: Latest, before = '9'): { state: Latest; unrecognizedBackup: LatestCategoryStatus | null } {
+    const state = { ...latest };
+    let unrecognizedBackup: LatestCategoryStatus | null = null;
+    for (const [key, stream] of STATE_STREAMS) {
+      const isKnown = ({ severity, payload, occurredAt: at }: LatestCategoryStatus): boolean =>
+        key === 'backup' ? summarizeBackup({ stream: 'backup', severity, payload, at }) !== null : !isSkippedRun(payload);
+      if (!latest[key] || isKnown(latest[key])) {
+        continue;
+      }
+      if (key === 'backup') {
+        unrecognizedBackup = latest[key];
+      }
+      const previous = this.repository.listStreamEvents(serverId, stream, before, LOOK_BACK_EVENTS).map(toLatestStatus).find(isKnown);
+      if (previous) {
+        state[key] = previous;
+      } else {
+        delete state[key];
+      }
+    }
+    return { state, unrecognizedBackup };
   }
 
   // Подія «недоступне середовище» знімка служб не несе, але попередній
@@ -109,12 +163,12 @@ export class Monitor {
       : null;
   }
 
-  // Чи було критичне добу тому. Те саме правило, але на тодішніх даних;
+  // Критичні проблеми добу тому. Те саме правило, але на тодішніх даних;
   // невідоме (наприклад, короткий обрив зв'язку) проблемою не вважається.
-  private wasCritical(server: ServerRow, latest: Latest, totals: CopyTotals | undefined, then: Date): boolean {
+  private criticalBefore(server: ServerRow, latest: Latest, totals: CopyTotals | undefined, then: Date): string[] {
     const at = then.toISOString();
     if (server.approved_at === null || server.approved_at > at) {
-      return false;
+      return [];
     }
     const windowMs = this.config.heartbeatExpectedIntervalMinutes * this.config.heartbeatMissedThreshold * 60_000;
     let lastSeen = server.last_seen_at;
@@ -126,20 +180,22 @@ export class Monitor {
     const okAt = later(totals?.local_ok_before, server.last_backup_ok_at !== null && server.last_backup_ok_at <= at ? server.last_backup_ok_at : null);
     const past: ServerRow = { ...server, last_seen_at: lastSeen, last_heartbeat_at: null, last_backup_ok_at: okAt, online_since: null };
     const connection = connectionState(past, then, this.config);
+    const { state, unrecognizedBackup } = this.recognized(server.id, latest, at);
     const reasons = attentionReasons(
       {
         ...past,
-        // Чи видано тоді ключ, уже не відновити.
-        key_issue_until: null,
+        // Про чинне тоді вікно видачі ключа вже не дізнатися, лише про минуле.
+        key_issue_until: server.key_issue_until !== null && server.key_issue_until <= at ? server.key_issue_until : null,
         connection,
         isOnline: connection === 'online',
         backupOverdue: isBackupOverdue(past, then, this.config),
         services: this.servicesOf(server.id, latest.health, at),
-        latestByCategory: latest,
+        latestByCategory: state,
+        unrecognizedBackup,
       },
       then,
     );
-    return criticalKeys(reasons).length > 0;
+    return criticalKeys(reasons);
   }
 
   // Без id — усі сервери: спільні дані читаються один раз на запит.
@@ -149,9 +205,9 @@ export class Monitor {
       only === null ? this.repository.listLatestEventPerCategoryForAllServers() : this.repository.listLatestEventPerCategory(only),
     );
     const beforeByServer = groupLatestEventsByServer(this.repository.listLatestEventPerStreamBefore(then.toISOString(), only));
-    const totals = this.nights.totals(then.toISOString());
-    const recent = this.nights.recent(addDays(latestNight(now), -RECENT_NIGHTS));
-    const acknowledgements = this.cases.acknowledgements();
+    const totals = this.nights.totals(then.toISOString(), only);
+    const recent = this.nights.recent(addDays(latestNight(now), -RECENT_NIGHTS), only);
+    const acknowledgements = this.cases.acknowledgements(only);
     const contacts = this.institutions.contacts();
     const tags = this.institutions.tagsByInstitution();
 
@@ -165,6 +221,7 @@ export class Monitor {
       const localOverdue = isBackupOverdue(local, now, this.config);
       const failedNightsInRow = failedInRow(nights, now);
       const services = this.servicesOf(server.id, latest.health);
+      const { state, unrecognizedBackup } = this.recognized(server.id, latest);
       const attention = attentionReasons(
         {
           ...local,
@@ -172,16 +229,18 @@ export class Monitor {
           isOnline: connection === 'online',
           backupOverdue: localOverdue,
           services,
-          latestByCategory: latest,
+          latestByCategory: state,
+          unrecognizedBackup,
           failedNightsInRow,
           fewerParts: fewerParts(nights, total),
         },
         now,
       );
-      const lastRun = latest.backup && summarizeBackup({ stream: 'backup', severity: latest.backup.severity, payload: latest.backup.payload, at: latest.backup.occurredAt });
+      const lastRun = state.backup
+        ? summarizeBackup({ stream: 'backup', severity: state.backup.severity, payload: state.backup.payload, at: state.backup.occurredAt })
+        : null;
       const ack = acknowledgements.get(server.id);
-      const critical = criticalKeys(attention).length > 0;
-      const was = server.status === 'approved' && this.wasCritical(server, beforeByServer.get(server.id) ?? {}, total, then);
+      const before = server.status === 'approved' ? this.criticalBefore(server, beforeByServer.get(server.id) ?? {}, total, then) : [];
       return {
         ...toPublicServer(server),
         connection,
@@ -191,12 +250,12 @@ export class Monitor {
         latestByCategory: latest,
         attention,
         group: groupOf(server.status, attention),
-        since: critical ? (was ? 'ongoing' : 'new') : was ? 'resolved' : null,
-        acknowledgement: ack ? { ...ack, ...acknowledgementState(ack, attention, now) } : null,
+        since: sinceOf(criticalKeys(attention), before),
+        acknowledgement: ack ? toAcknowledgementView(ack, attention, now) : null,
         copies: {
           localOkAt,
           fresh: server.status === 'approved' && localOkAt !== null && !localOverdue && !isFailedCopy(lastRun?.outcome),
-          ...places(nights, total),
+          ...places(nights, total, lastRun),
         },
         failedNightsInRow,
         contact: contacts.get(server.institution_code) ?? null,
@@ -211,7 +270,10 @@ export class Monitor {
     return { servers, summary: summarize(servers, now), tags: this.institutions.listTags() };
   }
 
-  acknowledgementOf(server: ServerRow, now: Date): AcknowledgementView | null {
+  acknowledge(server: ServerRow, input: AcknowledgementRequest, adminUserId: string, now: Date): AcknowledgementView | null {
+    this.cases.acknowledge(server.id, input, adminUserId, now.toISOString());
+    // Проблема з екрана могла вже зникнути.
+    this.closeResolved(server.id, now.toISOString());
     return this.build([server], now, server.id)[0].acknowledgement;
   }
 
@@ -297,7 +359,7 @@ export class Monitor {
         id: server.id,
         approvedAt: server.approved_at ?? server.created_at,
         workingHours: server.server_profile === 'working-hours',
-        localOnly: places(latest.get(server.id) ?? [], undefined).localOnly,
+        localOnly: isLocalOnly(latest.get(server.id) ?? []),
       }));
     return fleetNights(this.nights, servers, resolvePeriod(query, now, this.config.eventRetentionDays), now);
   }
@@ -412,16 +474,27 @@ function fewerParts(nights: BackupNightRow[], totals: CopyTotals | undefined): A
   return { since: copies[change === -1 ? copies.length - 1 : change - 1].night, now, was };
 }
 
-function places(nights: BackupNightRow[], totals: CopyTotals | undefined): Pick<CopiesView, 'sftp' | 'smb' | 'localOnly' | 'parts'> {
-  const last = nights.find(({ outcome }) => outcome !== 'skipped');
-  // Чи ввімкнено копіювання поза сервер, видно лише з повного прогону.
-  const complete = nights.find(({ outcome }) => isCompleteCopy(outcome));
-  const state = (place: 'sftp' | 'smb'): CopyState => last?.[place] ?? (complete?.[place] === 'off' ? 'off' : 'unknown');
+// Чи ввімкнено копіювання поза сервер, видно лише з повного прогону.
+const lastComplete = (nights: BackupNightRow[]): BackupNightRow | undefined => nights.find(({ outcome }) => isCompleteCopy(outcome));
+const isLocalOnly = (nights: BackupNightRow[]): boolean => {
+  const complete = lastComplete(nights);
+  return complete?.sftp === 'off' && complete.smb === 'off';
+};
+
+// Стан — за останнім прогоном, а не за найкращим за ніч.
+function places(
+  nights: BackupNightRow[],
+  totals: CopyTotals | undefined,
+  lastRun: BackupRun | null,
+): Pick<CopiesView, 'sftp' | 'smb' | 'localOnly' | 'parts'> {
+  const complete = lastComplete(nights);
+  const state = (place: 'sftp' | 'smb'): CopyState =>
+    lastRun !== null && lastRun[place] !== 'unknown' ? lastRun[place] : complete?.[place] === 'off' ? 'off' : 'unknown';
   return {
     sftp: { state: state('sftp'), at: totals?.sftp_at ?? null },
     smb: { state: state('smb'), at: totals?.smb_at ?? null },
-    localOnly: complete?.sftp === 'off' && complete.smb === 'off',
-    parts: last ? { published: last.published_count, enabled: last.enabled_count } : null,
+    localOnly: isLocalOnly(nights),
+    parts: lastRun ? { published: lastRun.published, enabled: lastRun.enabled } : null,
   };
 }
 
@@ -459,7 +532,7 @@ function summarize(servers: MonitoredServer[], now: Date): FleetSummary {
 function commonCauses(approved: MonitoredServer[], now: Date): CommonCause[] {
   const oldest = new Date(now.getTime() - CAUSE_WINDOW_HOURS * HOUR_MS).toISOString();
   const reporting = approved.filter(({ latestByCategory: { backup } }) => backup !== undefined && backup.occurredAt >= oldest);
-  const has = (key: string) => (server: MonitoredServer): boolean => server.attention.some((reason) => reason.key === key);
+  const has = (key: string) => (server: MonitoredServer): boolean => server.attention.some((reason) => reason.key.startsWith(key));
   // sameHealth — етап перевірки стану, що повторює ту саму проблему.
   const candidates: { key: string; title: string; base: MonitoredServer[]; found: MonitoredServer[]; sameHealth: string }[] = [
     { key: 'offsite:sftp', title: 'SFTP не прийняв копії', place: 'sftp' as const, sameHealth: 'health:SFTP' },
@@ -470,7 +543,7 @@ function commonCauses(approved: MonitoredServer[], now: Date): CommonCause[] {
   });
   const byReason = new Map<string, MonitoredServer[]>();
   for (const server of reporting.filter(has('backup:failed'))) {
-    const reason = describeProblems(server.latestByCategory.backup.payload)[0];
+    const reason = server.attention.find(({ key }) => key.startsWith('backup:failed'))!.text.replace(/^[^:]*: /, '');
     byReason.set(reason, [...(byReason.get(reason) ?? []), server]);
   }
   for (const [reason, found] of byReason) {
@@ -484,7 +557,7 @@ function commonCauses(approved: MonitoredServer[], now: Date): CommonCause[] {
       total: base.length,
       serverIds: found.map(({ id }) => id),
       groupedServerIds: found
-        .filter(({ attention }) => criticalKeys(attention).every((other) => other === key || other.startsWith(sameHealth)))
+        .filter(({ attention }) => criticalKeys(attention).every((other) => other.startsWith(key) || other.startsWith(sameHealth)))
         .map(({ id }) => id),
     }));
 }

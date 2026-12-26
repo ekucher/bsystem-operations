@@ -1,5 +1,6 @@
 import type { Db } from './db.js';
-import type { EventStream } from './eventStream.js';
+import { eventTime, type EventStream } from './eventStream.js';
+import { DAY_MS, nightOf, nightStartMs } from './kyivTime.js';
 import type { CopyState, RunOutcome } from './monitorViews.js';
 import { isCompleteCopy, summarizeBackup, summarizeStreamNight, type BackupRun } from './nightSummary.js';
 
@@ -21,6 +22,50 @@ export interface BackupNightRow {
   attempts: number;
 }
 
+export interface NightEvent {
+  id: number;
+  serverId: string;
+  stream: EventStream;
+  severity: string;
+  payload: unknown;
+  at: string;
+}
+
+export interface StoredEvent {
+  id: number;
+  server_id: string;
+  stream: EventStream;
+  severity: string;
+  payload: string;
+  created_at: string;
+  occurred_at: string | null;
+}
+
+// null — час рядка не розібрати.
+export function toNightEvent(row: StoredEvent): NightEvent | null {
+  if (Number.isNaN(Date.parse(row.created_at))) {
+    return null;
+  }
+  let payload: unknown = null;
+  try {
+    payload = JSON.parse(row.payload);
+  } catch {
+    // Без тіла результат копіювання невідомий; обслуговування й перевірку
+    // стану видно із severity.
+  }
+  const at = eventTime(row.occurred_at, row.created_at);
+  return { id: row.id, serverId: row.server_id, stream: row.stream, severity: row.severity, payload, at };
+}
+
+function nightOfEvent(event: NightEvent): string {
+  try {
+    const night = event.stream === 'backup' || event.stream === 'backup_notice' ? summarizeBackup(event)?.night : summarizeStreamNight(event)?.night;
+    return night ?? nightOf(Date.parse(event.at));
+  } catch {
+    return nightOf(Date.parse(event.at));
+  }
+}
+
 const RANK: Record<BackupRun['outcome'], number> = { skipped: 0, failed: 1, partial: 2, local_only: 3, warning: 4, ok: 5 };
 const known = (state: CopyState) => (state === 'unknown' ? null : state);
 
@@ -32,7 +77,7 @@ export class NightWriter {
   private readonly upsertBackup;
   private readonly upsertStream;
 
-  constructor(db: Db) {
+  constructor(private readonly db: Db) {
     this.selectBackup = db.prepare('SELECT * FROM backup_nights WHERE server_id = ? AND night = ?');
     this.upsertBackup = db.prepare(
       `INSERT OR REPLACE INTO backup_nights
@@ -48,14 +93,69 @@ export class NightWriter {
     );
   }
 
-  record(event: { serverId: string; stream: EventStream; severity: string; payload: unknown; at: string }, now: string): void {
+  // Збій підсумку не має губити саму подію. Ніч при цьому стає невідомою
+  // (рядок видалено), а не лишається зі старим «ok», і чекає на перерахунок.
+  // Якщо база не приймає і цього, помилка йде далі: подія лишиться в агента.
+  record(event: NightEvent, now: string): void {
+    try {
+      this.db.transaction(() => this.apply(event, now, null))();
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(`nights: summary failed, server=${event.serverId} event=${event.id}: ${err instanceof Error ? err.message : 'unknown error'}`);
+      const night = nightOfEvent(event);
+      for (const table of ['backup_nights', 'stream_nights']) {
+        this.db.prepare(`DELETE FROM ${table} WHERE server_id = ? AND night = ?`).run(event.serverId, night);
+      }
+      this.db.prepare('INSERT OR IGNORE INTO night_recounts (server_id, night) VALUES (?, ?)').run(event.serverId, night);
+    }
+  }
+
+  // Ночі, підсумок яких не вдався, — заново з подій. Викликається під час
+  // запуску й раз на добу.
+  recount(now: string): number {
+    const pending = this.db.prepare('SELECT server_id, night FROM night_recounts').all() as { server_id: string; night: string }[];
+    let done = 0;
+    for (const { server_id: serverId, night } of pending) {
+      try {
+        this.db.transaction(() => {
+          this.db.prepare('DELETE FROM backup_nights WHERE server_id = ? AND night = ?').run(serverId, night);
+          this.db.prepare('DELETE FROM stream_nights WHERE server_id = ? AND night = ?').run(serverId, night);
+          // Подію надсилають наприкінці прогону, найдовше — за три доби.
+          const from = nightStartMs(night);
+          const rows = this.db
+            .prepare(
+              `SELECT id, server_id, stream, severity, payload, created_at, occurred_at FROM events
+               WHERE server_id = ? AND COALESCE(occurred_at, created_at) >= ? AND COALESCE(occurred_at, created_at) < ? ORDER BY id`,
+            )
+            .all(serverId, new Date(from - DAY_MS).toISOString(), new Date(from + 5 * DAY_MS).toISOString()) as StoredEvent[];
+          for (const row of rows) {
+            const event = toNightEvent(row);
+            if (event) {
+              this.apply(event, now, night);
+            }
+          }
+          this.db.prepare('DELETE FROM night_recounts WHERE server_id = ? AND night = ?').run(serverId, night);
+        })();
+        done += 1;
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error(`nights: recount failed, server=${serverId} night=${night}: ${err instanceof Error ? err.message : 'unknown error'}`);
+      }
+    }
+    return done;
+  }
+
+  // only — лише події цієї ночі.
+  private apply(event: NightEvent, now: string, only: string | null): void {
     if (event.stream === 'maintenance' || event.stream === 'health') {
-      const { night, outcome } = summarizeStreamNight(event);
-      this.upsertStream.run(event.serverId, night, event.stream, outcome, event.at);
+      const result = summarizeStreamNight(event);
+      if (result && (only === null || result.night === only)) {
+        this.upsertStream.run(event.serverId, result.night, event.stream, result.outcome, event.at);
+      }
       return;
     }
     const run = summarizeBackup(event);
-    if (run) {
+    if (run && (only === null || run.night === only)) {
       this.recordBackup(event.serverId, run, now);
     }
   }
@@ -103,7 +203,7 @@ export class NightStore {
   constructor(private readonly db: Db) {}
 
   // Один прохід таблицею замість пошуку для кожного сервера.
-  totals(before: string): Map<string, CopyTotals> {
+  totals(before: string, serverId: string | null = null): Map<string, CopyTotals> {
     const rows = this.db
       .prepare(
         `SELECT n.server_id, MAX(local_ok_at) AS local_ok_at,
@@ -113,17 +213,20 @@ export class NightStore {
            MIN(night) AS first_night,
            MAX(CASE WHEN local_ok_at IS NOT NULL AND night >= COALESCE(s.parts_baseline_from, '') THEN enabled_count END) AS max_enabled
          FROM backup_nights n JOIN servers s ON s.id = n.server_id
+         ${serverId === null ? '' : 'WHERE n.server_id = ?'}
          GROUP BY n.server_id`,
       )
-      .all(before) as CopyTotals[];
+      .all(...[before, serverId].filter((value) => value !== null)) as CopyTotals[];
     return new Map(rows.map((row) => [row.server_id, row]));
   }
 
   // Найновіші першими.
-  recent(from: string): Map<string, BackupNightRow[]> {
+  recent(from: string, serverId: string | null = null): Map<string, BackupNightRow[]> {
     const rows = this.db
-      .prepare('SELECT * FROM backup_nights WHERE night >= ? ORDER BY server_id, night DESC')
-      .all(from) as BackupNightRow[];
+      .prepare(
+        `SELECT * FROM backup_nights WHERE night >= ? ${serverId === null ? '' : 'AND server_id = ?'} ORDER BY server_id, night DESC`,
+      )
+      .all(...[from, serverId].filter((value) => value !== null)) as BackupNightRow[];
     const grouped = new Map<string, BackupNightRow[]>();
     for (const row of rows) {
       const list = grouped.get(row.server_id);

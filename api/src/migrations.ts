@@ -1,6 +1,6 @@
 import type { Db } from './db.js';
-import { classifyEvent, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
-import { NightWriter } from './nightStore.js';
+import { classifyEvent, eventTime, isSuccessfulBackup } from './eventStream.js';
+import { NightWriter, toNightEvent, type StoredEvent } from './nightStore.js';
 import type { EventCategory, EventPayload, Severity } from './schemas.js';
 
 // Versioned migrations keyed off SQLite's built-in `PRAGMA user_version`
@@ -503,6 +503,13 @@ export const MIGRATIONS: Migration[] = [
         ) WITHOUT ROWID;
         CREATE INDEX idx_stream_nights_night ON stream_nights (night, server_id, stream, outcome);
 
+        -- Ночі, підсумок яких не вдався: їх буде перераховано з подій.
+        CREATE TABLE night_recounts (
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          night TEXT NOT NULL,
+          PRIMARY KEY (server_id, night)
+        ) WITHOUT ROWID;
+
         CREATE TABLE institution_contacts (
           institution_code TEXT PRIMARY KEY,
           contact_name TEXT NOT NULL,
@@ -518,6 +525,9 @@ export const MIGRATIONS: Migration[] = [
           server_id TEXT PRIMARY KEY REFERENCES servers(id),
           kind TEXT NOT NULL CHECK (kind IN ('work', 'planned')),
           problem_keys TEXT NOT NULL,
+          -- Ті з них, що відтоді не зникали; порожньо — справу закрито.
+          open_keys TEXT NOT NULL,
+          closed_at TEXT,
           note TEXT,
           until TEXT NOT NULL,
           created_at TEXT NOT NULL,
@@ -565,23 +575,13 @@ export const MIGRATIONS: Migration[] = [
         `SELECT id, server_id, stream, severity, payload, created_at, occurred_at FROM events
          WHERE id > ? AND stream IN ('backup', 'backup_notice', 'maintenance', 'health') ORDER BY id LIMIT 500`,
       );
-      type Row = { id: number; server_id: string; stream: EventStream; severity: string; payload: string; created_at: string; occurred_at: string | null };
-      for (let lastId = 0, rows: Row[]; (rows = page.all(lastId) as Row[]).length > 0; ) {
+      for (let lastId = 0, rows: StoredEvent[]; (rows = page.all(lastId) as StoredEvent[]).length > 0; ) {
         for (const row of rows) {
           lastId = row.id;
-          // Рядок із нечитаним часом не має зупиняти оновлення.
-          if (Number.isNaN(Date.parse(row.created_at))) {
-            continue;
+          const event = toNightEvent(row);
+          if (event) {
+            writer.record(event, now);
           }
-          let payload: unknown = null;
-          try {
-            payload = JSON.parse(row.payload);
-          } catch {
-            // Без тіла результат копіювання невідомий; обслуговування й
-            // перевірку стану видно із severity.
-          }
-          const at = eventTime(row.occurred_at, row.created_at);
-          writer.record({ serverId: row.server_id, stream: row.stream, severity: row.severity, payload, at }, now);
         }
       }
     },

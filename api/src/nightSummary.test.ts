@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { describe, expect, it, vi } from 'vitest';
 import { classifyEvent } from './eventStream.js';
 import { addDays, isNightAwaited, kyivWall, kyivWallToMs, latestNight, nightOf, nightStartMs } from './kyivTime.js';
 import { summarizeBackup } from './nightSummary.js';
-import { NightStore } from './nightStore.js';
+import { NightStore, NightWriter } from './nightStore.js';
 import type { Severity } from './schemas.js';
 import { addApprovedServer, buildTestApp } from './testUtils.js';
 
@@ -155,6 +156,41 @@ describe('добова таблиця', () => {
       { night: '2026-01-13', stream: 'health', outcome: 'ok' },
       { night: '2026-01-13', stream: 'maintenance', outcome: 'warning' },
     ]));
+  });
+
+  it('збій підсумку не губить ні події, ні часу копії; ніч стає невідомою, а потім перераховується', () => {
+    const { send, nights, db, id, repository } = setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    send(OK, 'SUCCESS', '2026-01-13T22:00:00.000Z');
+    db.exec("CREATE TRIGGER broken BEFORE INSERT ON backup_nights BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    send({ ...OK, generationId: '20260114_020000', secret: 'таємне' }, 'SUCCESS', '2026-01-14T01:00:00.000Z');
+    expect(repository.listRecentEvents(id, 10)).toHaveLength(2);
+    expect(repository.getServer(id)!.last_backup_ok_at).toBe('2026-01-14T01:00:00.000Z');
+    expect(nights()).toEqual([]);
+    expect(log.mock.calls).toEqual([[`nights: summary failed, server=${id} event=2: boom`]]);
+    const writer = new NightWriter(db);
+    expect(writer.recount('2026-01-14T02:00:00.000Z')).toBe(0);
+    db.exec('DROP TRIGGER broken');
+    expect(writer.recount('2026-01-14T02:00:00.000Z')).toBe(1);
+    expect(nights()).toMatchObject([{ night: '2026-01-13', outcome: 'ok', attempts: 2, generation_id: '20260114_020000' }]);
+    expect(writer.recount('2026-01-14T02:00:00.000Z')).toBe(0);
+    log.mockRestore();
+  });
+
+  it('сотні тисяч елементів у переліку: подію прийнято', async () => {
+    const { app, repository } = buildTestApp();
+    const { apiKey, id } = addApprovedServer(repository);
+    for (const details of [
+      { problems: Array(300_000).fill(1) },
+      { problems: Array(200_000).fill('x') },
+      { stages: Array(20_000).fill({ name: 'x', status: 'ERROR' }) },
+      { componentReasons: Array(40_000).fill({ reason: 'x' }) },
+      { components: Object.fromEntries(Array.from({ length: 30_000 }, (_, i) => [`c${i}`, { success: false }])) },
+    ]) {
+      const body = { category: 'backup', severity: 'ERROR', payload: { message: 'm', component: 'Archive', details: { status: 'FAILED', exitCode: 40, ...details } } };
+      expect((await request(app).post('/api/v1/events').set('X-Api-Key', apiKey).send(body)).status).toBe(202);
+    }
+    expect(repository.listRecentEvents(id, 10)).toHaveLength(5);
   });
 
   it('події копіювання не створюють повідомлень', () => {

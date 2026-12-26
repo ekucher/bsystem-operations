@@ -9,7 +9,7 @@ import { NotificationStore } from './notificationStore.js';
 import { NotificationWorker } from './notificationWorker.js';
 import { OperationsRepository } from './repository.js';
 import { scheduleOfflineMonitor } from './offlineMonitor.js';
-import { NightStore } from './nightStore.js';
+import { NightStore, NightWriter } from './nightStore.js';
 import { scheduleNightCleanup, scheduleNotificationCleanup, scheduleRetentionCleanup } from './retention.js';
 
 // Fail fast with a readable message (not a stack trace, not a silent
@@ -42,7 +42,7 @@ const monitor = new MonitorState();
 const app = createApp(repository, config, db, monitor);
 
 const retentionTimer = scheduleRetentionCleanup(repository, config.eventRetentionDays);
-const nightTimer = scheduleNightCleanup(new NightStore(db));
+const nightTimer = scheduleNightCleanup(new NightStore(db), new NightWriter(db));
 const notifications = new NotificationStore(db);
 const notificationTimer = scheduleNotificationCleanup(notifications, config);
 const notificationWorker = new NotificationWorker(notifications, repository, config, monitor);

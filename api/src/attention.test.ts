@@ -224,7 +224,7 @@ describe('монітор 1.1', () => {
     const failed = { latestByCategory: backup({ status: 'FAILED', exitCode: 41 }) };
     expect(text({ ...failed, failedNightsInRow: 1 })).toEqual(['Резервна копія: архів не пройшов перевірку цілісності (код 41)']);
     expect(text({ ...failed, failedNightsInRow: 3 })).toEqual(['3 ночі поспіль без копії: архів не пройшов перевірку цілісності (код 41)']);
-    expect(keys({ ...failed, failedNightsInRow: 3 })).toEqual(['backup:failed critical']);
+    expect(keys({ ...failed, failedNightsInRow: 3 })).toEqual(['backup:failed:код 41 critical']);
   });
 
   it('кожен етап перевірки стану — окремий ключ; названа служба не повторюється', () => {
@@ -232,6 +232,34 @@ describe('монітор 1.1', () => {
     expect(keys({ latestByCategory: health })).toEqual(['health:Керовані служби critical', 'health:NAS/SMB critical']);
     const services = { items: [{ name: 'BRAVO', status: 'stopped', startMode: 'Automatic' }], reportedAt: AT };
     expect(keys({ latestByCategory: health, services })).toEqual(['service:BRAVO critical', 'health:NAS/SMB critical']);
+  });
+
+  it('решта помилок прогону не ховається за збоєм передачі', () => {
+    const stages = [stage('SFTP: резервні копії', 'OK'), stage('SFTP: BAZA_APP', 'ERROR'), stage('Копіювання архівів на NAS/SMB', 'ERROR')];
+    const both = { latestByCategory: backup({ status: 'COMPLETE', exitCode: 50, stages }) };
+    expect(keys(both)).toEqual(['offsite:smb critical', 'backup:SFTP: BAZA_APP critical']);
+    expect(text(both)[1]).toBe('Резервна копія: SFTP: BAZA_APP: помилка');
+  });
+
+  it('ключ називає етап, компонент або код і не залежить від чисел у тексті', () => {
+    const maintenance = (name: string, details: string) => ({ latestByCategory: { maintenance: entry('ERROR', { message: 'm', details: { exitCode: 60, stages: [{ name, status: 'FAIL', details }] } }) } });
+    expect(keys(maintenance('Реставрація моделі', 'код 2'))).toEqual(['maintenance:Реставрація моделі critical']);
+    expect(keys(maintenance('Крок 12 з 15: 3,5 ГБ', 'x'))).toEqual(keys(maintenance('Крок 9 з 15: 2,1 ГБ', 'y')));
+    const baza = (error: string) => ({ latestByCategory: { bazaSync: entry('ERROR', { message: 'm', details: { components: { BAZA_APP: { success: false, status: 'MUTATION_VIOLATION', error } } } }) } });
+    expect(keys(baza('файлів: 3'))).toEqual(['baza:BAZA_APP:MUTATION_VIOLATION critical']);
+    const failed = (reasonCode: string) => ({ latestByCategory: backup({ status: 'FAILED', exitCode: 40, componentReasons: [{ component: 'DATA', reasonCode, reason: 'на диску 3 ГБ' }] }) });
+    expect(keys(failed('DiskFull'))).toEqual(['backup:failed:DATA:DiskFull critical']);
+    expect(keys(failed('Locked'))).not.toEqual(keys(failed('DiskFull')));
+  });
+
+  it('без жодної копії сервер не «Гаразд»', () => {
+    expect(keys({ last_backup_ok_at: null })).toEqual(['backup:first warning']);
+    expect(keys({ last_backup_ok_at: null, backupOverdue: true })).toEqual(['backup:first critical']);
+  });
+
+  it('успіх із помилковим етапом — попередження', () => {
+    const payload = { message: 'm', details: { stages: [stage('Реставрація моделі', 'FAIL')] } };
+    expect(keys({ latestByCategory: { maintenance: entry('SUCCESS', payload) } })).toEqual(['maintenance:last warning']);
   });
 
   it('етап відновлюваності OK ніде не стає «перевірено»', () => {
@@ -247,13 +275,14 @@ describe('монітор 1.1', () => {
 
   it('«Взяти в роботу»: строк, нова проблема, проблем уже немає', () => {
     const reasons = attentionReasons(server({ isOnline: false, backupOverdue: true }), NOW);
-    const ack = { kind: 'work' as const, until: '2026-01-15T08:00:00.000Z', problemKeys: ['offline', 'backup:overdue'] };
+    const ack = { kind: 'work' as const, until: '2026-01-15T08:00:00.000Z', openKeys: ['offline', 'backup:overdue'], closedAt: null };
     expect(acknowledgementState(ack, reasons, NOW)).toEqual({ active: true, inactiveReason: null, newProblemKeys: [] });
     expect(acknowledgementState(ack, reasons, new Date(ack.until)).inactiveReason).toBe('expired');
-    expect(acknowledgementState({ ...ack, problemKeys: ['offline'] }, reasons, NOW)).toMatchObject({ inactiveReason: 'new_problem', newProblemKeys: ['backup:overdue'] });
+    expect(acknowledgementState({ ...ack, openKeys: ['offline'] }, reasons, NOW)).toMatchObject({ inactiveReason: 'new_problem', newProblemKeys: ['backup:overdue'] });
     expect(acknowledgementState(ack, [], NOW).inactiveReason).toBe('resolved');
-    expect(acknowledgementState({ ...ack, kind: 'planned', problemKeys: [] }, reasons, NOW).active).toBe(true);
+    expect(acknowledgementState({ ...ack, closedAt: AT }, reasons, NOW).inactiveReason).toBe('resolved');
+    expect(acknowledgementState({ ...ack, kind: 'planned', openKeys: [] }, reasons, NOW).active).toBe(true);
     const stopped = attentionReasons(server({ isOnline: false, services: { items: [{ name: 'BRAVO', status: 'stopped', startMode: 'Manual' }], reportedAt: AT } }), NOW);
-    expect(acknowledgementState({ ...ack, kind: 'planned', problemKeys: [] }, stopped, NOW)).toMatchObject({ active: false, newProblemKeys: ['service:BRAVO'] });
+    expect(acknowledgementState({ ...ack, kind: 'planned', openKeys: [] }, stopped, NOW)).toMatchObject({ active: false, newProblemKeys: ['service:BRAVO'] });
   });
 });

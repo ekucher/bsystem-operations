@@ -31,6 +31,13 @@ const STREAM_KEYS: Partial<Record<EventStream, string>> = {
   health: 'health',
 };
 
+export const toLatestStatus = (row: EventRow): LatestCategoryStatus => ({
+  severity: row.severity,
+  occurredAt: row.occurred_at ?? row.created_at,
+  createdAt: row.created_at,
+  payload: parseEventPayload(row.payload),
+});
+
 // Overview needs "latest status" for every server on one poll — groups
 // the flat rows from the repository by server_id so the route handler
 // doesn't repeat this per server.
@@ -44,12 +51,7 @@ export function groupLatestEventsByServer(rows: EventRow[]): Map<string, Record<
     if (!grouped.has(row.server_id)) {
       grouped.set(row.server_id, {});
     }
-    grouped.get(row.server_id)![key] = {
-      severity: row.severity,
-      occurredAt: row.occurred_at ?? row.created_at,
-      createdAt: row.created_at,
-      payload: parseEventPayload(row.payload),
-    };
+    grouped.get(row.server_id)![key] = toLatestStatus(row);
   }
   return grouped;
 }

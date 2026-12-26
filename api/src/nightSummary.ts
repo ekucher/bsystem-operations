@@ -55,6 +55,8 @@ const SMB_COPY = /^(SMB|Копіювання архівів на NAS\/SMB)$/;
 const KNOWN_STAGE =
   /^(Архівація \S+|Перевірка (вільного місця|середовища|складу джерел|шляхів|резервних копій)|Локальна синхронізація BAZA_(APP|WWW)|SFTP: (резервні копії|BAZA_(APP|WWW)(\/BAZA_WWW)?)|SMB|Копіювання архівів на NAS\/SMB|Очищення старих (backup generation|журналів)|Post-backup [Hh]ealth|Notification)$/;
 
+export const isOffsiteCopyStage = (name: string): boolean => name === SFTP_COPY || SMB_COPY.test(name);
+
 const PLACE_STATE: Partial<Record<StageView['status'], CopyState>> = { ok: 'ok', warning: 'warning', error: 'failed' };
 
 function places(details: Record<string, unknown>, complete: boolean): { sftp: CopyState; smb: CopyState } {
@@ -104,7 +106,7 @@ export function summarizeBackup(event: {
     outcome =
       sftp === 'failed' || smb === 'failed'
         ? 'local_only'
-        : event.severity === 'SUCCESS' && sftp !== 'warning' && smb !== 'warning'
+        : event.severity === 'SUCCESS' && !(rawStages(details) ?? []).some(({ status }) => status === 'warning' || status === 'error')
           ? 'ok'
           : 'warning';
   } else if (details.status === 'INCOMPLETE') {
@@ -140,13 +142,28 @@ export function summarizeBackup(event: {
   };
 }
 
-export const severityOutcome = (severity: string): RunOutcome =>
-  severity === 'SUCCESS' ? 'ok' : severity === 'WARNING' ? 'warning' : 'error';
+// Пропущений через зайняте блокування запуск (код 20) нічого не робив, тож і
+// попереднього результату не змінює.
+export const isSkippedRun = (payload: unknown): boolean => toLoosePayload(payload).details.exitCode === 20;
 
+// Результат обслуговування й перевірки стану визначає severity, яку Toolkit
+// виводить із коду завершення. Успіх із помилковим етапом успіхом не є.
+export function streamOutcome(severity: string, payload: unknown): RunOutcome {
+  if (severity !== 'SUCCESS') {
+    return severity === 'WARNING' ? 'warning' : 'error';
+  }
+  const stages = rawStages(toLoosePayload(payload).details) ?? [];
+  return stages.some(({ status }) => status === 'error') ? 'warning' : 'ok';
+}
+
+// null — запуск пропущено.
 export function summarizeStreamNight(event: { severity: string; payload: unknown; at: string }): {
   night: string;
   outcome: RunOutcome;
-} {
+} | null {
+  if (isSkippedRun(event.payload)) {
+    return null;
+  }
   const duration = runDuration(toLoosePayload(event.payload).details) ?? 0;
-  return { night: nightOf(Date.parse(event.at) - duration), outcome: severityOutcome(event.severity) };
+  return { night: nightOf(Date.parse(event.at) - duration), outcome: streamOutcome(event.severity, event.payload) };
 }

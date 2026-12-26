@@ -1,7 +1,7 @@
-import { describeProblems, plural, rawStages, stageProblem, toLoosePayload } from './eventText.js';
+import { describeProblems, plural, problemCauses, rawStages, stageCause, toLoosePayload, type ProblemCause } from './eventText.js';
 import { shortKyivTime } from './kyivTime.js';
 import type { AcknowledgementView, AttentionReason, CopyState, Group, ServiceState } from './monitorViews.js';
-import { isFailedCopy, summarizeBackup } from './nightSummary.js';
+import { isFailedCopy, isOffsiteCopyStage, streamOutcome, summarizeBackup } from './nightSummary.js';
 import type { LatestCategoryStatus } from './serverStatus.js';
 
 // Єдине місце, де вирішується, що потребує уваги. Правила перенесено з
@@ -19,6 +19,8 @@ export interface AttentionInput {
   backupOverdue: boolean;
   services: { items: unknown[]; reportedAt: string } | null;
   latestByCategory: Partial<Record<string, LatestCategoryStatus>>;
+  // Новіша за latestByCategory.backup подія, форми якої монітор не знає.
+  unrecognizedBackup?: LatestCategoryStatus | null;
   failedNightsInRow?: number;
   // Частин копії стало менше, ніж було звично.
   fewerParts?: { since: string; now: number; was: number } | null;
@@ -67,6 +69,28 @@ function serviceReasons(services: AttentionInput['services']): AttentionReason[]
 const summary = (name: string, problems: string[]): string =>
   `${name}: ${problems[0]}${problems.length > 1 ? ` (і ще ${problems.length - 1})` : ''}`;
 
+// Окремий рядок і ключ на кожну причину: нова не має ховатися за вже взятою
+// в роботу. headline стоїть перед першою.
+function causeReasons(prefix: string, name: string, entry: LatestCategoryStatus, causes: ProblemCause[], headline = name): AttentionReason[] {
+  const byCode = new Map<string, string[]>();
+  for (const { code, text } of causes) {
+    byCode.set(code, [...(byCode.get(code) ?? []), text]);
+  }
+  return [...byCode].map(([code, texts], i) => ({
+    key: `${prefix}:${code}`,
+    level: 'critical',
+    text: summary(i === 0 ? headline : name, texts),
+    at: entry.occurredAt,
+  }));
+}
+
+const warningReason = (prefix: string, name: string, entry: LatestCategoryStatus): AttentionReason => ({
+  key: `${prefix}:last`,
+  level: 'warning',
+  text: summary(name, describeProblems(entry.payload)),
+  at: entry.occurredAt,
+});
+
 function backupReasons(entry: LatestCategoryStatus, failedNights: number): AttentionReason[] {
   const { severity, payload, occurredAt: at } = entry;
   const run = summarizeBackup({ stream: 'backup', severity, payload, at });
@@ -83,30 +107,22 @@ function backupReasons(entry: LatestCategoryStatus, failedNights: number): Atten
         : 'Копія лише на сервері: мережева папка її не прийняла';
       reasons.push({ key: 'offsite:smb', level: 'critical', text, at });
     }
-    return reasons;
+    // Решта помилок того самого прогону.
+    const others = (rawStages(toLoosePayload(payload).details) ?? [])
+      .filter(({ name, status }) => status === 'error' && !isOffsiteCopyStage(name))
+      .map(stageCause);
+    return [...reasons, ...causeReasons('backup', NAMES.backup, entry, others)];
   }
-  const problems = describeProblems(payload);
-  const level = severity === 'WARNING' ? 'warning' : 'critical';
-  if (isFailedCopy(run?.outcome) && failedNights >= 2) {
-    return [{ key: 'backup:failed', level, text: summary(`${plural(failedNights, 'ніч', 'ночі', 'ночей')} поспіль без копії`, problems), at }];
+  if (severity === 'WARNING') {
+    return [warningReason('backup', NAMES.backup, entry)];
   }
-  return [{ key: isFailedCopy(run?.outcome) ? 'backup:failed' : 'backup:last', level, text: summary(NAMES.backup, problems), at }];
+  const failed = isFailedCopy(run?.outcome);
+  const headline = failed && failedNights >= 2 ? `${plural(failedNights, 'ніч', 'ночі', 'ночей')} поспіль без копії` : NAMES.backup;
+  return causeReasons(failed ? 'backup:failed' : 'backup', NAMES.backup, entry, problemCauses(payload), headline);
 }
 
-// Перевірка стану збирає різні проблеми в одну подію; ключ на кожен етап
-// потрібен, щоб нова не сховалася за вже взятою в роботу.
-function healthReasons(entry: LatestCategoryStatus, serviceIsCritical: boolean): AttentionReason[] {
-  const { severity, payload, occurredAt: at } = entry;
-  const level = severity === 'WARNING' ? 'warning' : 'critical';
-  const failed = (rawStages(toLoosePayload(payload).details) ?? []).filter((stage) => stage.status === 'error');
-  if (level === 'warning' || failed.length === 0) {
-    return [{ key: 'health:last', level, text: summary(NAMES.health, describeProblems(payload)), at }];
-  }
-  return failed
-    // Ту саму проблему вже названо поіменно.
-    .filter((stage) => !(serviceIsCritical && stage.name === 'Керовані служби'))
-    .map((stage) => ({ key: `health:${stage.name}`, level, text: `${NAMES.health}: ${stageProblem(stage)}`, at }));
-}
+const streamReasons = (prefix: string, name: string, entry: LatestCategoryStatus): AttentionReason[] =>
+  entry.severity === 'WARNING' ? [warningReason(prefix, name, entry)] : causeReasons(prefix, name, entry, problemCauses(entry.payload));
 
 const HOUR_MS = 3_600_000;
 // Скільки годин дані ще вважаються свіжими. BAZA тут немає: синхронізацію
@@ -175,33 +191,45 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
   if (server.backupOverdue) {
     const at = server.last_backup_ok_at;
     reasons.push({
-      key: 'backup:overdue',
+      key: at ? 'backup:overdue' : 'backup:first',
       level: 'critical',
       text: at ? `Копію прострочено: остання успішна ${time(at)}` : 'Копію прострочено: жодної успішної ще не було',
       at,
     });
+  } else if (!server.last_backup_ok_at && server.last_seen_at) {
+    // Без жодної копії сервер не буває справним.
+    reasons.push({ key: 'backup:first', level: 'warning', text: 'Чекаємо першої резервної копії', at: null });
   }
   const services = serviceReasons(server.services);
   reasons.push(...services);
   const problem = (key: StateKey): LatestCategoryStatus | null => {
     const entry = server.latestByCategory[key];
-    return entry && entry.severity !== 'SUCCESS' ? entry : null;
+    if (!entry || entry.severity !== 'SUCCESS') {
+      return entry ?? null;
+    }
+    // Успіх із помилковим етапом.
+    return key !== 'backup' && streamOutcome(entry.severity, entry.payload) === 'warning' ? { ...entry, severity: 'WARNING' } : null;
   };
   const backup = problem('backup');
   if (backup) {
     reasons.push(...backupReasons(backup, server.failedNightsInRow ?? 0));
   }
+  if (server.unrecognizedBackup) {
+    reasons.push(...unrecognizedReasons(server.unrecognizedBackup));
+  }
   const maintenance = problem('maintenance');
   if (maintenance) {
-    reasons.push(lastRunReason('maintenance:last', NAMES.maintenance, maintenance));
+    reasons.push(...streamReasons('maintenance', NAMES.maintenance, maintenance));
   }
   const health = problem('health');
   if (health) {
-    reasons.push(...healthReasons(health, services.some(({ level }) => level === 'critical')));
+    // Зупинену службу вже названо поіменно.
+    const named = services.some(({ level }) => level === 'critical');
+    reasons.push(...streamReasons('health', NAMES.health, health).filter(({ key }) => !(named && key === 'health:Керовані служби')));
   }
   const baza = problem('bazaSync');
   if (baza) {
-    reasons.push(lastRunReason('baza:last', NAMES.bazaSync, baza));
+    reasons.push(...streamReasons('baza', NAMES.bazaSync, baza));
   }
   if (server.fewerParts) {
     const { since, now: parts, was } = server.fewerParts;
@@ -216,12 +244,19 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
   return reasons.sort((a, b) => Number(b.level === 'critical') - Number(a.level === 'critical'));
 }
 
-const lastRunReason = (key: string, name: string, entry: LatestCategoryStatus): AttentionReason => ({
-  key,
-  level: entry.severity === 'WARNING' ? 'warning' : 'critical',
-  text: summary(name, describeProblems(entry.payload)),
-  at: entry.occurredAt,
-});
+// Подія копіювання, з якої результату не видно: збій вона не скасовує.
+function unrecognizedReasons(entry: LatestCategoryStatus): AttentionReason[] {
+  return entry.severity === 'ERROR' || entry.severity === 'CRITICAL'
+    ? causeReasons('backup', NAMES.backup, entry, problemCauses(entry.payload))
+    : [
+        {
+          key: 'backup:unrecognized',
+          level: 'warning',
+          text: `${NAMES.backup}: незрозумілий звіт сервера, результат невідомий`,
+          at: entry.occurredAt,
+        },
+      ];
+}
 
 export const criticalKeys = (attention: AttentionReason[]): string[] =>
   attention.filter(({ level }) => level === 'critical').map(({ key }) => key);
@@ -242,22 +277,31 @@ export function compareByAttention<T extends { status: string; hostname: string;
 }
 
 // Планові роботи пояснюють лише мовчання сервера.
-const PLANNED_KEYS = ['offline', 'backup:overdue'];
+const PLANNED_KEYS = ['offline', 'backup:overdue', 'backup:first'];
+
+export interface AcknowledgementRow {
+  kind: 'work' | 'planned';
+  until: string;
+  // Проблеми, що ще тривають, відколи їх узяли в роботу. Та, що зникла,
+  // звідси вибуває назавжди: її повернення — нова проблема.
+  openKeys: string[];
+  closedAt: string | null;
+}
 
 export function acknowledgementState(
-  ack: { kind: 'work' | 'planned'; until: string; problemKeys: string[] },
+  ack: AcknowledgementRow,
   attention: AttentionReason[],
   now: Date,
 ): Pick<AcknowledgementView, 'active' | 'inactiveReason' | 'newProblemKeys'> {
   const critical = criticalKeys(attention).filter((key) => ack.kind !== 'planned' || !PLANNED_KEYS.includes(key));
-  const newProblemKeys = critical.filter((key) => !ack.problemKeys.includes(key));
+  const newProblemKeys = critical.filter((key) => !ack.openKeys.includes(key));
   const inactiveReason =
-    Date.parse(ack.until) <= now.getTime()
-      ? 'expired'
-      : newProblemKeys.length > 0
-        ? 'new_problem'
-        : ack.kind === 'work' && critical.length === 0
-          ? 'resolved'
+    ack.closedAt !== null || (ack.kind === 'work' && critical.length === 0)
+      ? 'resolved'
+      : Date.parse(ack.until) <= now.getTime()
+        ? 'expired'
+        : newProblemKeys.length > 0
+          ? 'new_problem'
           : null;
   return { active: inactiveReason === null, inactiveReason, newProblemKeys };
 }
