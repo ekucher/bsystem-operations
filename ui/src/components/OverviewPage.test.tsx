@@ -143,7 +143,7 @@ describe('огляд 1.1', () => {
     const user = userEvent.setup();
     render(<App />);
     expect(screen.queryByRole('group', { name: 'Період' })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: /^Статистика: / }));
+    await user.click(await screen.findByRole('button', { name: /^(Показати|Сховати) статистику/ }));
     await user.click(await screen.findByRole('button', { name: '7 діб' }));
     expect(window.location.hash).toBe('#/?period=7');
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/v1/admin/fleet/nights?days=7', expect.anything()));
@@ -205,7 +205,7 @@ describe('огляд 1.1', () => {
     none.stages.backup = { total: 1, counts: { ok: 0, warning: 0, error: 0, none: 1, off: 0 }, servers: { ok: [], warning: [], error: [], none: [good.id], off: [] } };
     install(overview([good]), 'admin', (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(none)) : undefined));
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /^Статистика: / }));
+    await userEvent.click(await screen.findByRole('button', { name: /^(Показати|Сховати) статистику/ }));
     expect(await screen.findByRole('button', { name: '1 без результату' })).toBeInTheDocument();
   });
 
@@ -236,7 +236,7 @@ describe('огляд за налаштуваннями', () => {
     render(<App />);
     await screen.findByRole('link', { name: 'Я' });
     expect(rowIds()).toEqual(['y', 'x']);
-    expect(screen.getByRole('button', { name: /^Статистика: / })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Сховати статистику' })).toHaveAttribute('aria-expanded', 'true');
     await user.click(screen.getByRole('button', { name: 'Фільтри' }));
     const sort = screen.getByRole('combobox', { name: 'Сортування' });
     expect(sort).toHaveValue('code');

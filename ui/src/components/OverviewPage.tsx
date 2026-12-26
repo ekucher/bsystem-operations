@@ -137,8 +137,8 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
         })}
       </div>
       <div className="tools">
-        <button type="button" className="btn" aria-expanded={panel} onClick={() => setPanel(!panel)}>Фільтри{active > 0 && ` (${active})`}</button>
-        <button type="button" className="btn" aria-expanded={stats} onClick={() => setStats(!stats)}>Статистика: {period.kind === 'night' ? 'поточна доба' : period.kind === 'days' ? `${period.n} діб` : 'свій період'}</button>
+        <button type="button" className="btn" aria-expanded={panel} onClick={() => setPanel(!panel)}>{panel ? 'Сховати фільтри' : 'Фільтри'}{active > 0 && ` (${active})`}</button>
+        <button type="button" className="btn" aria-expanded={stats} onClick={() => setStats(!stats)}>{stats ? 'Сховати статистику' : <>Показати статистику: {period.kind === 'night' ? 'поточна доба' : period.kind === 'days' ? `${period.n} діб` : 'свій період'}</>}</button>
       </div>
       {panel && (
         <div className="selects open tools-panel">

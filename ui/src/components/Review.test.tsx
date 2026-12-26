@@ -156,7 +156,7 @@ describe('зауваження рев’ю P3', () => {
     data.stages.backup = { total: 1, counts: { ok: 0, warning: 0, error: 0, none: 1, off: 0 }, servers: { ok: [], warning: [], error: [], none: ['a'], off: [] } };
     install(overview([one]), (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(data)) : undefined));
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /^Статистика: / }));
+    await userEvent.click(await screen.findByRole('button', { name: /^(Показати|Сховати) статистику/ }));
     expect(await screen.findByRole('button', { name: '1 немає даних' })).toBeInTheDocument();
   });
 
