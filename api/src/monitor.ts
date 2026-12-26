@@ -269,7 +269,7 @@ export class Monitor {
       return [
         {
           night,
-          state: row ? (row.outcome === 'skipped' ? 'pending' : row.outcome) : isNightAwaited(night, now) ? 'pending' : 'nodata',
+          state: row && row.outcome !== 'skipped' ? row.outcome : isNightAwaited(night, now) ? 'pending' : 'nodata',
           startedAt: row?.started_at ?? null,
           finishedAt: row?.finished_at ?? null,
           durationMs: row?.duration_ms ?? null,

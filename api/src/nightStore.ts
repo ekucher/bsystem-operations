@@ -163,14 +163,27 @@ export class NightStore {
       .iterate(from, to) as IterableIterator<[string, string, BackupRun['outcome'], string | null, string | null]>;
   }
 
-  // Найгірший результат сервера за період.
-  fleetStreamResults(from: string, to: string): { server_id: string; stream: 'maintenance' | 'health'; worst: number }[] {
+  // Найгірший результат сервера за період і скільки ночей його мають, рахуючи
+  // від першої очікуваної (expectedFrom) до settledTo.
+  fleetStreamResults(
+    from: string,
+    to: string,
+    expectedFrom: Record<string, string>,
+    settledTo: string,
+  ): { server_id: string; stream: 'maintenance' | 'health'; worst: number; settled: number }[] {
     return this.db
       .prepare(
-        `SELECT server_id, stream, MAX(CASE outcome WHEN 'error' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END) AS worst
-         FROM stream_nights WHERE night BETWEEN ? AND ? GROUP BY server_id, stream`,
+        `SELECT n.server_id, n.stream, MAX(CASE n.outcome WHEN 'error' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END) AS worst,
+           SUM(n.night >= expected.value AND n.night <= ?) AS settled
+         FROM json_each(?) AS expected CROSS JOIN stream_nights n
+         WHERE n.server_id = expected.key AND n.night BETWEEN ? AND ? GROUP BY n.server_id, n.stream`,
       )
-      .all(from, to) as { server_id: string; stream: 'maintenance' | 'health'; worst: number }[];
+      .all(settledTo, JSON.stringify(expectedFrom), from, to) as {
+      server_id: string;
+      stream: 'maintenance' | 'health';
+      worst: number;
+      settled: number;
+    }[];
   }
 
   deleteOlderThan(night: string): number {

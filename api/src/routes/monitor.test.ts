@@ -204,15 +204,39 @@ describe('ночі', () => {
     event(ok, 'maintenance', 'SUCCESS', '2026-01-13T23:30:00.000Z');
     const { body } = await get('/fleet/nights?from=2026-01-12&to=2026-01-13');
     const row = (id: string) => body.servers.find((s: { serverId: string }) => s.serverId === id);
-    expect([ok, bad, silent, office, fresh].map((id) => row(id).cells)).toEqual(['LO', 'P.', 'NN', 'NN', '-N']);
+    expect([ok, bad, silent, office, fresh].map((id) => row(id).cells)).toEqual(['LO', 'PN', 'NN', 'NN', '-N']);
     expect(row(ok).results).toEqual({ backup: 'ok', offsite: 'error', maintenance: 'error', health: 'none' });
+    // Прогін, пропущений через зайняте блокування, копії не дав.
+    expect((await get(`/servers/${bad}/nights`)).body.nights[0]).toMatchObject({ state: 'nodata', attempts: 0, reason: 'пропущено: уже працює інший екземпляр (код 20)' });
     expect(row(office).results.backup).toBe('off');
     expect(body.stages.backup).toMatchObject({ total: 4, counts: { ok: 1, warning: 0, error: 1, none: 2, off: 1 }, servers: { ok: [ok], error: [bad], off: [office] } });
     expect(body.columns.map((c: { total: number }) => c.total)).toEqual([4, 5]);
-    expect(body.columns[1].counts).toEqual({ full: 1, local: 0, partial: 0, failed: 0, nodata: 3, wait: 1 });
+    expect(body.columns[1].counts).toEqual({ full: 1, local: 0, partial: 0, failed: 0, nodata: 4, wait: 0 });
     // До 08:00 результату останньої ночі ще чекають.
     vi.setSystemTime('2026-01-14T05:00:00.000Z');
     expect((await get('/fleet/nights')).body.servers.map((s: { cells: string }) => s.cells).sort()).toEqual(['.', '.', '.', '.', 'O']);
+  });
+
+  it('порожні ночі періоду не ховаються за однією повною', async () => {
+    const { add, backup, event, get, db } = await setup();
+    const id = add();
+    const results = async (query: string) => (await get(`/fleet/nights?${query}`)).body.servers[0].results;
+    backup(id, '20260107_230000', '2026-01-07T22:00:00.000Z', [...LOCAL, SFTP_OK]);
+    event(id, 'maintenance', 'SUCCESS', '2026-01-08T00:30:00.000Z');
+    event(id, 'health', 'WARNING', '2026-01-08T00:30:00.000Z');
+    const { body } = await get('/fleet/nights?days=7');
+    expect(body.servers[0]).toMatchObject({ cells: 'ONNNNNN', results: { backup: 'none', offsite: 'none', maintenance: 'none', health: 'warning' } });
+    expect(body.stages.backup).toMatchObject({ total: 1, counts: { ok: 0, none: 1 } });
+    expect(await results('from=2026-01-07&to=2026-01-07')).toEqual({ backup: 'ok', offsite: 'ok', maintenance: 'ok', health: 'warning' });
+    // Ночі, якої ще чекають, успіх не заперечує.
+    vi.setSystemTime('2026-01-08T20:30:00.000Z');
+    expect((await results('days=2')).backup).toBe('ok');
+    vi.setSystemTime(NOW);
+    db.exec("UPDATE servers SET server_profile = 'working-hours'");
+    expect((await results('days=7')).backup).toBe('ok');
+    expect((await results('days=6')).backup).toBe('off');
+    db.exec('DELETE FROM backup_nights');
+    expect((await results('days=30')).backup).toBe('none');
   });
 
   it('понад 90 ночей — тижні від понеділка; період обмежено', async () => {
