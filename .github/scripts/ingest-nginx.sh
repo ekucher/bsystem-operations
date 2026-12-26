@@ -123,10 +123,21 @@ code client-a 202 -H "X-Api-Key: $key" -d '{"category":"backup","severity":"SUCC
 echo "== решта закрита"
 for path in / /health /api/v1/auth/login /api/v1/admin/servers /api/v1/enroll; do code client-a 404 "$path"; done
 
+echo "== чуже ім'я сайту не доходить до API як успіх"
+code client-a 404 -H 'Host: other.example.org' /
+code client-a 200 -H 'Host: other.example.org' /ready
+
 echo "== повз nginx не пускає"
-if docker compose exec -T stranger curl -sk --max-time 5 --connect-to "$name:443:ingest:443" "https://$name/ready" </dev/null; then
-  fail "ingest answers a client that is not nginx"
-fi
+# TLS має встановитися (time_appconnect > 0), а відповіді не бути: інакше
+# перевірку «пройшла» б і звичайна помилка мережі.
+got=$(docker compose exec -T stranger curl -sk --max-time 5 -o /dev/null -w '%{http_code} %{time_appconnect}' \
+  --connect-to "$name:443:ingest:443" "https://$name/ready" </dev/null || true)
+echo "$got"
+case "$got" in
+  "000 0.000000" | "") fail "stranger did not reach ingest, the check proves nothing" ;;
+  "000 "*) ;;
+  *) fail "ingest answers a client that is not nginx" ;;
+esac
 
 echo "== заклади мають окремі адреси, підроблений заголовок не діє"
 docker compose exec -T client-b sh -c "for i in \$(seq 1 30); do curl -sk -o /dev/null -w '%{http_code}\n' -H \"X-Forwarded-For: 198.51.100.\$i\" https://$name/api/v1/notifications/x; done" </dev/null | sort | uniq -c | grep -Eq '^ *30 401$' \
@@ -150,6 +161,6 @@ fake="fake-$(openssl rand -hex 16)"
 code client-a 502 -H "X-Api-Key: $fake" -H "X-Enrollment-Claim: $fake" -d "{\"code\":\"$fake\"}" /api/v1/register
 sleep 1
 docker compose logs > "$work/all.log" 2>&1
-grep -q 'http.log.error' "$work/all.log" || fail "no error record, the check proves nothing"
+grep 'http.log.error' "$work/all.log" | grep -q '/api/v1/register' || fail "no error record, the check proves nothing"
 if grep -qF -e "$fake" -e "$key" -e "$enrollment" -e "$claim" "$work/all.log"; then fail "a secret found in the logs"; fi
 echo "УСЕ ПРОЙДЕНО"

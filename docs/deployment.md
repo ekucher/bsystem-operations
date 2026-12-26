@@ -280,31 +280,40 @@ Edge і Chrome користуються тим самим сховищем; Fire
 
 1. Створіть DNS-ім'я із записом `A` на nginx (без `AAAA`) і отримайте для нього
    сертифікат, як для інших своїх сайтів.
-2. На машині з dashboard додайте в `.env` три рядки з кроку 2 вище, адресу, з
-   якої приходить nginx, і файл `docker-compose.nginx.yml`:
+2. На машині з dashboard додайте в `.env` три рядки з кроку 2 вище й адресу, з
+   якої приходить nginx, а до наявного `COMPOSE_FILE` допишіть
+   `:docker-compose.nginx.yml`:
 
    ```
    INGEST_PROXY_IP=192.0.2.20
    COMPOSE_FILE=docker-compose.yml:docker-compose.lan.yml:docker-compose.nginx.yml
    ```
 
-   Виконайте `docker compose up -d` і збережіть сертифікат для nginx (не секрет):
+   Виконайте `docker compose up -d` і збережіть сертифікат для nginx (не секрет).
+   Якщо файлу ще немає, повторіть за кілька секунд:
 
    ```bash
    docker compose exec -T ingest cat /data/caddy/pki/authorities/local/root.crt > bravo-ingest-root.crt
    ```
 3. На nginx покладіть його в `/etc/nginx/`, додайте сайт за зразком
    [`nginx.conf.example`](../deploy/public/nginx.conf.example) і спершу дозвольте
-   лише свою адресу (`allow`, `deny all`). Обмеження зніміть після
+   лише свою адресу (`allow`, `deny all`). Застосуйте:
+   `nginx -t && nginx -s reload`. Обмеження зніміть після
    [`public-ingest-checklist.md`](public-ingest-checklist.md).
 
 Порт 8443 відповідає лише адресі `INGEST_PROXY_IP`; обмежте його й фаєрволом.
 Перед цим nginx не має стояти ще один проксі чи CDN: усі заклади мали б одну
-адресу. Якщо том `ingest-caddy-data` видалити, сертифікат для nginx треба взяти
-знову.
+адресу. На новій машині або без тому `ingest-caddy-data` сертифікат для nginx треба
+взяти знову: доти nginx відповідає 502, а агенти тримають події в черзі. Перед
+відкатом на версію без `docker-compose.nginx.yml` приберіть його з
+`COMPOSE_FILE`.
 
-Вимкнути: `docker compose --profile ingest rm -sf ingest ingest-gate`, далі
-приберіть ці рядки з `.env` і виконайте `docker compose up -d`.
+### Вимкнути вхід для закладів
+
+Виконайте `docker compose --profile ingest rm -sf ingest ingest-gate`. Далі в
+`.env` приберіть `INGEST_PORT`, `OPERATIONS_PUBLIC_URL` і `COMPOSE_PROFILES`, а за
+власного nginx ще `INGEST_PROXY_IP` і лише частину `:docker-compose.nginx.yml` з
+`COMPOSE_FILE` — сам рядок лишіть. Потім `docker compose up -d`.
 
 ## Сповіщення
 
