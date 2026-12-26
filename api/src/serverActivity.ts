@@ -7,6 +7,7 @@ import type {
   EventPageView,
   EventView,
   MaintenanceRunView,
+  MaintenanceSummary,
   RecoveryView,
   ServiceHistoryView,
   ServiceState,
@@ -16,7 +17,7 @@ import type { BackupNightRow } from './nightStore.js';
 import { isCompleteCopy, isSkippedRun, runDuration, streamOutcome, summarizeBackup } from './nightSummary.js';
 import type { EventRow } from './repository.js';
 import type { EventKind, EventPageQuery } from './schemas.js';
-import { parseEventPayload } from './serverStatus.js';
+import { parseEventPayload, type LatestCategoryStatus } from './serverStatus.js';
 
 const STREAMS: Record<EventKind, string[]> = {
   backup: ['backup', 'backup_notice'],
@@ -62,17 +63,18 @@ function toEventView(row: EventRow): EventView {
 const startOf = (at: string, durationMs: number | null): string | null =>
   durationMs === null ? null : new Date(Date.parse(at) - durationMs).toISOString();
 
+export function summarizeMaintenance({ severity, payload, occurredAt }: Pick<LatestCategoryStatus, 'severity' | 'payload' | 'occurredAt'>): MaintenanceSummary {
+  const durationMs = runDuration(toLoosePayload(payload).details);
+  return { outcome: streamOutcome(severity, payload), startedAt: startOf(occurredAt, durationMs), finishedAt: occurredAt, durationMs };
+}
+
 function toMaintenanceRun(row: EventRow): MaintenanceRunView {
   const payload = toLoosePayload(parseEventPayload(row.payload));
-  const durationMs = runDuration(payload.details);
-  const outcome = streamOutcome(row.severity, payload);
+  const summary = summarizeMaintenance({ severity: row.severity, payload, occurredAt: eventAt(row) });
   return {
     eventId: row.id,
-    outcome,
-    startedAt: startOf(eventAt(row), durationMs),
-    finishedAt: eventAt(row),
-    durationMs,
-    reasons: outcome === 'ok' ? [] : describeProblems(payload),
+    ...summary,
+    reasons: summary.outcome === 'ok' ? [] : describeProblems(payload),
     stages: viewStages(payload.details),
   };
 }

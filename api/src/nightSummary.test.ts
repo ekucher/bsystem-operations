@@ -101,8 +101,8 @@ describe('добова таблиця', () => {
     const ctx = buildTestApp();
     const { id } = addApprovedServer(ctx.repository);
     const store = new NightStore(ctx.db);
-    const send = (details: Record<string, unknown>, severity: Severity, at: string, eventId?: string) =>
-      ctx.repository.insertEvent({ serverId: id, category: 'backup', severity, payload: { message: 'm', component: 'Archive', details }, now: '2026-01-20T10:00:00.000Z', occurredAt: at, eventId });
+    const send = (details: Record<string, unknown>, severity: Severity, at: string, eventId?: string, now = '2026-01-20T10:00:00.000Z') =>
+      ctx.repository.insertEvent({ serverId: id, category: 'backup', severity, payload: { message: 'm', component: 'Archive', details }, now, occurredAt: at, eventId });
     const nights = () => store.backupNights(id, '2026-01-01', '2026-02-01');
     return { ...ctx, id, store, send, nights };
   };
@@ -153,8 +153,8 @@ describe('добова таблиця', () => {
     send('health', 'CRITICAL', '2026-01-13T22:00:00.000Z');
     send('maintenance', 'WARNING', '2026-01-13T23:30:00.000Z');
     expect(store.streamNights(id, '2026-01-01', '2026-02-01')).toEqual(expect.arrayContaining([
-      { night: '2026-01-13', stream: 'health', outcome: 'ok' },
-      { night: '2026-01-13', stream: 'maintenance', outcome: 'warning' },
+      { night: '2026-01-13', stream: 'health', outcome: 'ok', duration_ms: null },
+      { night: '2026-01-13', stream: 'maintenance', outcome: 'warning', duration_ms: null },
     ]));
   });
 
@@ -174,6 +174,45 @@ describe('добова таблиця', () => {
     expect(writer.recount('2026-01-14T02:00:00.000Z')).toBe(1);
     expect(nights()).toMatchObject([{ night: '2026-01-13', outcome: 'ok', attempts: 2, generation_id: '20260114_020000' }]);
     expect(writer.recount('2026-01-14T02:00:00.000Z')).toBe(0);
+    log.mockRestore();
+  });
+
+  it('ніч, події якої вже видалено, збій підсумку не стирає', () => {
+    const { send, nights, db } = setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    send(OK, 'SUCCESS', '2026-01-13T22:00:00.000Z');
+    const before = nights();
+    db.exec("CREATE TRIGGER broken BEFORE INSERT ON backup_nights BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    send({ ...OK, generationId: '20260113_220000' }, 'SUCCESS', '2026-01-13T21:00:00.000Z', undefined, '2026-04-20T07:00:00.000Z');
+    db.exec('DROP TRIGGER broken');
+    expect(nights()).toEqual(before);
+    // Ніч, що постаріла в черзі, теж не чіпати.
+    db.exec("INSERT INTO night_recounts (server_id, night) SELECT server_id, night FROM backup_nights");
+    expect(new NightWriter(db).recount('2026-04-20T07:00:00.000Z')).toBe(0);
+    expect(nights()).toEqual(before);
+    expect(db.prepare('SELECT * FROM night_recounts').all()).toEqual([]);
+    log.mockRestore();
+  });
+
+  it('перерахунок — частинами; те, що не вдається, черги не займає', () => {
+    const { db, id } = setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const now = '2026-04-01T07:00:00.000Z';
+    const add = db.prepare('INSERT INTO night_recounts (server_id, night) VALUES (?, ?)');
+    for (let i = 0; i < 70; i += 1) {
+      add.run(id, addDays('2026-01-15', i));
+    }
+    const left = () => (db.prepare('SELECT COUNT(*) AS n FROM night_recounts').get() as { n: number }).n;
+    const writer = new NightWriter(db);
+    expect([writer.recount(now), left(), writer.recount(now), left()]).toEqual([50, 20, 20, 0]);
+    add.run(id, '2026-03-01');
+    db.exec("CREATE TRIGGER stuck BEFORE DELETE ON night_recounts WHEN OLD.night = '2026-03-01' BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    expect(writer.recount(now)).toBe(0);
+    log.mockClear();
+    expect(writer.recount(now, { retryFailed: false })).toBe(0);
+    expect(log).not.toHaveBeenCalled();
+    add.run(id, '2026-02-01');
+    expect(writer.recount(now, { limit: 1 })).toBe(1);
     log.mockRestore();
   });
 

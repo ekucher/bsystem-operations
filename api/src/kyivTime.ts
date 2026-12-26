@@ -79,3 +79,6 @@ export function shortKyivTime(iso: string, now: Date = new Date()): string {
   const [date, time] = full.split(' ');
   return `${date.slice(6) === kyivTime(now.toISOString())!.slice(6, 10) ? date.slice(0, 5) : date}, ${time}`;
 }
+
+// Найдавніша ніч, події якої ще точно не видалено.
+export const oldestDetailedNight = (now: Date, retentionDays: number): string => addDays(nightOf(now.getTime() - retentionDays * DAY_MS), 1);
