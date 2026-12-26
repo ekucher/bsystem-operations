@@ -1,7 +1,7 @@
 // Єдиний словник і розбір подій Toolkit для людини. Екран бере звідси готові
 // тексти: що сталося, що це означає, що робити. Коди, назви кроків і шляхи —
 // лише в tech («Подробиці для техпідтримки»).
-import type { RunOutcome, StageView } from './monitorViews.js';
+import type { RunOutcome, StageView, StatusColumn } from './monitorViews.js';
 
 interface Words {
   text: string;
@@ -255,7 +255,7 @@ function copyStep(component: string, details: string, exitCode: unknown, warned:
 // Передача BAZA на SFTP. details — «СТАТУС: пояснення» від BRAVO.BazaSync. У
 // циклі буває кілька бід, а статус один, тож змінені файли шукаємо й у
 // поясненні: зупинка через них — захист копії, а не збій зв'язку.
-const FILES_DIFFER = /MUTATION_VIOLATION|REMOTE_CONFLICT|AUDIT_DRIFT|змінено вже підтверджені файли|розбіжністю Full Audit|конфлікти з файлами/;
+export const FILES_DIFFER = /MUTATION_VIOLATION|REMOTE_CONFLICT|AUDIT_DRIFT|змінено вже підтверджені файли|розбіжністю Full Audit|конфлікти з файлами/;
 const BAD_NAMES = /INCOMPATIBLE_NAME|несумісн\S+ (?:з SFTP )?імен/;
 
 function bazaTransferStep(part: string, details: string): Step {
@@ -457,7 +457,7 @@ export function rawStages(details: Record<string, unknown>): StageView[] | null 
 
 // Крок, про який людина має знати: збій, зауваження або пропуск через обрив.
 const isBad = ({ status, details }: StageFacts): boolean => status === 'error' || status === 'warning' || isBlocked({ status, details });
-const isBlocked = ({ status, details }: Pick<StageFacts, 'status' | 'details'>): boolean => status === 'skipped' && INTERRUPTED.test(details ?? '');
+export const isBlocked = ({ status, details }: Pick<StageFacts, 'status' | 'details'>): boolean => status === 'skipped' && INTERRUPTED.test(details ?? '');
 
 function stageWords(stage: StageFacts, exitCode: unknown): Words {
   const { name, status, details } = stage;
@@ -707,6 +707,39 @@ export function eventTitle(kind: string, outcome: RunOutcome | 'skipped', payloa
       return copy ?? cloudTerms(humanMessage(loose.message));
   }
 }
+
+// Стовпці екрана «Стан серверів», у порядку показу.
+export const STATUS_COLUMNS: { key: StatusColumn; title: string }[] = [
+  { key: 'backup', title: 'Резервна копія' },
+  { key: 'sftp', title: 'Хмара' },
+  { key: 'smb', title: 'Мережева папка' },
+  { key: 'baza', title: 'Копія BAZA' },
+  { key: 'services', title: STEPS.get('Керовані служби')!.title },
+  { key: 'disk', title: STEPS.get('Перевірка вільного місця')!.title },
+  { key: 'repair', title: 'Ремонт бази' },
+  { key: 'fileSize', title: STEPS.get('Перевірка розмірів .md')!.title },
+  { key: 'ids', title: 'Запас номерів' },
+  { key: 'logs', title: 'Журнали' },
+  { key: 'connection', title: 'Зв’язок' },
+];
+
+const CHECK_TASKS = `Перевірте, чи працює сервер і чи запускаються на ньому завдання BRAVO. Якщо так: ${askAdmin}`;
+export const STATUS_WORDS = {
+  ok: { text: 'Гаразд' },
+  online: { text: 'Сервер на зв’язку' },
+  offHours: { text: 'Вимкнено: сервер робочого часу', meaning: 'Це не збій: сервер вимикають на ніч і вихідні.' },
+  off: { text: 'Вимкнено на цьому сервері' },
+  servicesOff: { text: 'Усі служби вимкнено навмисно' },
+  noData: { text: 'Немає даних', meaning: 'У збережених подіях немає жодного результату: етап ще не виконувався або вимкнений.' },
+  // Дату додає fleetStatus.ts.
+  stale: { text: 'Прострочено: свіжого результату немає', meaning: 'Останній результат був добрий, але вже застарів.', action: CHECK_TASKS },
+  staleBaza: {
+    text: 'Прострочено: свіжого результату немає',
+    meaning: 'Останній результат був добрий, але вже застарів. Якщо копіювання BAZA вимкнули навмисно, це не збій.',
+    action: CHECK_TASKS,
+  },
+  staleRepair: { text: 'Не виконано за 7 днів', meaning: 'Базу мають ремонтувати щотижня.', action: `Перегляньте журнал обслуговування на сервері. Якщо причини не видно: ${askAdmin}` },
+} satisfies Record<string, Words>;
 
 export function plural(n: number, one: string, few: string, many: string): string {
   const tens = n % 100;

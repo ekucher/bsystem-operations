@@ -667,6 +667,18 @@ export class OperationsRepository {
       .all(serverId, stream, before, limit) as EventRow[];
   }
 
+  private streamEventsStatement: Statement | undefined;
+
+  // Давніші за останню подію потоку, без межі й по одній: читач зупиняється,
+  // щойно знайшов потрібне.
+  olderStreamEvents(serverId: string, stream: EventStream): IterableIterator<EventRow> {
+    this.streamEventsStatement ??= this.db.prepare(
+      `SELECT * FROM events WHERE server_id = ? AND stream = ?
+       ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC LIMIT -1 OFFSET 1`,
+    );
+    return this.streamEventsStatement.iterate(serverId, stream) as IterableIterator<EventRow>;
+  }
+
   private healthLogWarnings: Statement | undefined;
 
   // Скільки попереджень лишили в журналі останні перевірки стану, найновіша

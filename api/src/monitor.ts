@@ -1,9 +1,11 @@
-import { acknowledgementState, attentionReasons, criticalKeys, groupOf, healthLog, USUAL_LOG_CHECKS, type AttentionInput } from './attention.js';
+import { acknowledgementState, attentionReasons, criticalKeys, groupOf, healthLog, USUAL_LOG_CHECKS, type AttentionInput, type StateKey } from './attention.js';
 import { CaseStore, type AcknowledgementRecord } from './cases.js';
 import type { AppConfig } from './config.js';
 import type { Db } from './db.js';
-import { healthCount, lowerFirst } from './eventText.js';
+import type { EventStream } from './eventStream.js';
+import { healthCount, lowerFirst, STATUS_COLUMNS } from './eventText.js';
 import { firstExpectedNight, fleetNights, nightsOf, resolvePeriod, type Period } from './fleetNights.js';
+import { serverStatus } from './fleetStatus.js';
 import { InstitutionStore } from './institutions.js';
 import { addDays, isNightAwaited, latestNight } from './kyivTime.js';
 import type {
@@ -15,6 +17,7 @@ import type {
   CopyState,
   EventPageView,
   FleetNightsView,
+  FleetStatusView,
   FleetSummary,
   Group,
   HealthSummary,
@@ -46,6 +49,7 @@ const RECENT_NIGHTS = 60;
 // Скільки незрозумілих подій поспіль переглянути, шукаючи зрозумілу.
 const LOOK_BACK_EVENTS = 50;
 const STATE_STREAMS = [['backup', 'backup'], ['maintenance', 'maintenance'], ['health', 'health'], ['bazaSync', 'baza_sync']] as const;
+const STREAM_OF = Object.fromEntries(STATE_STREAMS) as Record<StateKey, EventStream>;
 const CARD_NIGHTS = 30;
 const CARD_EVENTS = 100;
 // Спільна причина й «мовчать майже всі»: скільки серверів уже не збіг.
@@ -228,6 +232,62 @@ export class Monitor {
     return criticalKeys(reasons);
   }
 
+  // Стан сервера й причини уваги: спільне для огляду, картки й таблиці станів.
+  private assess(server: ServerRow, latest: Latest, nights: BackupNightRow[], total: CopyTotals | undefined, now: Date) {
+    const connection = connectionState(server, now, this.config);
+    const localOkAt = later(total?.local_ok_at, server.last_backup_ok_at);
+    const local: ServerRow = { ...server, last_backup_ok_at: localOkAt };
+    const { state, unrecognizedBackup } = this.recognized(server.id, latest);
+    const health = this.healthOf(server.id, state.health);
+    const input: AttentionInput = {
+      ...local,
+      connection,
+      isOnline: connection === 'online',
+      backupOverdue: isBackupOverdue(local, now, this.config),
+      services: this.servicesOf(server.id, latest.health),
+      latestByCategory: state,
+      unrecognizedBackup,
+      failedNightsInRow: failedInRow(nights, now),
+      fewerParts: fewerParts(nights, total),
+      growingLog: health.growing,
+    };
+    return { input, connection, localOkAt, state, lastHealth: health.summary, attention: attentionReasons(input, now) };
+  }
+
+  // Відкликаних серверів у таблиці немає: вони нічого не надсилають.
+  fleetStatus(now: Date): FleetStatusView {
+    const latestByServer = groupLatestEventsByServer(this.repository.listLatestEventPerCategoryForAllServers());
+    const totals = this.nights.totals(now.toISOString());
+    const recent = this.nights.recent(addDays(latestNight(now), -RECENT_NIGHTS));
+    const { repository } = this;
+    const servers = repository.listServers().filter(({ status }) => status !== 'revoked');
+    return {
+      columns: STATUS_COLUMNS,
+      servers: servers.map((server) => {
+        const total = totals.get(server.id);
+        const latest = latestByServer.get(server.id) ?? {};
+        const { input, attention } = this.assess(server, latest, recent.get(server.id) ?? [], total, now);
+        return serverStatus({
+          id: server.id,
+          server: input,
+          attention,
+          sentAt: { sftp: total?.sftp_at ?? null, smb: total?.smb_at ?? null },
+          isCopyOverdue: (at) => isBackupOverdue({ ...server, last_backup_ok_at: at }, now, this.config),
+          // Останню подію вже прочитано: здебільшого її й досить.
+          *events(key) {
+            if (latest[key]) {
+              yield latest[key];
+              for (const row of repository.olderStreamEvents(server.id, STREAM_OF[key])) {
+                yield toLatestStatus(row);
+              }
+            }
+          },
+          now,
+        });
+      }),
+    };
+  }
+
   // Без id — усі сервери: спільні дані читаються один раз на запит.
   private build(servers: ServerRow[], now: Date, only: string | null): MonitoredServer[] {
     const then = new Date(now.getTime() - 24 * HOUR_MS);
@@ -245,29 +305,7 @@ export class Monitor {
       const latest = latestByServer.get(server.id) ?? {};
       const nights = recent.get(server.id) ?? [];
       const total = totals.get(server.id);
-      const connection = connectionState(server, now, this.config);
-      const localOkAt = later(total?.local_ok_at, server.last_backup_ok_at);
-      const local: ServerRow = { ...server, last_backup_ok_at: localOkAt };
-      const localOverdue = isBackupOverdue(local, now, this.config);
-      const failedNightsInRow = failedInRow(nights, now);
-      const services = this.servicesOf(server.id, latest.health);
-      const { state, unrecognizedBackup } = this.recognized(server.id, latest);
-      const health = this.healthOf(server.id, state.health);
-      const attention = attentionReasons(
-        {
-          ...local,
-          connection,
-          isOnline: connection === 'online',
-          backupOverdue: localOverdue,
-          services,
-          latestByCategory: state,
-          unrecognizedBackup,
-          failedNightsInRow,
-          fewerParts: fewerParts(nights, total),
-          growingLog: health.growing,
-        },
-        now,
-      );
+      const { input, connection, localOkAt, state, lastHealth, attention } = this.assess(server, latest, nights, total, now);
       const lastRun = state.backup
         ? summarizeBackup({ stream: 'backup', severity: state.backup.severity, payload: state.backup.payload, at: state.backup.occurredAt })
         : null;
@@ -278,7 +316,7 @@ export class Monitor {
         connection,
         isOnline: connection === 'online',
         backupOverdue: isBackupOverdue(server, now, this.config),
-        services,
+        services: input.services,
         latestByCategory: latest,
         attention,
         group: groupOf(server.status, attention),
@@ -286,12 +324,12 @@ export class Monitor {
         acknowledgement: ack ? toAcknowledgementView(ack, attention, now) : null,
         copies: {
           localOkAt,
-          fresh: server.status === 'approved' && localOkAt !== null && !localOverdue && !isFailedCopy(lastRun?.outcome),
+          fresh: server.status === 'approved' && localOkAt !== null && !input.backupOverdue && !isFailedCopy(lastRun?.outcome),
           ...places(nights, total, lastRun),
         },
-        failedNightsInRow,
+        failedNightsInRow: input.failedNightsInRow ?? 0,
         maintenance: state.maintenance ? summarizeMaintenance(state.maintenance) : null,
-        lastHealth: health.summary,
+        lastHealth,
         contact: contacts.get(server.institution_code) ?? null,
         tags: tags.get(server.institution_code) ?? [],
         passport: null,

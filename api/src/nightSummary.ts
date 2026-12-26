@@ -62,17 +62,23 @@ const KNOWN_STAGE =
 
 export const isOffsiteCopyStage = (name: string): boolean => name === SFTP_COPY || SMB_COPY.test(name);
 
-const PLACE_STATE: Partial<Record<StageView['status'], CopyState>> = { ok: 'ok', warning: 'warning', error: 'failed' };
-
-function places(details: Record<string, unknown>, complete: boolean): { sftp: CopyState; smb: CopyState } {
+// Повний прогін, у якому етапу немає, означає «вимкнено»: усі його етапи відомі.
+export function namesAllStages(details: Record<string, unknown>): boolean {
   const stages = rawStages(details) ?? [];
-  const absent: CopyState =
-    complete &&
+  return (
+    details.status === 'COMPLETE' &&
     details.truncated !== true &&
     stages.some(({ name }) => name.startsWith('Архівація ')) &&
     stages.every(({ name }) => KNOWN_STAGE.test(name))
-      ? 'off'
-      : 'unknown';
+  );
+}
+
+const PLACE_STATE: Partial<Record<StageView['status'], CopyState>> = { ok: 'ok', warning: 'warning', error: 'failed' };
+
+// Куди дійшла копія за одним прогоном.
+export function places(details: Record<string, unknown>): { sftp: CopyState; smb: CopyState } {
+  const stages = rawStages(details) ?? [];
+  const absent: CopyState = namesAllStages(details) ? 'off' : 'unknown';
   const stateOf = (stage: StageView | undefined): CopyState => (stage ? (PLACE_STATE[stage.status] ?? 'unknown') : absent);
   let sftp = stateOf(stages.find(({ name }) => name === SFTP_COPY));
   let smb = stateOf(stages.find(({ name }) => SMB_COPY.test(name)));
@@ -103,7 +109,7 @@ export function summarizeBackup(event: {
     return null;
   }
   const bad = event.severity === 'ERROR' || event.severity === 'CRITICAL';
-  const { sftp, smb } = places(details, details.status === 'COMPLETE');
+  const { sftp, smb } = places(details);
   let outcome: BackupRun['outcome'];
   if (skipped) {
     outcome = 'skipped';

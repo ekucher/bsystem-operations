@@ -65,10 +65,15 @@ db.transaction(() => {
         // Справжня перевірка стану без проблем має записи в журналі: WARNING, код 10.
         const quiet = kind === 'health' && !bad;
         const severity: Severity = bad ? 'ERROR' : quiet ? 'WARNING' : 'SUCCESS';
+        const steps = stages(names, bad);
+        // Ремонт бази — раз на тиждень, а в кожного десятого сервера — ніколи.
+        if (kind === 'maintenance' && (s % 10 === 0 || (d + s) % 7 !== 0)) {
+          Object.assign(steps[steps.length - 1], { status: 'SKIPPED', details: 'не заплановано на цей запуск' });
+        }
         const details =
           kind === 'baza'
             ? { syncBaza: true, components: { BAZA_APP: { status: 'OK', success: !bad, error: '' } }, exitCode: 0, durationMs: 60_000 }
-            : { ...(kind === 'backup' ? { generationId: local(at), status: 'COMPLETE', publishedComponentCount: 3, enabledComponentCount: 3 } : {}), exitCode: bad ? 50 : quiet ? 10 : 0, ...(quiet ? { warnCount: 0, errorCount: 0, logWarningCount: 3, toolIntegrityShouldBlock: false } : {}), durationMs: 1_800_000, stages: stages(names, bad) };
+            : { ...(kind === 'backup' ? { generationId: local(at), status: 'COMPLETE', publishedComponentCount: 3, enabledComponentCount: 3 } : {}), exitCode: bad ? 50 : quiet ? 10 : 0, ...(quiet ? { warnCount: 0, errorCount: 0, logWarningCount: 3, toolIntegrityShouldBlock: false } : {}), durationMs: 1_800_000, stages: steps };
         const end = iso(at + HOUR / 2);
         repository.insertEvent({
           serverId: id, category: kind === 'baza' ? 'backup' : kind, severity, now: end, occurredAt: end, eventId: `${s}-${d}-${n}`,
@@ -89,7 +94,7 @@ const server = createApp(repository, config, db).listen(0, '127.0.0.1', async ()
   let failed = false;
   try {
     const card = `/admin/servers/${ids[0]}`;
-    for (const url of ['/admin/servers', '/admin/fleet/nights', '/admin/fleet/nights?days=30', '/admin/fleet/nights?days=90', '/admin/fleet/nights?days=400', '/admin/events?result=bad', '/admin/events?result=bad&kind=health&days=30&limit=200', '/admin/events?result=bad&days=30&q=LOAD-14&limit=200', '/admin/events?result=bad&kind=other', '/admin/events?q=LOAD-7', card, `${card}/nights?days=400`, `${card}/services?days=90`, `${card}/runs?days=90`, `${card}/events`, `${card}/history`, `${card}/recovery`]) {
+    for (const url of ['/admin/servers', '/admin/fleet/status', '/admin/fleet/nights', '/admin/fleet/nights?days=30', '/admin/fleet/nights?days=90', '/admin/fleet/nights?days=400', '/admin/events?result=bad', '/admin/events?result=bad&kind=health&days=30&limit=200', '/admin/events?result=bad&days=30&q=LOAD-14&limit=200', '/admin/events?result=bad&kind=other', '/admin/events?q=LOAD-7', card, `${card}/nights?days=400`, `${card}/services?days=90`, `${card}/runs?days=90`, `${card}/events`, `${card}/history`, `${card}/recovery`]) {
       const times: number[] = [];
       let bytes = 0;
       for (let i = 0; i < 12; i += 1) {

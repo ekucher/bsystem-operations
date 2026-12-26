@@ -46,7 +46,7 @@ const NAMES = {
   health: 'Перевірка стану',
   bazaSync: 'Резервна копія BAZA',
 } as const;
-type StateKey = keyof typeof NAMES;
+export type StateKey = keyof typeof NAMES;
 
 const outcomeOf = (key: StateKey, { severity, payload }: LatestCategoryStatus): RunOutcome =>
   streamOutcome(key === 'bazaSync' ? 'baza_sync' : key, severity, payload);
@@ -169,11 +169,24 @@ function backupReasons(entry: LatestCategoryStatus, failedNights: number): Atten
 const streamReasons = (prefix: string, name: string, entry: LatestCategoryStatus): AttentionReason[] =>
   entry.severity === 'WARNING' ? [warningReason(prefix, name, entry)] : causeReasons(prefix, name, entry, problemCauses(entry.payload));
 
+// null — останній прогін потоку проблеми не має.
+export function problemOf(key: StateKey, entry: LatestCategoryStatus | undefined): LatestCategoryStatus | null {
+  if (!entry || (entry.severity !== 'SUCCESS' && outcomeOf(key, entry) !== 'ok')) {
+    return entry ?? null;
+  }
+  // Копії немає, хоч подію й названо успішною.
+  if (key === 'backup' && isFailedCopy(summarizeBackup({ stream: 'backup', severity: entry.severity, payload: entry.payload, at: entry.occurredAt })?.outcome)) {
+    return entry;
+  }
+  // Успіх із помилковим етапом.
+  return key !== 'backup' && outcomeOf(key, entry) === 'warning' ? { ...entry, severity: 'WARNING' } : null;
+}
+
 const HOUR_MS = 3_600_000;
 // Скільки годин дані ще вважаються свіжими. BAZA тут немає: синхронізацію
 // можна вимкнути.
 export const HEALTH_STALE_HOURS = 26;
-const MAINTENANCE_STALE_HOURS = 50;
+export const MAINTENANCE_STALE_HOURS = 50;
 const WORKING_HOURS_STALE_HOURS = 80;
 export const staleAfterHours = (profile: string | null | undefined, hours: number): number =>
   profile === 'working-hours' ? WORKING_HOURS_STALE_HOURS : hours;
@@ -247,18 +260,7 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
   }
   const services = serviceReasons(server.services);
   reasons.push(...services);
-  const problem = (key: StateKey): LatestCategoryStatus | null => {
-    const entry = server.latestByCategory[key];
-    if (!entry || (entry.severity !== 'SUCCESS' && outcomeOf(key, entry) !== 'ok')) {
-      return entry ?? null;
-    }
-    // Копії немає, хоч подію й названо успішною.
-    if (key === 'backup' && isFailedCopy(summarizeBackup({ stream: 'backup', severity: entry.severity, payload: entry.payload, at: entry.occurredAt })?.outcome)) {
-      return entry;
-    }
-    // Успіх із помилковим етапом.
-    return key !== 'backup' && outcomeOf(key, entry) === 'warning' ? { ...entry, severity: 'WARNING' } : null;
-  };
+  const problem = (key: StateKey): LatestCategoryStatus | null => problemOf(key, server.latestByCategory[key]);
   const backup = problem('backup');
   if (backup) {
     reasons.push(...backupReasons(backup, server.failedNightsInRow ?? 0));

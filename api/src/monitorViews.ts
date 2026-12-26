@@ -219,6 +219,27 @@ export interface EventPageView {
   next: string | null;
 }
 
+// Екран «Стан серверів»: по одному результату на етап.
+// none — даних немає або етап на цьому сервері вимкнено.
+export type StatusState = RunOutcome | 'none';
+export type StatusColumn = 'backup' | 'sftp' | 'smb' | 'baza' | 'services' | 'disk' | 'repair' | 'fileSize' | 'ids' | 'logs' | 'connection';
+export interface StatusCell extends Pick<AttentionReason, 'text' | 'meaning' | 'action' | 'tech' | 'at'> {
+  state: StatusState;
+}
+export interface ServerStatusRow {
+  serverId: string;
+  // Найгірший із кружечків.
+  state: StatusState;
+  lastSeenAt: string | null;
+  cells: Record<StatusColumn, StatusCell>;
+  // Проблема з картки сервера, якій немає окремого стовпця.
+  other: StatusCell | null;
+}
+export interface FleetStatusView {
+  columns: { key: StatusColumn; title: string }[];
+  servers: ServerStatusRow[];
+}
+
 export type ServiceState = 'running' | 'stopped' | 'disabled' | 'unknown';
 export interface ServiceHistoryView {
   name: string;

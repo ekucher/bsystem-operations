@@ -253,6 +253,49 @@ components:
         tech: { type: array, items: { type: string }, description: "Кроки, коди, шляхи — для техпідтримки" }
         stages: { type: array, nullable: true, items: { $ref: '#/components/schemas/StageView' } }
         details: { type: object }
+    StatusCell:
+      type: object
+      required: [state, text, at]
+      properties:
+        state:
+          type: string
+          enum: [ok, warning, error, none]
+          description: none — немає даних або вимкнено на цьому сервері
+        text: { type: string }
+        meaning: { type: string, description: Що це означає }
+        action: { type: string, description: Що робити }
+        tech: { type: string, description: Подробиці для техпідтримки }
+        at: { type: string, format: date-time, nullable: true }
+    FleetStatus:
+      type: object
+      required: [columns, servers]
+      properties:
+        columns:
+          type: array
+          items:
+            type: object
+            required: [key, title]
+            properties:
+              key: { type: string }
+              title: { type: string }
+        servers:
+          type: array
+          items:
+            type: object
+            required: [serverId, state, lastSeenAt, cells, other]
+            properties:
+              serverId: { type: string }
+              state: { type: string, enum: [ok, warning, error, none] }
+              lastSeenAt: { type: string, format: date-time, nullable: true }
+              cells:
+                type: object
+                description: Ключі — columns[].key
+                additionalProperties: { $ref: '#/components/schemas/StatusCell' }
+              other:
+                type: object
+                nullable: true
+                description: Проблема, якій немає окремого стовпця
+                allOf: [{ $ref: '#/components/schemas/StatusCell' }]
     StageView:
       type: object
       required: [name, status, details, durationMs]
@@ -1041,6 +1084,21 @@ paths:
           description: Ночі парку
         '400':
           description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+
+  /admin/fleet/status:
+    get:
+      summary: >
+        Стан серверів: по одному останньому результату на кожен етап (копія, хмара, мережева папка, BAZA, служби, диск, ремонт бази, розмір файлів, номери, журнали, зв'язок). Доступно admin і viewer. Правила — docs/monitor-1.1-api.md.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Стан серверів
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FleetStatus' }
         '401':
           description: Немає активної сесії
 

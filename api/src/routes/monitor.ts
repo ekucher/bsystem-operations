@@ -69,6 +69,10 @@ export function createMonitorRouter(repository: OperationsRepository, monitor: M
     }
   });
 
+  router.get('/admin/fleet/status', authed, (_req, res) => {
+    res.json(monitor.fleetStatus(new Date()));
+  });
+
   router.get('/admin/events', authed, (req, res) => {
     const query = parse(FleetEventsQuery, req.query, res);
     if (query) {
