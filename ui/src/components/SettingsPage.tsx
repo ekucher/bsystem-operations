@@ -5,7 +5,7 @@ import { COLUMN_ICON } from '../icons';
 import { useStore } from '../store';
 import { useLoad } from '../useLoad';
 import type { Theme } from '../useTheme';
-import { arrange, hiddenColumns, inState, type View } from '../view';
+import { ALWAYS_SHOWN, arrange, hiddenColumns, inState, type View } from '../view';
 import LoadState from './Load';
 import Modal from './Modal';
 
@@ -23,7 +23,7 @@ function Select<T extends string>({ label, value, options, onChange }: { label: 
 }
 
 function Columns({ save }: { save: (patch: Partial<View>) => void }) {
-  const { view, overview, notify } = useStore();
+  const { view, overview } = useStore();
   const load = useLoad(getFleetStatus, 'status');
   const [moved, setMoved] = useState('');
   const pressed = useRef<HTMLButtonElement | null>(null);
@@ -47,10 +47,7 @@ function Columns({ save }: { save: (patch: Partial<View>) => void }) {
   const rows = load.data.servers.filter((row) => !overview || known.has(row.serverId));
   const columns = arrange(load.data.columns, view.statusOrder);
   const hidden = hiddenColumns(columns, view.statusHidden);
-  const toggle = (key: string, show: boolean) => {
-    if (!show && columns.filter((c) => !hidden.has(c.key)).length === 1) return notify('Хоча б один стовпець має лишитися.');
-    save({ statusHidden: show ? view.statusHidden.filter((k) => k !== key) : [...view.statusHidden, key] });
-  };
+  const toggle = (key: string, show: boolean) => save({ statusHidden: show ? [...hidden].filter((k) => k !== key) : [...hidden, key] });
   const move = (from: number, step: number, button: HTMLButtonElement) => {
     const to = from + step;
     if (to < 0 || to >= columns.length) return;
@@ -69,14 +66,18 @@ function Columns({ save }: { save: (patch: Partial<View>) => void }) {
           const Icon = COLUMN_ICON[key];
           const errors = inState(rows, key, 'error');
           const warnings = inState(rows, key, 'warning');
+          const always = key === ALWAYS_SHOWN;
           return (
             <li key={key}>
               <label className="choice">
+                <input type="checkbox" checked={!hidden.has(key)} disabled={always} aria-describedby={`now-${key}`} onChange={(e) => toggle(key, e.target.checked)} />
                 {Icon && <Icon className="icon" />}
                 <span>{title}</span>
-                <input type="checkbox" checked={!hidden.has(key)} onChange={(e) => toggle(key, e.target.checked)} />
               </label>
-              {errors > 0 ? <span className="bad">Зараз тут збій: {servers(errors)}</span> : warnings > 0 && <span className="warn">Зараз тут попередження: {servers(warnings)}</span>}
+              <span className="settings-now" id={`now-${key}`}>
+                {always && <span className="muted">показуємо завжди. </span>}
+                {errors > 0 ? <span className="bad">Зараз тут збій: {servers(errors)}</span> : warnings > 0 && <span className="warn">Зараз тут попередження: {servers(warnings)}</span>}
+              </span>
               <span className="settings-move">
                 <button type="button" className="btn" aria-label={`Вище: ${title}`} aria-disabled={i === 0} onClick={(e) => move(i, -1, e.currentTarget)}>↑</button>
                 <button type="button" className="btn" aria-label={`Нижче: ${title}`} aria-disabled={i === columns.length - 1} onClick={(e) => move(i, 1, e.currentTarget)}>↓</button>
@@ -117,10 +118,10 @@ export default function SettingsPage({ username, theme, onTheme }: { username: s
       <div className="panel">
         <h2>Огляд</h2>
         <label className="choice">
-          <input type="checkbox" checked={view.overviewGroups} onChange={(e) => save({ overviewGroups: e.target.checked })} />
+          <input type="checkbox" checked={view.overviewGroups} aria-describedby="groups-hint" onChange={(e) => save({ overviewGroups: e.target.checked })} />
           Ділити «Потрібна дія» за видом проблеми
         </label>
-        <p className="muted">вимкнено: один спільний список</p>
+        <p className="muted settings-hint" id="groups-hint">Якщо вимкнути, усі проблеми будуть одним списком.</p>
         <Select label="Сервери «Гаразд»" value={view.overviewOk} onChange={(overviewOk) => save({ overviewOk })}
           options={[['auto', 'Згортати, коли їх понад 12'], ['collapsed', 'Завжди згорнуті'], ['open', 'Завжди відкриті']]} />
         <label className="choice">

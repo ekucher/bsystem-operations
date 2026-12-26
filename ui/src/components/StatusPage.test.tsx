@@ -245,6 +245,13 @@ describe('стан серверів: налаштовані стовпці', () 
     expect(screen.getByRole('combobox', { name: 'Сортування' })).toHaveValue('name');
   });
 
+  it('«Резервну копію» сховати не можна, навіть зіпсованим налаштуванням', async () => {
+    view({ statusHidden: ['backup', 'sftp'] });
+    render(<App />);
+    await screen.findByRole('table');
+    expect(heads()).toEqual(['Резервна копія', 'Ремонт бази']);
+  });
+
   it('збій у прихованому стовпці повертає його, навіть коли сервер відібрано геть', async () => {
     view({ statusHidden: ['repair'] });
     status.servers[2].cells.repair = cell('error');
@@ -254,7 +261,7 @@ describe('стан серверів: налаштовані стовпці', () 
       await screen.findByRole('table');
       await user.type(screen.getByRole('searchbox', { name: 'Код' }), '90000001');
       expect(heads()).toEqual(['Резервна копія', 'Хмара', 'Ремонт бази']);
-      expect(screen.getByText(/Стовпець «Ремонт бази» прибрано в налаштуваннях, але в ньому збій \(серверів: 1\)/)).toBeInTheDocument();
+      expect(screen.getByText(/Прибрано в налаштуваннях, але зараз там збій: «Ремонт бази» \(серверів: 1\)/)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Показати' })).not.toBeInTheDocument();
     } finally {
       status.servers[2].cells.repair = cell('ok');

@@ -84,8 +84,13 @@ export function arrange<T extends { key: string }>(columns: T[], order: string[]
   return [...columns].sort((a, b) => rank(a.key) - rank(b.key));
 }
 
+// Заради нього монітор і є: без нього сервер, що ще не має жодної копії,
+// виглядав би справним.
+export const ALWAYS_SHOWN = 'backup';
+
 // Коли сховано всі наявні стовпці (решту прибрав API), не ховаємо жодного.
-export function hiddenColumns(columns: { key: string }[], hidden: string[]): Set<string> {
+export function hiddenColumns(columns: { key: string }[], keys: string[]): Set<string> {
+  const hidden = keys.filter((key) => key !== ALWAYS_SHOWN);
   return new Set(columns.every(({ key }) => hidden.includes(key)) ? [] : hidden);
 }
 

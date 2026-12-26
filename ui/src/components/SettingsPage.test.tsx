@@ -50,15 +50,18 @@ describe('налаштування', () => {
     expect(localStorage.getItem('bsystem-ops-theme')).toBe('dark');
   });
 
-  it('стовпці: збій видно, останній не прибрати, перестановка лишає фокус', async () => {
+  it('стовпці: збій видно, «Резервну копію» не прибрати, перестановка лишає фокус', async () => {
     const user = userEvent.setup();
     render(<App />);
     expect(await screen.findByText('Зараз тут збій: 1 сервер')).toBeInTheDocument();
-    await user.click(box('Резервна копія'));
-    expect(raw()).toEqual({ statusHidden: ['backup'] });
+    expect(box('Резервна копія')).toBeDisabled();
+    expect(box('Резервна копія')).toHaveAccessibleDescription('показуємо завжди.');
+    expect(box('Хмара')).toHaveAccessibleDescription('Зараз тут збій: 1 сервер');
     await user.click(box('Хмара'));
-    expect(box('Хмара')).toBeChecked();
-    expect(screen.getByText('Хоча б один стовпець має лишитися.')).toBeInTheDocument();
+    expect(raw()).toEqual({ statusHidden: ['sftp'] });
+    expect(box('Хмара')).not.toBeChecked();
+    await user.click(box('Хмара'));
+    expect(raw()).toEqual({ statusHidden: [] });
 
     expect(button('Вище: Резервна копія')).toHaveAttribute('aria-disabled', 'true');
     await user.click(button('Вище: Резервна копія'));
@@ -91,6 +94,34 @@ describe('налаштування', () => {
     localStorage.setItem(viewKey('viewer'), JSON.stringify({ startPage: 'status' }));
     act(() => { window.dispatchEvent(new StorageEvent('storage', { key: viewKey('viewer') })); });
     expect(screen.getByRole('combobox', { name: /Перший екран/ })).toHaveValue('status');
+  });
+
+  it('сховище недоступне навіть для читання: типовий вигляд, екран працює', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    render(<App />);
+    expect(await screen.findByRole('combobox', { name: /Перший екран/ })).toHaveValue('overview');
+    expect(await screen.findByRole('checkbox', { name: 'Хмара' })).toBeChecked();
+  });
+
+  it('тема з іншої вкладки підхоплюється', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { level: 1, name: 'Налаштування' });
+    localStorage.setItem('bsystem-ops-theme', 'dark');
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'bsystem-ops-theme' })); });
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+  });
+
+  it('новий порядок «Огляду» діє, хоч би що вибрали там раніше', async () => {
+    window.location.hash = '#/';
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Фільтри' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Сортування' }), 'code');
+    await user.click(within(screen.getByRole('navigation')).getByRole('link', { name: 'Налаштування' }));
+    await user.selectOptions(screen.getAllByRole('combobox', { name: 'Порядок серверів' })[0], 'name');
+    await user.click(within(screen.getByRole('navigation')).getByRole('link', { name: 'Огляд' }));
+    if (!screen.queryByRole('combobox', { name: 'Сортування' })) await user.click(await screen.findByRole('button', { name: 'Фільтри' }));
+    expect(screen.getByRole('combobox', { name: 'Сортування' })).toHaveValue('name');
   });
 
   it('браузер не записав: сказано, а вигляд діє', async () => {

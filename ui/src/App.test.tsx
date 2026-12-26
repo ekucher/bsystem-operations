@@ -155,6 +155,14 @@ describe('App', () => {
   it('пряме посилання й «#/» переважають перший екран', async () => {
     startOnStatus();
     state.loggedIn = true;
+    for (const hash of ['#/wall', `#/server/${SERVER_ID}`]) {
+      window.location.hash = hash;
+      const page = render(<App />);
+      await waitFor(() => expect(screen.queryByLabelText('Ім’я')).not.toBeInTheDocument());
+      await waitFor(() => expect(document.querySelector('.wall, .server-head')).toBeInTheDocument());
+      expect(window.location.hash).toBe(hash);
+      page.unmount();
+    }
     window.location.hash = '#/';
     render(<App />);
     await screen.findByRole('link', { name: 'Лабораторія «Тест»' });

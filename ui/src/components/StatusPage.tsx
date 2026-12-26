@@ -181,9 +181,9 @@ export default function StatusPage({ query, onQuery, filters, onFilters }: { que
       </div>
       <TagSelection outside={0} />
       <LoadState load={load} />
-      {failing.map((c) => (
-        <p key={c.key} className="picked" role="status"><span>Стовпець «{c.title}» прибрано в налаштуваннях, але в ньому збій (серверів: {c.errors}). Показуємо, доки збій триває.</span></p>
-      ))}
+      {failing.length > 0 && (
+        <p className="picked" role="status"><span>Прибрано в налаштуваннях, але зараз там збій: {failing.map((c) => `«${c.title}» (серверів: ${c.errors})`).join(', ')}. Показуємо, доки збій триває.</span></p>
+      )}
       {warned.length > 0 && (
         <p className="picked" role="status">
           <span>У прихованих стовпцях є попередження: {warned.map((c) => `«${c.title}» (серверів: ${c.warnings})`).join(', ')}.</span>
