@@ -1,0 +1,152 @@
+import { describeProblems, rawStages, toLoosePayload } from './eventText.js';
+import type { EventStream } from './eventStream.js';
+import { DAY_MS, kyivWall, kyivWallToMs, nightOf, nightOfWall } from './kyivTime.js';
+import type { CopyState, NightOutcome, RunOutcome, StageView } from './monitorViews.js';
+
+export interface BackupRun {
+  night: string;
+  // skipped — уже працював інший екземпляр: копії немає, але це й не збій.
+  outcome: NightOutcome | 'skipped';
+  sftp: CopyState;
+  smb: CopyState;
+  startedAt: string | null;
+  finishedAt: string;
+  durationMs: number | null;
+  generationId: string | null;
+  published: number | null;
+  enabled: number | null;
+  reason: string | null;
+}
+
+export const isCompleteCopy = (outcome: string): boolean =>
+  outcome === 'ok' || outcome === 'warning' || outcome === 'local_only';
+export const isFailedCopy = (outcome: string | undefined): boolean => outcome === 'failed' || outcome === 'partial';
+
+const count = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 1000 ? value : null;
+
+export function runDuration(details: Record<string, unknown>): number | null {
+  const ms = details.durationMs;
+  return typeof ms === 'number' && ms >= 0 && ms <= 3 * DAY_MS ? Math.round(ms) : null;
+}
+
+// «20261225_230000» (з можливим «_1») — місцевий час початку прогону.
+function generationWall(id: string): number | null {
+  const m = /^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)(?:_\d+)?$/.exec(id);
+  if (!m) {
+    return null;
+  }
+  const iso = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.000Z`;
+  const wall = Date.parse(iso);
+  return Number.isNaN(wall) || new Date(wall).toISOString() !== iso ? null : wall;
+}
+
+// Час, далекий від часу самої події, — збитий годинник: він створив би ніч у
+// майбутньому.
+function plausibleWall(id: string | null, finishedMs: number): number | null {
+  const wall = id === null ? null : generationWall(id);
+  return wall !== null && Math.abs(wall - kyivWall(finishedMs)) <= 2 * DAY_MS ? wall : null;
+}
+
+const SFTP_COPY = 'SFTP: резервні копії';
+const SMB_COPY = /^(SMB|Копіювання архівів на NAS\/SMB)$/;
+// Етапи BRAVO.Archive 5.2 і 5.3. «Копіювання вимкнено» випливає лише з
+// відсутності етапу, тож незнайома назва робить висновок неможливим.
+const KNOWN_STAGE =
+  /^(Архівація \S+|Перевірка (вільного місця|середовища|складу джерел|шляхів|резервних копій)|Локальна синхронізація BAZA_(APP|WWW)|SFTP: (резервні копії|BAZA_(APP|WWW)(\/BAZA_WWW)?)|SMB|Копіювання архівів на NAS\/SMB|Очищення старих (backup generation|журналів)|Post-backup [Hh]ealth|Notification)$/;
+
+const PLACE_STATE: Partial<Record<StageView['status'], CopyState>> = { ok: 'ok', warning: 'warning', error: 'failed' };
+
+function places(details: Record<string, unknown>, complete: boolean): { sftp: CopyState; smb: CopyState } {
+  const stages = rawStages(details) ?? [];
+  const absent: CopyState =
+    complete &&
+    details.truncated !== true &&
+    stages.some(({ name }) => name.startsWith('Архівація ')) &&
+    stages.every(({ name }) => KNOWN_STAGE.test(name))
+      ? 'off'
+      : 'unknown';
+  const stateOf = (stage: StageView | undefined): CopyState => (stage ? (PLACE_STATE[stage.status] ?? 'unknown') : absent);
+  let sftp = stateOf(stages.find(({ name }) => name === SFTP_COPY));
+  let smb = stateOf(stages.find(({ name }) => SMB_COPY.test(name)));
+  const bazaFailed = stages.some(({ name, status }) => name.startsWith('SFTP: BAZA') && status === 'error');
+  if (sftp === 'ok' && bazaFailed) {
+    sftp = 'warning';
+  }
+  if (details.exitCode === 50 && !bazaFailed && sftp !== 'warning') {
+    sftp = 'failed';
+  }
+  if (details.exitCode === 51) {
+    smb = 'failed';
+  }
+  return { sftp, smb };
+}
+
+// null — подія не є підсумком прогону копіювання або її форма незнайома:
+// ніч лишиться без даних, а не «успішною».
+export function summarizeBackup(event: {
+  stream: EventStream;
+  severity: string;
+  payload: unknown;
+  at: string;
+}): BackupRun | null {
+  const { details } = toLoosePayload(event.payload);
+  const skipped = event.stream === 'backup_notice' && details.earlyTermination === true && details.exitCode === 20;
+  if (event.stream !== 'backup' && !skipped) {
+    return null;
+  }
+  const bad = event.severity === 'ERROR' || event.severity === 'CRITICAL';
+  const { sftp, smb } = places(details, details.status === 'COMPLETE');
+  let outcome: BackupRun['outcome'];
+  if (skipped) {
+    outcome = 'skipped';
+  } else if (details.status === 'COMPLETE') {
+    outcome =
+      sftp === 'failed' || smb === 'failed'
+        ? 'local_only'
+        : event.severity === 'SUCCESS' && sftp !== 'warning' && smb !== 'warning'
+          ? 'ok'
+          : 'warning';
+  } else if (details.status === 'INCOMPLETE') {
+    outcome = 'partial';
+  } else if (details.status === 'FAILED' || (bad && typeof details.exitCode === 'number')) {
+    outcome = 'failed';
+  } else {
+    return null;
+  }
+  const finishedMs = Date.parse(event.at);
+  const durationMs = runDuration(details);
+  const generationId =
+    typeof details.generationId === 'string' && generationWall(details.generationId) !== null ? details.generationId : null;
+  const wall = plausibleWall(generationId, finishedMs);
+  const startMs =
+    wall !== null
+      ? kyivWallToMs(wall, finishedMs - (durationMs ?? 0))
+      : durationMs !== null
+        ? finishedMs - durationMs
+        : null;
+  return {
+    night: wall !== null ? nightOfWall(wall) : nightOf(startMs ?? finishedMs),
+    outcome,
+    sftp,
+    smb,
+    startedAt: startMs === null ? null : new Date(startMs).toISOString(),
+    finishedAt: event.at,
+    durationMs,
+    generationId,
+    published: count(details.publishedComponentCount),
+    enabled: count(details.enabledComponentCount),
+    reason: outcome === 'ok' ? null : describeProblems(event.payload)[0].slice(0, 300),
+  };
+}
+
+export const severityOutcome = (severity: string): RunOutcome =>
+  severity === 'SUCCESS' ? 'ok' : severity === 'WARNING' ? 'warning' : 'error';
+
+export function summarizeStreamNight(event: { severity: string; payload: unknown; at: string }): {
+  night: string;
+  outcome: RunOutcome;
+} {
+  const duration = runDuration(toLoosePayload(event.payload).details) ?? 0;
+  return { night: nightOf(Date.parse(event.at) - duration), outcome: severityOutcome(event.severity) };
+}

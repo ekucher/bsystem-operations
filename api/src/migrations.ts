@@ -1,5 +1,6 @@
 import type { Db } from './db.js';
-import { classifyEvent, eventTime, isSuccessfulBackup } from './eventStream.js';
+import { classifyEvent, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
+import { NightWriter } from './nightStore.js';
 import type { EventCategory, EventPayload, Severity } from './schemas.js';
 
 // Versioned migrations keyed off SQLite's built-in `PRAGMA user_version`
@@ -444,6 +445,145 @@ export const MIGRATIONS: Migration[] = [
           used_claim_hash TEXT
         );
       `);
+    },
+  },
+  {
+    version: 18,
+    description: 'Монітор 1.1: добова історія, контакти, теги, взяття в роботу, записи справ',
+    up: (db) => {
+      // server_id = NULL — дія над закладом або тегом. Без CHECK на action:
+      // нова дія не потребує міграції.
+      db.exec(`
+        CREATE TABLE admin_actions_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          action TEXT NOT NULL,
+          server_id TEXT REFERENCES servers(id),
+          institution_code TEXT,
+          admin_user_id TEXT NOT NULL REFERENCES users(id),
+          reason TEXT,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO admin_actions_new (id, action, server_id, admin_user_id, reason, created_at)
+          SELECT id, action, server_id, admin_user_id, reason, created_at FROM admin_actions;
+        DROP TABLE admin_actions;
+        ALTER TABLE admin_actions_new RENAME TO admin_actions;
+        CREATE INDEX idx_admin_actions_server_created ON admin_actions (server_id, created_at);
+        CREATE INDEX idx_admin_actions_institution_created ON admin_actions (institution_code, created_at)
+          WHERE institution_code IS NOT NULL;
+
+        -- Найкращий результат ночі. sftp і smb: NULL — невідомо, off — вимкнено.
+        CREATE TABLE backup_nights (
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          night TEXT NOT NULL,
+          outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'warning', 'local_only', 'partial', 'failed', 'skipped')),
+          local_ok_at TEXT,
+          sftp TEXT CHECK (sftp IN ('ok', 'warning', 'failed', 'off')),
+          smb TEXT CHECK (smb IN ('ok', 'warning', 'failed', 'off')),
+          started_at TEXT,
+          finished_at TEXT NOT NULL,
+          duration_ms INTEGER,
+          generation_id TEXT,
+          published_count INTEGER,
+          enabled_count INTEGER,
+          reason TEXT,
+          attempts INTEGER NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (server_id, night)
+        ) WITHOUT ROWID;
+        CREATE INDEX idx_backup_nights_night ON backup_nights (night, server_id, outcome, sftp, smb);
+
+        -- Останній за ніч результат обслуговування й перевірки стану.
+        CREATE TABLE stream_nights (
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          night TEXT NOT NULL,
+          stream TEXT NOT NULL CHECK (stream IN ('maintenance', 'health')),
+          outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'warning', 'error')),
+          at TEXT NOT NULL,
+          PRIMARY KEY (server_id, night, stream)
+        ) WITHOUT ROWID;
+        CREATE INDEX idx_stream_nights_night ON stream_nights (night, server_id, stream, outcome);
+
+        CREATE TABLE institution_contacts (
+          institution_code TEXT PRIMARY KEY,
+          contact_name TEXT NOT NULL,
+          role TEXT,
+          phone TEXT NOT NULL,
+          hours TEXT,
+          note TEXT,
+          updated_at TEXT NOT NULL,
+          updated_by TEXT NOT NULL REFERENCES users(id)
+        );
+
+        CREATE TABLE acknowledgements (
+          server_id TEXT PRIMARY KEY REFERENCES servers(id),
+          kind TEXT NOT NULL CHECK (kind IN ('work', 'planned')),
+          problem_keys TEXT NOT NULL,
+          note TEXT,
+          until TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          created_by TEXT NOT NULL REFERENCES users(id)
+        );
+
+        CREATE TABLE case_notes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          server_id TEXT NOT NULL REFERENCES servers(id),
+          text TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          created_by TEXT NOT NULL REFERENCES users(id)
+        );
+        CREATE INDEX idx_case_notes_server_created ON case_notes (server_id, created_at);
+
+        -- name_key — назва малими літерами: NOCASE у SQLite не знає кирилиці.
+        CREATE TABLE tags (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          name_key TEXT NOT NULL UNIQUE,
+          color INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          created_by TEXT NOT NULL REFERENCES users(id)
+        );
+        CREATE TABLE institution_tags (
+          institution_code TEXT NOT NULL,
+          tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+          PRIMARY KEY (institution_code, tag_id)
+        ) WITHOUT ROWID;
+        CREATE INDEX idx_institution_tags_tag ON institution_tags (tag_id);
+
+        -- Від якої ночі рахувати звичну кількість частин копії.
+        ALTER TABLE servers ADD COLUMN parts_baseline_from TEXT;
+
+        CREATE INDEX idx_events_time
+          ON events (COALESCE(occurred_at, created_at) DESC, id DESC, server_id, stream, severity);
+        CREATE INDEX idx_events_server_time
+          ON events (server_id, COALESCE(occurred_at, created_at) DESC, id DESC, stream, severity);
+      `);
+
+      const writer = new NightWriter(db);
+      const now = new Date().toISOString();
+      // Сторінками: усі тіла подій разом — сотні мегабайтів.
+      const page = db.prepare(
+        `SELECT id, server_id, stream, severity, payload, created_at, occurred_at FROM events
+         WHERE id > ? AND stream IN ('backup', 'backup_notice', 'maintenance', 'health') ORDER BY id LIMIT 500`,
+      );
+      type Row = { id: number; server_id: string; stream: EventStream; severity: string; payload: string; created_at: string; occurred_at: string | null };
+      for (let lastId = 0, rows: Row[]; (rows = page.all(lastId) as Row[]).length > 0; ) {
+        for (const row of rows) {
+          lastId = row.id;
+          // Рядок із нечитаним часом не має зупиняти оновлення.
+          if (Number.isNaN(Date.parse(row.created_at))) {
+            continue;
+          }
+          let payload: unknown = null;
+          try {
+            payload = JSON.parse(row.payload);
+          } catch {
+            // Без тіла результат копіювання невідомий; обслуговування й
+            // перевірку стану видно із severity.
+          }
+          const at = eventTime(row.occurred_at, row.created_at);
+          writer.record({ serverId: row.server_id, stream: row.stream, severity: row.severity, payload, at }, now);
+        }
+      }
     },
   },
 ];

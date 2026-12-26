@@ -9,7 +9,8 @@ import { NotificationStore } from './notificationStore.js';
 import { NotificationWorker } from './notificationWorker.js';
 import { OperationsRepository } from './repository.js';
 import { scheduleOfflineMonitor } from './offlineMonitor.js';
-import { scheduleNotificationCleanup, scheduleRetentionCleanup } from './retention.js';
+import { NightStore } from './nightStore.js';
+import { scheduleNightCleanup, scheduleNotificationCleanup, scheduleRetentionCleanup } from './retention.js';
 
 // Fail fast with a readable message (not a stack trace, not a silent
 // NaN/undefined creeping into request handling) when the environment is
@@ -41,6 +42,7 @@ const monitor = new MonitorState();
 const app = createApp(repository, config, db, monitor);
 
 const retentionTimer = scheduleRetentionCleanup(repository, config.eventRetentionDays);
+const nightTimer = scheduleNightCleanup(new NightStore(db));
 const notifications = new NotificationStore(db);
 const notificationTimer = scheduleNotificationCleanup(notifications, config);
 const notificationWorker = new NotificationWorker(notifications, repository, config, monitor);
@@ -84,6 +86,7 @@ function shutdown(signal: NodeJS.Signals): void {
   console.log(`${signal} received, shutting down...`);
 
   clearInterval(retentionTimer);
+  clearInterval(nightTimer);
   clearInterval(notificationTimer);
   clearInterval(offlineTimer);
   clearInterval(diskTimer);

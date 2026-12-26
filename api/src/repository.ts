@@ -2,6 +2,7 @@ import type { AlertChannel, Destination } from './alertChannels.js';
 import { assertWritable, type Db } from './db.js';
 import { compactPayload, MAX_PAYLOAD_BYTES } from './eventPayload.js';
 import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
+import { NightWriter } from './nightStore.js';
 import { generateApiKey, hashSecret, hashesMatch } from './crypto.js';
 import type {
   AdminActionType,
@@ -36,6 +37,7 @@ export interface ServerRow {
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
   last_backup_ok_at: string | null;
+  parts_baseline_from: string | null;
 }
 
 // Службові рядки offline_alerts; monitor-check видаляє й deploy/restore.sh.
@@ -51,7 +53,9 @@ export interface AlertChannelSetting {
 export interface AdminActionRow {
   id: number;
   action: AdminActionType;
-  server_id: string;
+  // NULL — дія над закладом або тегом.
+  server_id: string | null;
+  institution_code: string | null;
   admin_user_id: string;
   reason: string | null;
   created_at: string;
@@ -153,6 +157,8 @@ export function toPublicServer(server: ServerRow): PublicServer {
 }
 
 export class OperationsRepository {
+  private nightWriter: NightWriter | undefined;
+
   constructor(
     private readonly db: Db,
     private readonly keyIssueWindowMs: number = KEY_ISSUE_WINDOW_MS,
@@ -438,17 +444,18 @@ export class OperationsRepository {
 
   recordAdminAction(input: {
     action: AdminActionType;
-    serverId: string;
+    serverId?: string;
+    institutionCode?: string;
     adminUserId: string;
     reason?: string;
     now: string;
   }): void {
     this.db
       .prepare(
-        `INSERT INTO admin_actions (action, server_id, admin_user_id, reason, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO admin_actions (action, server_id, institution_code, admin_user_id, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(input.action, input.serverId, input.adminUserId, input.reason ?? null, input.now);
+      .run(input.action, input.serverId ?? null, input.institutionCode ?? null, input.adminUserId, input.reason ?? null, input.now);
   }
 
   listAdminActions(serverId: string, limit = 50): AdminActionRow[] {
@@ -533,7 +540,15 @@ export class OperationsRepository {
           occurredAt,
           stream,
         );
-      if (changes > 0 && isSuccessfulBackup(stream, input.severity, payload)) {
+      if (changes === 0) {
+        return;
+      }
+      this.nightWriter ??= new NightWriter(this.db);
+      this.nightWriter.record(
+        { serverId: input.serverId, stream, severity: input.severity, payload, at: occurredAt ?? eventTime(null, input.now) },
+        input.now,
+      );
+      if (isSuccessfulBackup(stream, input.severity, payload)) {
         // Окремо від events: ретенція не стирає час останнього бекапу, а
         // запізнілий старий успіх не відсуває його назад.
         const okAt = occurredAt ?? eventTime(null, input.now);
@@ -598,6 +613,22 @@ export class OperationsRepository {
       .all(...EVENT_STREAMS, serverId, serverId) as EventRow[];
   }
 
+  // Те саме станом на момент у минулому.
+  listLatestEventPerStreamBefore(before: string, serverId: string | null = null): EventRow[] {
+    return this.db
+      .prepare(
+        `${LATEST_EVENTS_CTE}
+         SELECT e.* FROM servers s CROSS JOIN streams CROSS JOIN events e
+         WHERE (? IS NULL OR s.id = ?) AND e.id = (
+           SELECT e2.id FROM events e2
+           WHERE e2.server_id = s.id AND e2.stream = streams.stream AND COALESCE(e2.occurred_at, e2.created_at) <= ?
+           ORDER BY COALESCE(e2.occurred_at, e2.created_at) DESC, e2.created_at DESC, e2.id DESC
+           LIMIT 1
+         )`,
+      )
+      .all(...EVENT_STREAMS, serverId, serverId, before) as EventRow[];
+  }
+
   listLatestEventPerCategoryForAllServers(): EventRow[] {
     return this.latestEventPerStream(null);
   }
@@ -608,16 +639,16 @@ export class OperationsRepository {
 
   // Остання Health-подія зі знімком служб: подія «недоступне середовище»
   // знімка не несе, але попередній відомий стан служб від цього не зникає.
-  getLatestServicesEvent(serverId: string): EventRow | undefined {
+  getLatestServicesEvent(serverId: string, before = '9'): EventRow | undefined {
     return this.db
       .prepare(
         `SELECT * FROM events
-         WHERE server_id = ? AND stream = 'health'
+         WHERE server_id = ? AND stream = 'health' AND COALESCE(occurred_at, created_at) <= ?
            AND CASE WHEN json_valid(payload) THEN json_type(payload, '$.services') = 'array' ELSE 0 END
          ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC
          LIMIT 1`,
       )
-      .get(serverId) as EventRow | undefined;
+      .get(serverId, before) as EventRow | undefined;
   }
 
   // ===== Etap 3: local accounts / sessions =====

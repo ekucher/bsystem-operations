@@ -317,7 +317,7 @@ const EVENT_PAGE = {
   // next попередньої сторінки: час події та її id.
   before: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z_\d{1,15}$/)
+    .regex(/^\d{4}-\d{2}-\d{2}T[\d:.]{5,20}Z?_\d{1,15}$/)
     .optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 };

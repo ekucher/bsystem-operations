@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openDb } from './db.js';
 import { MIGRATIONS, runMigrations, type Migration } from './migrations.js';
+import { NightStore } from './nightStore.js';
 import { OperationsRepository } from './repository.js';
 
 const SERVER_ID = '55555555-5555-4555-8555-555555555555';
@@ -68,16 +69,23 @@ function tableNames(db: Database.Database): string[] {
 }
 
 const LATEST_TABLES = [
+  'acknowledgements',
   'admin_actions',
   'alert_channels',
+  'backup_nights',
+  'case_notes',
   'channel_slots',
   'enrollment_codes',
   'events',
+  'institution_contacts',
+  'institution_tags',
   'notification_deliveries',
   'notifications',
   'offline_alerts',
   'servers',
   'sessions',
+  'stream_nights',
+  'tags',
   'users',
 ];
 
@@ -237,7 +245,8 @@ describe('runMigrations — відкриті ключі', () => {
     const before = indexes();
     runMigrations(db);
     expect(db.prepare('SELECT * FROM events').all()).toEqual(rows);
-    expect(indexes()).toEqual(before);
+    // Міграція 18 додає свої індекси, жодного не прибирає.
+    expect(indexes()).toEqual(expect.arrayContaining(before));
     expect(db.pragma('foreign_key_check')).toEqual([]);
   });
 
@@ -353,4 +362,56 @@ it('міграція 17: дані версії 16 на місці, наявні 
   expect(after).toMatchObject(before);
   expect(new OperationsRepository(db).getServer(SERVER_ID)).toMatchObject({ institution_name: null, registered_by_code: 0 });
   expect(db.pragma('foreign_key_check')).toEqual([]);
+});
+
+describe('міграція 18', () => {
+  const START = '2026-01-01T00:00:00.000Z';
+  function oldDb(version: 16 | 17): Database.Database {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= version));
+    db.exec(`
+      INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at, approved_at)
+        VALUES ('s1', '90000001', 'LIMS', 'SRV-01', 'approved', '${START}', '${START}');
+      INSERT INTO users (id, username, password_hash, role, created_at) VALUES ('u1', 'admin', 'x', 'admin', '${START}');
+      INSERT INTO admin_actions (action, server_id, admin_user_id, reason, created_at) VALUES ('approve', 's1', 'u1', 'перше', '${START}');
+    `);
+    const insert = db.prepare(
+      'INSERT INTO events (server_id, category, severity, payload, created_at, occurred_at, stream) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    );
+    const add = (stream: string, severity: string, payload: unknown, at: string) =>
+      insert.run('s1', stream, severity, typeof payload === 'string' ? payload : JSON.stringify(payload), at, at, stream);
+    const run = (generationId: string, status: string) => ({
+      message: 'm', component: 'Archive',
+      details: { generationId, status, exitCode: status === 'COMPLETE' ? 0 : 40, publishedComponentCount: 3, enabledComponentCount: 3, durationMs: 60_000 },
+    });
+    // Порядок id не збігається з порядком часу.
+    add('backup', 'SUCCESS', run('20260113_230000', 'COMPLETE'), '2026-01-13T21:10:00.000Z');
+    add('backup', 'ERROR', run('20260112_230000', 'FAILED'), '2026-01-12T21:10:00.000Z');
+    add('backup', 'SUCCESS', run('20260113_020000', 'COMPLETE'), '2026-01-13T00:10:00.000Z');
+    add('backup', 'SUCCESS', '{"message":"обірв', '2026-01-14T21:10:00.000Z');
+    add('backup', 'ERROR', '[1,', '2026-01-15T21:10:00.000Z');
+    add('backup', 'SUCCESS', 'null', '2026-01-16T21:10:00.000Z');
+    add('maintenance', 'ERROR', '{обірв', '2026-01-13T23:10:00.000Z');
+    add('health', 'SUCCESS', { message: 'm' }, 'не час');
+    return db;
+  }
+
+  it.each([16, 17] as const)('з бази версії %i: дані на місці, ночі заповнено, пошкоджене тіло не заважає', (version) => {
+    const db = oldDb(version);
+    const events = db.prepare('SELECT * FROM events').all();
+    runMigrations(db);
+    expect(db.pragma('user_version', { simple: true })).toBe(MIGRATIONS[MIGRATIONS.length - 1].version);
+    expect(db.prepare('SELECT * FROM events').all()).toEqual(events);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    const store = new NightStore(db);
+    expect(store.backupNights('s1', '2026-01-01', '2026-02-01').map((n) => [n.night, n.outcome, n.attempts])).toEqual([
+      ['2026-01-12', 'ok', 2],
+      ['2026-01-13', 'ok', 1],
+    ]);
+    expect(store.streamNights('s1', '2026-01-01', '2026-02-01')).toEqual([{ night: '2026-01-13', stream: 'maintenance', outcome: 'error' }]);
+    const repository = new OperationsRepository(db);
+    expect(repository.listAdminActions('s1')).toMatchObject([{ id: 1, action: 'approve', reason: 'перше', institution_code: null }]);
+    repository.recordAdminAction({ action: 'contact_update', institutionCode: '90000001', adminUserId: 'u1', now: START });
+  });
 });

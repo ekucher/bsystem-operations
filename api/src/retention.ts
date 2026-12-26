@@ -1,9 +1,30 @@
 import { DESTINATIONS } from './alertChannels.js';
 import type { AppConfig } from './config.js';
+import { addDays, latestNight } from './kyivTime.js';
+import type { NightStore } from './nightStore.js';
+import { NIGHTS_LIMIT } from './schemas.js';
 import type { NotificationStore } from './notificationStore.js';
 import type { OperationsRepository } from './repository.js';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+// Добові підсумки переживають події, з яких їх складено.
+export function scheduleNightCleanup(nights: NightStore): NodeJS.Timeout {
+  const run = (): void => {
+    try {
+      const deleted = nights.deleteOlderThan(addDays(latestNight(new Date()), 1 - NIGHTS_LIMIT));
+      if (deleted > 0) {
+        // eslint-disable-next-line no-console
+        console.log(`retention: deleted ${deleted} night summary row(s) older than ${NIGHTS_LIMIT}d`);
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('retention: night cleanup tick failed', err);
+    }
+  };
+  run();
+  return setInterval(run, ONE_DAY_MS);
+}
 
 // Grilling Q15: keep 90 days of event history. Runs once at startup (so a
 // long-stopped process doesn't accumulate a backlog silently) and then
