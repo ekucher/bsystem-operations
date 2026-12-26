@@ -45,7 +45,7 @@ describe('налаштування', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: /Перший екран/ }), 'status');
     expect(raw()).toEqual({ startPage: 'status' });
     expect(screen.getByText('Збережено')).toBeInTheDocument();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Тема' }), 'dark');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Світлий чи темний вигляд' }), 'dark');
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
     expect(localStorage.getItem('bsystem-ops-theme')).toBe('dark');
   });
@@ -77,6 +77,7 @@ describe('налаштування', () => {
   it('«Повернути типові» з підтвердженням прибирає вигляд і тему', async () => {
     localStorage.setItem(viewKey('viewer'), JSON.stringify({ startPage: 'status' }));
     localStorage.setItem('bsystem-ops-theme', 'dark');
+    localStorage.setItem('bsystem-ops-palette', 'ocean');
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Повернути типові' }));
@@ -84,6 +85,8 @@ describe('налаштування', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Так, повернути' }));
     expect(localStorage.getItem(viewKey('viewer'))).toBeNull();
     expect(localStorage.getItem('bsystem-ops-theme')).toBeNull();
+    expect(localStorage.getItem('bsystem-ops-palette')).toBeNull();
+    expect(document.documentElement).toHaveAttribute('data-palette', 'emerald');
     expect(screen.getByRole('combobox', { name: /Перший екран/ })).toHaveValue('overview');
     expect(screen.getByText('Повернуто типові налаштування')).toBeInTheDocument();
   });
@@ -101,6 +104,24 @@ describe('налаштування', () => {
     render(<App />);
     expect(await screen.findByRole('combobox', { name: /Перший екран/ })).toHaveValue('overview');
     expect(await screen.findByRole('checkbox', { name: 'Хмара' })).toBeChecked();
+  });
+
+  it('кольорова тема діє одразу, не чіпає світлість і переживає перезавантаження', async () => {
+    const user = userEvent.setup();
+    const page = render(<App />);
+    expect(await screen.findByRole('radio', { name: 'Смарагд' })).toBeChecked();
+    const mode = document.documentElement.getAttribute('data-theme');
+    await user.click(screen.getByRole('radio', { name: 'Океан' }));
+    expect(document.documentElement).toHaveAttribute('data-palette', 'ocean');
+    expect(document.documentElement).toHaveAttribute('data-theme', mode);
+    page.unmount();
+    render(<App />);
+    expect(await screen.findByRole('radio', { name: 'Океан' })).toBeChecked();
+    act(() => {
+      localStorage.setItem('bsystem-ops-palette', 'невідома');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'bsystem-ops-palette' }));
+    });
+    expect(screen.getByRole('radio', { name: 'Смарагд' })).toBeChecked();
   });
 
   it('тема з іншої вкладки підхоплюється', async () => {

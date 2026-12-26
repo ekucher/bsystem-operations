@@ -1,0 +1,67 @@
+/* Кольорові теми: кожна світла й темна, з однаковим набором змінних. Кольори
+   стану (збій, попередження, гаразд) і тегів спільні й живуть в app.css:
+   червоне всюди означає збій. Контраст перевіряє themes.test.ts.
+   Лише екран: на папері діє чорно-біла палітра з app.css.
+   .swatch — зразок теми в налаштуваннях. */
+@media screen {
+  :is(:root, .swatch)[data-palette='emerald'][data-theme='light'] {
+    --bg: #f0f5f3; --surface: #ffffff; --surface-2: #e3f1ec; --border: #dde6e3; --border-strong: #6d817c;
+    --text: #12211f; --text-muted: #4a5f5a; --accent: #0a6b61; --accent-hover: #0a4f49; --accent-contrast: #ffffff;
+    --header-bg: #0a4f49; --header-muted: #c3e4dd; --focus: #0a4f49;
+  }
+  :is(:root, .swatch)[data-palette='emerald'][data-theme='dark'] {
+    --bg: #071412; --surface: #0e211e; --surface-2: #17302c; --border: #29443f; --border-strong: #6f8f87;
+    --text: #e6f1ee; --text-muted: #a5bdb6; --accent: #5fcab8; --accent-hover: #86dccd; --accent-contrast: #06201c;
+    --header-bg: #0a4f49; --header-muted: #c3e4dd; --focus: #f2a100;
+  }
+  :is(:root, .swatch)[data-palette='ocean'][data-theme='light'] {
+    --bg: #eff4fa; --surface: #ffffff; --surface-2: #e1ecf8; --border: #d8e2ee; --border-strong: #6a7d94;
+    --text: #101d2e; --text-muted: #47586e; --accent: #1259a8; --accent-hover: #0d4380; --accent-contrast: #ffffff;
+    --header-bg: #0f3f75; --header-muted: #c4dbf5; --focus: #0d4380;
+  }
+  :is(:root, .swatch)[data-palette='ocean'][data-theme='dark'] {
+    --bg: #08111d; --surface: #101d2e; --surface-2: #1a2c44; --border: #2b4160; --border-strong: #7189a8;
+    --text: #e6eef8; --text-muted: #a6b8ce; --accent: #7ab8ff; --accent-hover: #a3ceff; --accent-contrast: #06192f;
+    --header-bg: #0f3f75; --header-muted: #c4dbf5; --focus: #f2a100;
+  }
+  :is(:root, .swatch)[data-palette='graphite'][data-theme='light'] {
+    --bg: #f3f4f5; --surface: #ffffff; --surface-2: #e8eaec; --border: #dcdfe2; --border-strong: #72787f;
+    --text: #17191c; --text-muted: #50565d; --accent: #3a424b; --accent-hover: #20262c; --accent-contrast: #ffffff;
+    --header-bg: #262b31; --header-muted: #d0d5da; --focus: #20262c;
+  }
+  :is(:root, .swatch)[data-palette='graphite'][data-theme='dark'] {
+    --bg: #101113; --surface: #1a1c1f; --surface-2: #26292d; --border: #383c42; --border-strong: #858c95;
+    --text: #ecedef; --text-muted: #b0b5bc; --accent: #c3cad3; --accent-hover: #e2e6eb; --accent-contrast: #15181b;
+    --header-bg: #262b31; --header-muted: #d0d5da; --focus: #f2a100;
+  }
+  :is(:root, .swatch)[data-palette='plum'][data-theme='light'] {
+    --bg: #f6f3f9; --surface: #ffffff; --surface-2: #ede5f5; --border: #e3dcea; --border-strong: #7f7290;
+    --text: #1f1729; --text-muted: #5a4e69; --accent: #6b3fa0; --accent-hover: #4f2b7c; --accent-contrast: #ffffff;
+    --header-bg: #43276a; --header-muted: #dccbf2; --focus: #4f2b7c;
+  }
+  :is(:root, .swatch)[data-palette='plum'][data-theme='dark'] {
+    --bg: #120d19; --surface: #1d1628; --surface-2: #2a203a; --border: #413354; --border-strong: #8f7fa6;
+    --text: #efe9f6; --text-muted: #b9adc9; --accent: #c4a1f5; --accent-hover: #dac4fb; --accent-contrast: #1d0f30;
+    --header-bg: #43276a; --header-muted: #dccbf2; --focus: #f2a100;
+  }
+  :is(:root, .swatch)[data-palette='sand'][data-theme='light'] {
+    --bg: #f7f2e8; --surface: #fffdf8; --surface-2: #efe6d5; --border: #e4d9c5; --border-strong: #857a68;
+    --text: #2a231a; --text-muted: #5f5545; --accent: #34507a; --accent-hover: #243a5b; --accent-contrast: #ffffff;
+    --header-bg: #4a3a2c; --header-muted: #eadcc8; --focus: #243a5b;
+  }
+  :is(:root, .swatch)[data-palette='sand'][data-theme='dark'] {
+    --bg: #15110c; --surface: #211b14; --surface-2: #2f271d; --border: #473c2e; --border-strong: #978a76;
+    --text: #f3ebdf; --text-muted: #c2b5a2; --accent: #9fbde8; --accent-hover: #c0d5f5; --accent-contrast: #111d2e;
+    --header-bg: #4a3a2c; --header-muted: #eadcc8; --focus: #f2a100;
+  }
+  :is(:root, .swatch)[data-palette='contrast'][data-theme='light'] {
+    --bg: #ffffff; --surface: #ffffff; --surface-2: #ededed; --border: #767676; --border-strong: #333333;
+    --text: #000000; --text-muted: #262626; --accent: #00339a; --accent-hover: #001f5e; --accent-contrast: #ffffff;
+    --header-bg: #000000; --header-muted: #ffffff; --focus: #001f5e;
+  }
+  :is(:root, .swatch)[data-palette='contrast'][data-theme='dark'] {
+    --bg: #000000; --surface: #000000; --surface-2: #1f1f1f; --border: #8c8c8c; --border-strong: #d0d0d0;
+    --text: #ffffff; --text-muted: #e0e0e0; --accent: #8cc8ff; --accent-hover: #c2e2ff; --accent-contrast: #000000;
+    --header-bg: #000000; --header-muted: #ffffff; --focus: #ffd400;
+  }
+}

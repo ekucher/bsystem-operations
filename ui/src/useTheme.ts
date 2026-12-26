@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 
+import { DEFAULT_PALETTE, toPalette, type Palette } from './palettes';
+
 export type Theme = 'light' | 'dark';
 
 const STORAGE_KEY = 'bsystem-ops-theme';
+const PALETTE_KEY = 'bsystem-ops-palette';
 
 function systemPrefersDark(): boolean {
   return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -17,12 +20,21 @@ function readStoredTheme(): Theme | null {
   }
 }
 
+function readStoredPalette(): Palette {
+  try {
+    return toPalette(localStorage.getItem(PALETTE_KEY));
+  } catch {
+    return DEFAULT_PALETTE;
+  }
+}
+
 // Явний вибір оператора (localStorage) переважає системну тему; якщо
 // оператор ще не перемикав тему вручну, стежимо за prefers-color-scheme
 // живою підпискою, а не одноразовим читанням при монтуванні.
 // choice — явний вибір; null — як у системі. setTheme повертає false, коли браузер не записав.
-export function useTheme(): { theme: Theme; choice: Theme | null; toggleTheme: () => void; setTheme: (next: Theme | null) => boolean } {
+export function useTheme(): { theme: Theme; choice: Theme | null; toggleTheme: () => void; setTheme: (next: Theme | null) => boolean; palette: Palette; setPalette: (next: Palette) => boolean } {
   const [override, setOverride] = useState<Theme | null>(() => readStoredTheme());
+  const [palette, setPaletteState] = useState<Palette>(() => readStoredPalette());
   const [systemDark, setSystemDark] = useState<boolean>(() => systemPrefersDark());
 
   useEffect(() => {
@@ -39,6 +51,7 @@ export function useTheme(): { theme: Theme; choice: Theme | null; toggleTheme: (
   useEffect(() => {
     const sync = (e: StorageEvent): void => {
       if (e.key === STORAGE_KEY || e.key === null) setOverride(readStoredTheme());
+      if (e.key === PALETTE_KEY || e.key === null) setPaletteState(readStoredPalette());
     };
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
@@ -48,7 +61,8 @@ export function useTheme(): { theme: Theme; choice: Theme | null; toggleTheme: (
 
   useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+    document.documentElement.setAttribute('data-palette', palette);
+  }, [theme, palette]);
 
   const toggleTheme = useCallback(() => {
     setOverride((current) => {
@@ -74,5 +88,16 @@ export function useTheme(): { theme: Theme; choice: Theme | null; toggleTheme: (
     }
   }, []);
 
-  return { theme, choice: override, toggleTheme, setTheme };
+  const setPalette = useCallback((next: Palette): boolean => {
+    setPaletteState(next);
+    try {
+      if (next === DEFAULT_PALETTE) localStorage.removeItem(PALETTE_KEY);
+      else localStorage.setItem(PALETTE_KEY, next);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  return { theme, choice: override, toggleTheme, setTheme, palette, setPalette };
 }

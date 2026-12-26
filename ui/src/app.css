@@ -6,7 +6,7 @@
   --header-bg: #0a4f49; --header-text: #ffffff; --header-muted: #c3e4dd;
   --success-bg: #e3f1ec; --success-text: #0a6b61; --warning-bg: #fff0c9; --warning-text: #7a4b00; --warning-mark: #b87400;
   --critical-bg: #fbe4e1; --critical-text: #a3231a; --focus: #0a4f49; --focus-header: #f2a100;
-  --dot-ok: #1a7f37; --dot-warn: #d97706; --dot-bad: #c62828; --dot-mark: #ffffff; --dot-warn-mark: #201300;
+  --dot-ok: #1a7f37; --dot-warn: #cf7004; --dot-bad: #c62828; --dot-mark: #ffffff; --dot-warn-mark: #201300;
   --tag-0: #1d4ed8; --tag-1: #0e6077; --tag-2: #4338ca; --tag-3: #7e22ce; --tag-4: #9d2463; --tag-5: #475569;
 }
 :root[data-theme='dark'] {
@@ -79,10 +79,10 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--accent); width
 .brand:hover, .top nav a:hover { color: #fff; }
 .brand .icon { width: 22px; height: 22px; }
 .top nav { display: flex; gap: 4px; }
-.top nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 10px; color: #c3e4dd; text-decoration: none; border-bottom: 3px solid transparent; font-weight: 600; }
+.top nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 10px; color: var(--header-muted); text-decoration: none; border-bottom: 3px solid transparent; font-weight: 600; }
 .top nav a[aria-current] { color: #fff; border-bottom-color: #fff; }
 .badge { min-width: 20px; padding: 0 6px; border-radius: 10px; background: #f2a100; color: #12211f; font-size: 13px; line-height: 20px; text-align: center; }
-.search { display: flex; align-items: center; gap: 8px; flex: 1; max-width: 340px; margin-left: auto; color: #c3e4dd; }
+.search { display: flex; align-items: center; gap: 8px; flex: 1; max-width: 340px; margin-left: auto; color: var(--header-muted); }
 .top input { background: #fff; color: #12211f; border-color: #fff; }
 .top input::placeholder { color: #4a5f5a; }
 .top-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; min-width: 40px; padding: 0 10px; border: 2px solid rgb(255 255 255 / 45%); border-radius: 6px; background: transparent; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; text-decoration: none; white-space: nowrap; }
@@ -621,7 +621,23 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
 .contact p + p { margin-top: 4px; }
 .contact .buttons { margin-top: 8px; }
 
-/* Налаштування: одна колонка. */
+/* Вибір теми: зразок фарбується своєю темою, підпис — теперішньою. */
+.palettes { display: block; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.palettes legend { margin-bottom: 4px; color: var(--text-muted); font-size: 13px; font-weight: 400; }
+.palettes > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.palettes label { position: relative; display: grid; gap: 6px; padding: 6px; border: 2px solid var(--border-strong); border-radius: 8px; cursor: pointer; font-weight: 600; }
+.palettes label:has(:checked) { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.palettes label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 4px; }
+.palettes input:focus-visible { outline: none; }
+.palettes .name { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; }
+.swatch { display: block; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--bg); }
+.swatch i { display: block; }
+.swatch .bar { height: 12px; background: var(--header-bg); }
+.swatch .card { display: flex; align-items: center; gap: 6px; margin: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); }
+.swatch .line { flex: 1; height: 4px; border-radius: 2px; background: var(--text); }
+.swatch .btn-dot { width: 22px; height: 10px; border-radius: 3px; background: var(--accent); }
+
+/* Налаштування. */
 .settings { display: flex; flex-direction: column; gap: 12px; }
 /* На широкому екрані дві колонки, на вужчому одна. */
 .settings-grid { display: grid; gap: 12px 24px; align-items: start; }
