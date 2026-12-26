@@ -6,7 +6,7 @@ import { healthLine } from '../fleet';
 import { card, fleetNights, overview, server } from '../testData';
 import type { MonitorEvent, MonitorServer } from '../types';
 import { groupEvents } from './EventList';
-import { stageSummary } from './StageList';
+import { Stages, stageSummary } from './StageList';
 
 const NOW = '2026-12-26T14:40:00.000Z';
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -84,6 +84,21 @@ describe('однакові події', () => {
   });
 });
 
+describe('відбір «з проблемами»', () => {
+  // Успіхів між збоями тут не видно, тож «2 рази поспіль» було б неправдою.
+  it.each([['#/events', null], ['#/server/a/history', 'З проблемами']])('%s: збої окремо', async (hash, filter) => {
+    const broken = { title: 'Проблема зі службами BRAVO', outcome: 'error', severity: 'ERROR' } as const;
+    events = [event(99, broken), event(95, broken)];
+    open(hash, server({ id: 'a' }));
+    if (filter) {
+      expect(await screen.findByText(/· 2 рази/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: filter }));
+    }
+    expect(await screen.findAllByText('Проблема зі службами BRAVO')).toHaveLength(2);
+    expect(screen.queryByText(/2 рази/)).not.toBeInTheDocument();
+  });
+});
+
 describe('тексти для оператора', () => {
   it('подія: причина в рядку, порада всередині, коди лише для техпідтримки', async () => {
     events = [FAILED];
@@ -121,8 +136,10 @@ describe('тексти для оператора', () => {
     const line = 'Перевірка стану 26.12, 16:30: пройдено 7 з 7. У журналі сервера 3 попередження, як зазвичай; їхнього змісту Монітор не отримує. Терміново робити нічого не треба.';
     open('#/server/a', server({ id: 'a', lastHealth }));
     expect(await screen.findByText(line)).toBeInTheDocument();
-    expect(healthLine({ ...lastHealth, logWarnings: 4 })).not.toContain('зазвичай');
-    expect(healthLine({ ...lastHealth, usualLogWarnings: null })).not.toContain('зазвичай');
+    expect(healthLine({ ...lastHealth, logWarnings: 2 })).toContain('Терміново робити нічого не треба');
+    // Більше, ніж зазвичай, або порівняти ні з чим: заспокоювати нема підстав.
+    expect(healthLine({ ...lastHealth, logWarnings: 4 })).toMatch(/4 попередження \(зазвичай 3\); їхнього змісту Монітор не отримує\.$/);
+    expect(healthLine({ ...lastHealth, usualLogWarnings: null })).toMatch(/3 попередження; їхнього змісту Монітор не отримує\.$/);
     expect(healthLine({ ...lastHealth, logWarnings: 0 })).toBe('Перевірка стану 26.12, 16:30: пройдено 7 з 7.');
   });
 
@@ -137,6 +154,15 @@ describe('тексти для оператора', () => {
     fireEvent.click(baza);
     expect(screen.getByText(/Резервну копію BAZA передано$/)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/BRAVO_|SyncBAZA|екземпляр/);
+  });
+
+  it('пропуск через обрив розгорнуто, звичайний — ні', () => {
+    const skipped = (patch: object) => ({ name: 'x', status: 'skipped' as const, details: null, durationMs: null, ...patch });
+    const { container } = render(<Stages stages={[skipped({ title: 'Ремонт бази', action: 'Копій не видаляйте.' }), skipped({ title: 'Копія в мережевій папці' })]} />);
+    const shown = container.querySelector(':scope > .stages')!;
+    expect(shown).toHaveTextContent('Ремонт бази');
+    expect(shown).toHaveTextContent('Що робити: копій не видаляйте.');
+    expect(shown).not.toHaveTextContent('Копія в мережевій папці');
   });
 
   it('підсумок кроків — без нулів', () => {

@@ -168,7 +168,8 @@ export interface AttentionReason {
   at: string | null;
 }
 
-// Остання перевірка стану; null у числах — невідомо.
+// Остання перевірка стану; null у числах — невідомо. usualLogWarnings — звичне
+// число записів у журналі.
 export interface HealthSummary {
   at: string;
   outcome: RunOutcome;

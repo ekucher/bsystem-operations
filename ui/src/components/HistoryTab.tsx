@@ -78,7 +78,7 @@ function Events({ server }: { server: MonitorServer }) {
         ))}
       </div>
       <LoadState load={pages.first} />
-      {pages.events && (pages.events.length === 0 ? <p className="muted">Таких подій немає.</p> : <EventList events={pages.events} />)}
+      {pages.events && (pages.events.length === 0 ? <p className="muted">Таких подій немає.</p> : <EventList events={pages.events} apart={filter === 'bad'} />)}
       {pages.failed && <p className="error" role="alert">Не вдалося отримати наступні події.</p>}
       {pages.hasMore && <button type="button" className="btn" disabled={pages.busy} onClick={pages.loadMore}>Показати ще</button>}
     </section>

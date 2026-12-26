@@ -6,7 +6,8 @@ import { Advice } from './Advice';
 const ICON = { ok: IconSuccess, warning: IconWarning, error: IconCritical, skipped: IconSkipped, unknown: IconPending };
 const STAGE_TEXT: Record<RunStage['status'], string> = { ok: 'готово', warning: 'увага', error: 'збій', skipped: 'пропущено', unknown: 'невідомо' };
 
-export const isBadStage = (s: RunStage): boolean => s.status === 'error' || s.status === 'warning';
+// Порада є й у пропущеного кроку, якщо пропуск — наслідок обриву.
+export const isBadStage = (s: RunStage): boolean => s.status === 'error' || s.status === 'warning' || !!s.action;
 
 // «10 готово, 2 пропущено»: нулів не пишемо.
 export function stageSummary(stages: RunStage[]): string {

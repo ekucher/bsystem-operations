@@ -73,7 +73,7 @@ export default function EventsPage() {
           <p>За цими умовами подій немає.</p>
           <button type="button" className="btn" onClick={() => { setF(NONE); setTagFilter(NO_TAGS); }}>Скинути умови</button>
         </div>
-      ) : <div className="panel flush"><EventList events={pages.events} names={names} /></div>)}
+      ) : <div className="panel flush"><EventList events={pages.events} names={names} apart={f.result === 'bad'} /></div>)}
       {pages.failed && <p className="error" role="alert">Не вдалося отримати наступні події.</p>}
       {pages.hasMore && <button type="button" className="btn more" disabled={pages.busy} onClick={pages.loadMore}>Показати ще</button>}
     </section>

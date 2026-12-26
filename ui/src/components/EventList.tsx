@@ -56,10 +56,11 @@ function EventBody({ event: e }: { event: MonitorEvent }) {
   );
 }
 
-export default function EventList({ events, names }: { events: MonitorEvent[]; names?: Map<string, { name: string; hostname: string }> }) {
+// apart — не групувати: у відборі «з проблемами» не видно успіхів між збоями.
+export default function EventList({ events, names, apart }: { events: MonitorEvent[]; apart?: boolean; names?: Map<string, { name: string; hostname: string }> }) {
   return (
     <ul className="events">
-      {groupEvents(events).map((group) => {
+      {(apart ? events.map((e) => [e]) : groupEvents(events)).map((group) => {
         const [e] = group;
         const oldest = group[group.length - 1];
         const [Icon, kind] = KIND[e.kind] ?? KIND.other;

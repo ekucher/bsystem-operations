@@ -39,8 +39,9 @@ const plainText = (a: AttentionReason, s: MonitorServer): string =>
 export function healthLine({ at, passed, total, logWarnings, usualLogWarnings }: HealthSummary): string {
   const text = `Перевірка стану ${stamp(at)}: пройдено ${passed} з ${total}.`;
   if (!logWarnings) return text;
-  const usual = usualLogWarnings !== null && logWarnings <= usualLogWarnings ? ', як зазвичай' : '';
-  return `${text} У журналі сервера ${plural(logWarnings, 'попередження', 'попередження', 'попереджень')}${usual}; їхнього змісту Монітор не отримує. Терміново робити нічого не треба.`;
+  const usual = usualLogWarnings !== null && logWarnings <= usualLogWarnings;
+  const compared = usual ? ', як зазвичай' : usualLogWarnings ? ` (зазвичай ${usualLogWarnings})` : '';
+  return `${text} У журналі сервера ${plural(logWarnings, 'попередження', 'попередження', 'попереджень')}${compared}; їхнього змісту Монітор не отримує.${usual ? ' Терміново робити нічого не треба.' : ''}`;
 }
 
 // Усі причини, спершу ті, що кажуть про брак копії.
