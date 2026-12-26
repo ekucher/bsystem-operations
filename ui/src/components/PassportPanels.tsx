@@ -84,7 +84,7 @@ export default function PassportPanels({ passport }: { passport: Passport | null
       <section className="panel">
         <h2><IconWindow /> Windows</h2>
         <Rows rows={[
-          !!os.name && ['Система', [os.name.replace(/^Microsoft /, ''), os.architecture?.replace('-bit', '-розрядна')].filter(Boolean).join(', ')],
+          !!os.name && ['Система', [os.name.replace(/^(Microsoft|Майкрософт)®? /, ''), os.architecture?.replace('-bit', '-розрядна')].filter(Boolean).join(', ')],
           !!(os.build ?? os.version) && ['Версія', [os.displayVersion, `збірка ${os.build ?? os.version}`].filter(Boolean).join(', ')],
           support(passport.windowsSupportEnd),
           !!os.installedAt && ['Встановлено', date(os.installedAt)],
