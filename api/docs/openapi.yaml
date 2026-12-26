@@ -274,10 +274,11 @@ components:
           type: array
           items:
             type: object
-            required: [key, title]
+            required: [key, title, hint]
             properties:
               key: { type: string }
               title: { type: string }
+              hint: { type: string, description: Коротке пояснення стовпця }
         servers:
           type: array
           items:

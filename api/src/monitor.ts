@@ -1,5 +1,6 @@
 import { acknowledgementState, attentionReasons, criticalKeys, groupOf, healthLog, USUAL_LOG_CHECKS, type AttentionInput, type StateKey } from './attention.js';
 import { CaseStore, type AcknowledgementRecord } from './cases.js';
+import { isPartSent } from './bazaCloud.js';
 import type { AppConfig } from './config.js';
 import type { Db } from './db.js';
 import type { EventStream } from './eventStream.js';
@@ -197,6 +198,13 @@ export class Monitor {
     };
   }
 
+  private bazaSentAfter(serverId: string, before = '9'): AttentionInput['bazaSentAfter'] {
+    return (part, at, stopped) =>
+      (['baza_sync', 'backup'] as const).some((stream) =>
+        this.repository.streamEventsAfter(serverId, stream, at, before).some((row) => isPartSent(stream, parseEventPayload(row.payload), part, stopped)),
+      );
+  }
+
   // Критичні проблеми добу тому. Те саме правило, але на тодішніх даних;
   // невідоме (наприклад, короткий обрив зв'язку) проблемою не вважається.
   private criticalBefore(server: ServerRow, latest: Latest, totals: CopyTotals | undefined, then: Date): string[] {
@@ -226,6 +234,7 @@ export class Monitor {
         services: this.servicesOf(server.id, latest.health, at),
         latestByCategory: state,
         unrecognizedBackup,
+        bazaSentAfter: this.bazaSentAfter(server.id, at),
       },
       then,
     );
@@ -250,6 +259,7 @@ export class Monitor {
       failedNightsInRow: failedInRow(nights, now),
       fewerParts: fewerParts(nights, total),
       growingLog: health.growing,
+      bazaSentAfter: this.bazaSentAfter(server.id),
     };
     return { input, connection, localOkAt, state, lastHealth: health.summary, attention: attentionReasons(input, now) };
   }
@@ -282,6 +292,8 @@ export class Monitor {
               }
             }
           },
+          bazaStops: () =>
+            repository.bazaStops(server.id).map((row) => ({ key: row.stream === 'backup' ? 'backup' : 'bazaSync', entry: toLatestStatus(row) })),
           now,
         });
       }),

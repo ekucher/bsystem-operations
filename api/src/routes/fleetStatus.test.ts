@@ -145,6 +145,24 @@ describe('стан серверів: ремонт бази', () => {
     expect((await row(id)).cells.repair).toMatchObject({ state: 'error', text: 'Ремонт бази не завершено', at: '2026-01-12T23:30:00.000Z', action: expect.stringContaining('Терміново') });
   });
 
+  it.each([
+    ['вікно закрилося під час очікування lock/підготовки', 'warning'],
+    ['скасовано після lock: ліміт поспіль-невдалих спроб', 'warning'],
+    ['службу BRAVO не було зупинено', 'warning'],
+    ['скасовано після lock: слот уже виконано іншим прогоном', 'ok'],
+    ['скасовано після lock: тижнева квота спожита примусовою', 'ok'],
+    ['цього тижня вже виконано примусову', 'ok'],
+    ['не заплановано на цей запуск', 'ok'],
+    ['вимкнено', 'none'],
+  ])('ремонту не було: %s', async (why, state) => {
+    const { add, upkeep, row } = await setup();
+    const id = add();
+    upkeep(id, '2026-01-11T23:30:00.000Z', UPKEEP);
+    upkeep(id, '2026-01-12T23:30:00.000Z', replace(UPKEEP, [REPAIR, 'SKIPPED', why]));
+    upkeep(id, '2026-01-13T23:30:00.000Z', replace(UPKEEP, why === 'вимкнено' ? [REPAIR, 'SKIPPED', why] : NOT_PLANNED));
+    expect((await row(id)).cells.repair).toMatchObject({ state, ...(state === 'warning' && { text: 'Запланований ремонт бази не відбувся', meaning: expect.any(String), action: expect.any(String), at: '2026-01-12T23:30:00.000Z' }) });
+  });
+
   it('лише SKIPPED — сірий; обрив — за словником', async () => {
     const { add, upkeep, row } = await setup();
     const [never, broken] = [add('NEVER'), add('BROKEN')];
@@ -229,6 +247,98 @@ describe('стан серверів: копія, хмара, папка, BAZA', 
   });
 });
 
+describe('стан серверів: перевірка стану пам’ятає збій', () => {
+  const BUSY = 'відкладено: WinSCP зайнятий іншою операцією';
+  const checks = (status: string, details: string | null = null): Stage[] => [['Керовані служби'], ['SFTP: резервні копії', status, details], ['SFTP: BAZA_APP', status, details], ['NAS/SMB'], ['Сповіщення', 'SKIPPED', 'NotRequired']];
+
+  it('пропущена перевірка хмари збою не скасовує; справжня — скасовує', async () => {
+    const { add, copy, health, row } = await setup();
+    const id = add();
+    copy(id, '2026-01-13T22:00:00.000Z');
+    health(id, '2026-01-14T02:00:00.000Z', checks('ERROR', 'проблем: 1'));
+    health(id, '2026-01-14T06:30:00.000Z', checks('SKIPPED', BUSY));
+    expect((await row(id)).cells).toMatchObject({
+      sftp: { state: 'error', text: 'Збій копії в хмарі', at: '2026-01-14T02:00:00.000Z' }, baza: { state: 'error', at: '2026-01-14T02:00:00.000Z' }, smb: { state: 'ok' },
+    });
+    health(id, '2026-01-14T06:40:00.000Z', checks('OK'));
+    expect((await row(id)).cells).toMatchObject({ sftp: { state: 'ok' }, baza: { state: 'ok' } });
+  });
+
+  it('пізніша копія та синхронізація збій закривають', async () => {
+    const { add, health, copy, sync, row } = await setup();
+    const id = add();
+    copy(id, '2026-01-13T22:00:00.000Z');
+    health(id, '2026-01-14T01:00:00.000Z', checks('ERROR', 'проблем: 1'));
+    health(id, '2026-01-14T06:30:00.000Z', checks('SKIPPED', BUSY));
+    sync(id, '2026-01-14T02:00:00.000Z', 'SUCCESS', { exitCode: 0, components: { BAZA_APP: { status: 'COMPLETE', success: true } } });
+    expect((await row(id)).cells).toMatchObject({ sftp: { state: 'error' }, baza: { state: 'ok' } });
+    copy(id, '2026-01-14T03:00:00.000Z');
+    expect((await row(id)).cells).toMatchObject({ sftp: { state: 'ok' }, baza: { state: 'ok' } });
+  });
+});
+
+describe('BAZA в хмарі: збій закриває пізніша повна передача тієї самої частини', () => {
+  const sent = (status: string, part = 'BAZA_APP') => ({ exitCode: 0, components: { [part]: { status, success: status !== 'SKIPPED_CONCURRENT' } } });
+  const nightly = (details: string) => replace(COPY, ['SFTP: BAZA_APP', 'ERROR', details]);
+
+  async function seen(details: string) {
+    const ctx = await setup();
+    const id = ctx.add();
+    ctx.healthy(id);
+    ctx.copy(id, '2026-01-13T22:30:00.000Z', nightly(details));
+    const look = async () => {
+      const card = (await ctx.get('/servers')).servers.find((server: { id: string }) => server.id === id);
+      return { keys: card.attention.map(({ key }: { key: string }) => key), group: card.group, baza: (await ctx.row(id)).cells.baza.state };
+    };
+    return { ...ctx, id, look };
+  }
+  const RED = { keys: ['backup:SFTP: BAZA_APP'], group: 'action', baza: 'error' };
+  const GREEN = { keys: [], group: 'ok', baza: 'ok' };
+
+  it('звичайний збій', async () => {
+    const { id, sync, look } = await seen('INCOMPLETE: не передано файлів: 2');
+    expect(await look()).toEqual(RED);
+    // Давніша передача, інша частина й зайнятий компонент нічого не доводять.
+    sync(id, '2026-01-13T21:00:00.000Z', 'SUCCESS', sent('COMPLETE'));
+    sync(id, '2026-01-14T01:00:00.000Z', 'SUCCESS', sent('COMPLETE', 'BAZA_WWW'));
+    sync(id, '2026-01-14T02:00:00.000Z', 'SUCCESS', sent('SKIPPED_CONCURRENT'));
+    expect(await look()).toEqual(RED);
+    sync(id, '2026-01-14T03:00:00.000Z', 'SUCCESS', sent('COMPLETE'));
+    expect(await look()).toEqual(GREEN);
+  });
+
+  it('зупинку захисту знімає лише COMPLETE тієї ж частини', async () => {
+    const { id, sync, copy, look, row } = await seen('MUTATION_VIOLATION: змінено вже підтверджені файли: 3');
+    sync(id, '2026-01-14T01:00:00.000Z', 'SUCCESS', sent('COMPLETE', 'BAZA_WWW'));
+    sync(id, '2026-01-14T02:00:00.000Z', 'SUCCESS', sent('MUTATION_AUTO_ARCHIVED'));
+    sync(id, '2026-01-14T02:30:00.000Z', 'SUCCESS', sent('LEGACY_OK'));
+    expect(await look()).toEqual(RED);
+    // Передачу вимкнули: картка бачить лише останню ніч, а таблиця пам’ятає.
+    copy(id, '2026-01-14T03:00:00.000Z', without(COPY, 'BAZA'));
+    sync(id, '2026-01-14T04:00:00.000Z', 'SUCCESS', { exitCode: 0, earlyTermination: true });
+    expect((await row(id)).cells.baza).toMatchObject({ state: 'error', text: expect.stringContaining('зупинено'), at: '2026-01-13T22:30:00.000Z' });
+    sync(id, '2026-01-14T05:00:00.000Z', 'SUCCESS', sent('COMPLETE'));
+    expect(await look()).toEqual(GREEN);
+  });
+
+  it('збій синхронізації закриває нічна передача; решта проблем прогону лишається', async () => {
+    const { add, healthy, copy, sync, get, row } = await setup();
+    const [id, other] = [add('A'), add('B')];
+    for (const one of [id, other]) {
+      healthy(one);
+    }
+    sync(id, '2026-01-13T20:00:00.000Z', 'ERROR', { exitCode: 50, components: { BAZA_APP: { status: 'INCOMPLETE', success: false, error: 'не передано файлів: 1' } } });
+    copy(other, '2026-01-13T22:30:00.000Z', replace(nightly('INCOMPLETE: 2'), ['Перевірка вільного місця', 'WARNING']));
+    sync(other, '2026-01-14T03:00:00.000Z', 'SUCCESS', sent('COMPLETE'));
+    const { servers } = await get('/servers');
+    const attention = (wanted: string) => servers.find((server: { id: string }) => server.id === wanted).attention;
+    expect(attention(id)).toEqual([]);
+    expect(await row(id)).toMatchObject({ state: 'ok' });
+    expect(attention(other)).toMatchObject([{ key: 'backup:last', level: 'warning', text: 'Резервна копія: замало місця на диску' }]);
+    expect((await row(other)).cells).toMatchObject({ baza: { state: 'ok' }, disk: { state: 'warning' } });
+  });
+});
+
 describe('стан серверів: решта стовпців', () => {
   it('спокійна перевірка стану не жовтить нічого', async () => {
     const { add, healthy, event, row } = await setup();
@@ -294,6 +404,28 @@ describe('стан серверів: решта стовпців', () => {
     const found = await ctx.row(id);
     expect(found.state).toBe('error');
     expect(found.other === null).toBe(name !== 'Новий крок' || stream === 'backup');
+  });
+
+  // Група «дія» чи «перегляд» в огляді — рядок не «Гаразд». Виняток —
+  // ріст записів у журналі: про етапи він не свідчить.
+  it('чого не надходило або давно немає — рядок не «Гаразд»', async () => {
+    const { add, healthy, copy, upkeep, health, get, row, status } = await setup();
+    const [noUpkeep, noHealth, allOff] = [add('NO-UPKEEP'), add('NO-HEALTH'), add('ALL-OFF')];
+    copy(noUpkeep, '2026-01-13T22:00:00.000Z');
+    health(noUpkeep, '2026-01-14T06:00:00.000Z');
+    copy(noHealth, '2026-01-13T22:00:00.000Z');
+    upkeep(noHealth, '2026-01-13T23:30:00.000Z', UPKEEP);
+    copy(allOff, '2026-01-13T22:00:00.000Z');
+    health(allOff, '2026-01-14T06:00:00.000Z');
+    upkeep(allOff, '2026-01-05T06:00:00.000Z', UPKEEP.map(([name]) => [name, 'SKIPPED', 'вимкнено']));
+    healthy(add('GOOD'));
+    expect(await row(noUpkeep)).toMatchObject({ state: 'warning', other: { state: 'warning', text: 'Обслуговування: ще не надходило' } });
+    expect(await row(noHealth)).toMatchObject({ state: 'warning', other: { text: 'Перевірка стану: ще не надходило' } });
+    expect(await row(allOff)).toMatchObject({ state: 'warning', other: { text: 'Обслуговування: немає свіжих даних з 05.01, 08:00' }, cells: { logs: { state: 'none' } } });
+    const groups = new Map((await get('/servers')).servers.map((server: { id: string; group: string }) => [server.id, server.group]));
+    for (const { serverId, state } of (await status()).servers) {
+      expect(state === 'ok').toBe(groups.get(serverId) === 'ok');
+    }
   });
 
   it('події шукаються за індексом', async () => {

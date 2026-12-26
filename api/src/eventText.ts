@@ -255,7 +255,8 @@ function copyStep(component: string, details: string, exitCode: unknown, warned:
 // Передача BAZA на SFTP. details — «СТАТУС: пояснення» від BRAVO.BazaSync. У
 // циклі буває кілька бід, а статус один, тож змінені файли шукаємо й у
 // поясненні: зупинка через них — захист копії, а не збій зв'язку.
-export const FILES_DIFFER = /MUTATION_VIOLATION|REMOTE_CONFLICT|AUDIT_DRIFT|змінено вже підтверджені файли|розбіжністю Full Audit|конфлікти з файлами/;
+export const FILES_DIFFER_WORDS = ['MUTATION_VIOLATION', 'REMOTE_CONFLICT', 'AUDIT_DRIFT', 'змінено вже підтверджені файли', 'розбіжністю Full Audit', 'конфлікти з файлами'];
+export const FILES_DIFFER = new RegExp(FILES_DIFFER_WORDS.join('|'));
 const BAD_NAMES = /INCOMPATIBLE_NAME|несумісн\S+ (?:з SFTP )?імен/;
 
 function bazaTransferStep(part: string, details: string): Step {
@@ -366,10 +367,19 @@ const CLOUD_TERMS: [RegExp, string][] = [
   [/SFTP не прийняв(?!\S)/g, 'хмара не прийняла'],
   [/^SFTP вимкнено/, 'Хмару вимкнено'],
   [/SFTP вимкнено/g, 'хмару вимкнено'],
+  [/SFTP-(з[’']єднан[а-яіїєґ]*|сесі[а-яіїєґ]*)/gi, '$1 з хмарою'],
+  [/SFTP-([а-яіїєґ'’]+)/gi, '$1 хмари'],
+  [/((?:з[’']єднан|зв[’']яз|несумісн)[а-яіїєґ]*) (?:з|із|зі) SFTP/gi, '$1 з хмарою'],
+  [/(?<![а-яіїєґ'’])(з|із|зі|від|без|після|біля|щодо) SFTP/gi, '$1 хмари'],
+  [/(?<![а-яіїєґ'’])(через|про) SFTP/gi, '$1 хмару'],
+  [/(?<![а-яіїєґ'’])(у|в|при) SFTP/gi, '$1 хмарі'],
   [/^SFTP/, 'Хмара'],
   [/SFTP/g, 'хмара'],
 ];
-export const cloudTerms = (text: string): string => CLOUD_TERMS.reduce((result, [pattern, term]) => result.replace(pattern, term), text);
+export function cloudTerms(text: string): string {
+  const replaced = CLOUD_TERMS.reduce((result, [pattern, term]) => result.replace(pattern, term), text);
+  return text.startsWith('SFTP') ? replaced.charAt(0).toUpperCase() + replaced.slice(1) : replaced;
+}
 
 const GENERATION_STATUS: Record<string, string> = { COMPLETE: 'повна', INCOMPLETE: 'неповна', FAILED: 'не створена' };
 const SEVERITY: Record<string, string> = {
@@ -709,18 +719,18 @@ export function eventTitle(kind: string, outcome: RunOutcome | 'skipped', payloa
 }
 
 // Стовпці екрана «Стан серверів», у порядку показу.
-export const STATUS_COLUMNS: { key: StatusColumn; title: string }[] = [
-  { key: 'backup', title: 'Резервна копія' },
-  { key: 'sftp', title: 'Хмара' },
-  { key: 'smb', title: 'Мережева папка' },
-  { key: 'baza', title: 'Копія BAZA' },
-  { key: 'services', title: STEPS.get('Керовані служби')!.title },
-  { key: 'disk', title: STEPS.get('Перевірка вільного місця')!.title },
-  { key: 'repair', title: 'Ремонт бази' },
-  { key: 'fileSize', title: STEPS.get('Перевірка розмірів .md')!.title },
-  { key: 'ids', title: 'Запас номерів' },
-  { key: 'logs', title: 'Журнали' },
-  { key: 'connection', title: 'Зв’язок' },
+export const STATUS_COLUMNS: { key: StatusColumn; title: string; hint: string }[] = [
+  { key: 'backup', title: 'Резервна копія', hint: 'чи є на сервері свіжа перевірена копія' },
+  { key: 'sftp', title: 'Хмара', hint: 'чи передано копію поза сервер' },
+  { key: 'smb', title: 'Мережева папка', hint: 'чи передано копію в мережеву папку' },
+  { key: 'baza', title: 'Копія BAZA', hint: 'чи скопійовано файли BAZA на сервері й у хмару' },
+  { key: 'services', title: STEPS.get('Керовані служби')!.title, hint: 'чи працюють служби, які не вимкнено навмисно' },
+  { key: 'disk', title: STEPS.get('Перевірка вільного місця')!.title, hint: 'чи досить його для копій і роботи BRAVO' },
+  { key: 'repair', title: 'Ремонт бази', hint: 'чи відремонтовано базу за останні 7 днів' },
+  { key: 'fileSize', title: STEPS.get('Перевірка розмірів .md')!.title, hint: 'чи не перевищують вони дозволеної межі' },
+  { key: 'ids', title: 'Запас номерів', hint: 'чи вистачає вільних номерів для нових записів' },
+  { key: 'logs', title: 'Журнали', hint: 'чи оброблено й збережено журнали програми' },
+  { key: 'connection', title: 'Зв’язок', hint: 'чи озивається сервер' },
 ];
 
 const CHECK_TASKS = `Перевірте, чи працює сервер і чи запускаються на ньому завдання BRAVO. Якщо так: ${askAdmin}`;
@@ -740,6 +750,29 @@ export const STATUS_WORDS = {
   },
   staleRepair: { text: 'Не виконано за 7 днів', meaning: 'Базу мають ремонтувати щотижня.', action: `Перегляньте журнал обслуговування на сервері. Якщо причини не видно: ${askAdmin}` },
 } satisfies Record<string, Words>;
+
+// Ремонт, який мав відбутися, але не почався. Решта пропусків («не
+// заплановано», «вимкнено», уже виконано іншим запуском) — не проблема.
+const REPAIR_NOT_NEEDED = /^не заплановано|^вимкнено|уже виконано|вже виконано|квота спожита|не потребує реставрації/;
+const REPAIR_DELAYS: [RegExp, string][] = [
+  [/^вікно закрилося/, 'Час, відведений на ремонт, скінчився раніше, ніж ремонт почався.'],
+  [/^службу BRAVO не було зупинено/, 'BRAVO не зупинилася, а без цього ремонт не починається.'],
+  [/ліміт поспіль-невдалих спроб/, 'Кілька ремонтів поспіль не вдалися, тож сама BRAVO нового не починає.'],
+  [/state пошкоджено/, 'BRAVO не може прочитати запис про попередні ремонти, тож нового не починає.'],
+];
+export function delayedRepair(stage: StageView): ProblemCause | null {
+  const why = stage.details ?? '';
+  if (stage.status !== 'skipped' || isBlocked(stage) || REPAIR_NOT_NEEDED.test(why)) {
+    return null;
+  }
+  return {
+    code: stage.name,
+    text: 'Запланований ремонт бази не відбувся',
+    meaning: REPAIR_DELAYS.find(([pattern]) => pattern.test(why))?.[1] ?? 'Чому саме, видно в подробицях.',
+    action: `Перегляньте журнал обслуговування на сервері. Якщо ремонт не відбудеться й наступного разу: ${askAdmin}`,
+    tech: stageTech(stage),
+  };
+}
 
 export function plural(n: number, one: string, few: string, many: string): string {
   const tens = n % 100;

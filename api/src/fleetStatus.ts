@@ -1,8 +1,11 @@
 // Рядок екрана «Стан серверів»: по одному кружечку на етап. Зелений — лише за
-// свіжим добрим результатом самого етапу. Проблеми картки сервера (attention.ts)
-// ніколи не лишаються тут зеленими.
-import { HEALTH_STALE_HOURS, MAINTENANCE_STALE_HOURS, problemOf, serviceState, staleAfterHours, type AttentionInput, type StateKey } from './attention.js';
-import { eventTitle, FILES_DIFFER, isBlocked, problemCauses, rawStages, stageCause, STATUS_COLUMNS, STATUS_WORDS, toLoosePayload, type ProblemCause } from './eventText.js';
+// свіжим добрим результатом самого етапу. Кожна проблема картки сервера
+// (attention.ts) є і тут: у своєму стовпці або в other, тож рядок не «Гаразд».
+// Виняток один — health:log (записів у журналі стало більше): усі перевірки
+// пройдено, а сам журнал ні про який етап не свідчить.
+import { HEALTH_STALE_HOURS, MAINTENANCE_STALE_HOURS, openProblem, serviceState, staleAfterHours, type AttentionInput, type StateKey } from './attention.js';
+import { BAZA_PARTS, isStopped } from './bazaCloud.js';
+import { delayedRepair, eventTitle, isBlocked, problemCauses, rawStages, stageCause, STATUS_COLUMNS, STATUS_WORDS, toLoosePayload, type ProblemCause } from './eventText.js';
 import { DAY_MS, kyivWall, shortKyivTime } from './kyivTime.js';
 import type { AttentionReason, ServerStatusRow, StageView, StatusCell, StatusColumn, StatusState } from './monitorViews.js';
 import { isFailedCopy, isSkippedRun, namesAllStages, places, summarizeBackup } from './nightSummary.js';
@@ -18,6 +21,8 @@ export interface StatusInput {
   isCopyOverdue: (at: string) => boolean;
   // Усі збережені події потоку, найновіші першими.
   events: (key: StateKey) => Iterable<LatestCategoryStatus>;
+  // Події, що згадують зупинку захисту BAZA, найновіші першими.
+  bazaStops: () => { key: StateKey; entry: LatestCategoryStatus }[];
   now: Date;
 }
 
@@ -71,7 +76,7 @@ function columnOf(key: StateKey, code: string, exitCode: unknown): StatusColumn 
 
 const causeCell = ({ text, meaning, action, tech }: ProblemCause, bad: boolean, at: string): StatusCell => ({
   // Зупинка захисту BAZA — завжди збій.
-  state: bad || FILES_DIFFER.test(tech ?? '') ? 'error' : 'warning',
+  state: bad || isStopped({ tech }) ? 'error' : 'warning',
   text,
   ...(meaning && { meaning }),
   ...(action && { action }),
@@ -102,6 +107,9 @@ function* currentProblems({ server, attention }: StatusInput): Generator<[Status
       // Прострочення пояснює сам збій копії. Першої копії ще чекають —
       // результату немає, але це й не проблема.
       yield ['backup', { ...toCell(reason), state: reason.level === 'critical' ? 'error' : 'none' }];
+    } else if (prefix === 'stale') {
+      // Звіту не було зовсім: які етапи були б у ньому, невідомо.
+      yield [null, toCell(reason)];
     }
   }
   if (server.status !== 'approved') {
@@ -114,12 +122,12 @@ function* currentProblems({ server, attention }: StatusInput): Generator<[Status
   // Зупинені служби вже названо поіменно.
   const named = attention.some(({ key, level }) => key.startsWith('service:') && level === 'critical');
   for (const key of ['backup', 'maintenance', 'health', 'bazaSync'] as const) {
-    const entry = problemOf(key, server.latestByCategory[key]);
-    if (!entry) {
+    const problem = openProblem(key, server);
+    if (!problem) {
       continue;
     }
+    const { entry, causes } = problem;
     const { severity, payload, occurredAt: at } = entry;
-    const causes = problemCauses(payload);
     const noCopy = key === 'backup' && failed;
     if (noCopy) {
       yield ['backup', { ...causeCell(causes[0], true, at), text: eventTitle('backup', 'error', payload) }];
@@ -143,9 +151,20 @@ function stale(cell: StatusCell, isStale: boolean, words: { text: string; meanin
   return cell.state === 'ok' && isStale ? { state: 'warning', ...words, text: `${words.text}, востаннє ${shortKyivTime(cell.at!, now)}`, at: cell.at } : cell;
 }
 
+// Подія, розібрана один раз на всі свої етапи.
+interface Run {
+  entry: LatestCategoryStatus;
+  details: Record<string, unknown>;
+  stages: StageView[];
+}
+function toRun(entry: LatestCategoryStatus): Run {
+  const { details } = toLoosePayload(entry.payload);
+  return { entry, details, stages: rawStages(details) ?? [] };
+}
+
 // Останній результат етапу. undefined — цей прогін про нього нічого не каже:
 // «не заплановано» й «уже виконано» результатом не є.
-function stageCell(stage: StageView | undefined, { severity, payload, occurredAt: at }: LatestCategoryStatus): StatusCell | undefined {
+function stageCell(stage: StageView | undefined, { entry: { severity, occurredAt: at }, details }: Run): StatusCell | undefined {
   if (!stage || (stage.status === 'skipped' && !isBlocked(stage))) {
     return stage?.details === 'вимкнено' ? OFF : undefined;
   }
@@ -154,23 +173,33 @@ function stageCell(stage: StageView | undefined, { severity, payload, occurredAt
   }
   return stage.status === 'ok'
     ? ok(at)
-    : causeCell(stageCause(stage, toLoosePayload(payload).details.exitCode), stage.status !== 'warning' && isBadEvent(severity), at);
+    : causeCell(stageCause(stage, details.exitCode), stage.status !== 'warning' && isBadEvent(severity), at);
 }
 
 type Found = Map<string, StatusCell>;
-// Йде від найновішої події, доки не знайде результат кожного з wanted.
-function lastResults(events: Iterable<LatestCategoryStatus>, wanted: string[], read: (entry: LatestCategoryStatus, name: string) => StatusCell | undefined): Found {
+// Йде від найновішої події, доки не знайде результат кожного з wanted або не
+// дійде до часу since, давніше за який результат уже нічого не змінить.
+function lastResults(
+  events: Iterable<LatestCategoryStatus>,
+  wanted: string[],
+  read: (run: Run, name: string) => StatusCell | undefined,
+  since: (name: string) => string = () => '',
+): Found {
   const found: Found = new Map();
+  let open = wanted;
   for (const entry of events) {
-    if (!isSkippedRun(entry.payload)) {
-      for (const name of wanted) {
-        const cell = found.has(name) ? undefined : read(entry, name);
-        if (cell) {
-          found.set(name, cell);
-        }
+    const run = isSkippedRun(entry.payload) ? null : toRun(entry);
+    open = open.filter((name) => {
+      if (entry.occurredAt <= since(name)) {
+        return false;
       }
-    }
-    if (found.size === wanted.length) {
+      const cell = run ? read(run, name) : undefined;
+      if (cell) {
+        found.set(name, cell);
+      }
+      return !cell;
+    });
+    if (open.length === 0) {
       break;
     }
   }
@@ -181,38 +210,39 @@ const DISK = 'Перевірка вільного місця';
 const REPAIR = 'Реставрація моделі';
 const MAINTENANCE = [DISK, REPAIR, 'Перевірка розмірів .md', 'Контроль діапазонів ID', 'Обробка trace і логів', 'Trace: добовий архів і SFTP'];
 
-function maintenanceResult(entry: LatestCategoryStatus, name: string): StatusCell | undefined {
-  const { details } = toLoosePayload(entry.payload);
-  const stages = rawStages(details) ?? [];
+function maintenanceResult(run: Run, name: string): StatusCell | undefined {
+  const { entry, details, stages } = run;
   const stage = stages.find((one) => one.name === name);
+  const delayed = stage && name === REPAIR ? delayedRepair(stage) : null;
+  if (delayed) {
+    return causeCell(delayed, false, entry.occurredAt);
+  }
   // Завершене обслуговування називає всі свої кроки; лише ремонту Toolkit 5.2
   // не згадував, коли той не був запланований.
   const absent = !stage && name !== REPAIR && stages.length > 0 && details.truncated !== true && !isBadEvent(entry.severity);
-  return absent ? OFF : stageCell(stage, entry);
+  return absent ? OFF : stageCell(stage, run);
 }
 
-const BAZA = ['BAZA_APP', 'BAZA_WWW'];
-const LOCAL = BAZA.map((part) => `Локальна синхронізація ${part}`);
-const SENT = BAZA.map((part) => `SFTP: ${part}`);
+const LOCAL = BAZA_PARTS.map((part) => `Локальна синхронізація ${part}`);
+const SENT = BAZA_PARTS.map((part) => `SFTP: ${part}`);
 
-function backupResult(entry: LatestCategoryStatus, name: string): StatusCell | undefined {
-  const { details } = toLoosePayload(entry.payload);
+function backupResult(run: Run, name: string): StatusCell | undefined {
+  const { entry, details, stages } = run;
   if (name === 'sftp' || name === 'smb') {
     const state = places(details)[name];
-    const stage = (rawStages(details) ?? []).find((one) => columnOf('backup', one.name, null) === name);
+    const stage = stages.find((one) => columnOf('backup', one.name, null) === name);
     // Збій BAZA в цьому ж прогоні стану самої копії в хмарі не змінює.
     return state === 'failed'
       ? causeCell(stage?.status === 'error' ? stageCause(stage, details.exitCode) : problemCauses(entry.payload)[0], true, entry.occurredAt)
-      : (stageCell(stage, entry) ?? (state === 'off' ? OFF : undefined));
+      : (stageCell(stage, run) ?? (state === 'off' ? OFF : undefined));
   }
-  const stage = (rawStages(details) ?? []).find((one) => one.name === name);
-  return stage ? stageCell(stage, entry) : name !== DISK && namesAllStages(details) ? OFF : undefined;
+  const stage = stages.find((one) => one.name === name);
+  return stage ? stageCell(stage, run) : name !== DISK && namesAllStages(details) ? OFF : undefined;
 }
 
 // Окрема синхронізація BAZA: результат кожної частини — у components.
-function syncResult(entry: LatestCategoryStatus, name: string): StatusCell | undefined {
+function syncResult({ entry, details }: Run, name: string): StatusCell | undefined {
   const { severity, payload, occurredAt: at } = entry;
-  const { details } = toLoosePayload(payload);
   const bad = isBadEvent(severity);
   if (details.earlyTermination === true && !bad) {
     // Завершено без роботи: передачу вимкнено або BAZA на сервері немає.
@@ -220,20 +250,35 @@ function syncResult(entry: LatestCategoryStatus, name: string): StatusCell | und
   }
   const components = details.components as Record<string, { status?: unknown; success?: unknown } | null> | null | undefined;
   if (typeof components !== 'object' || components === null || Object.keys(components).length === 0) {
-    const skipped = /^ПРОПУЩЕНО/.test(String(details.runOutcome ?? ''));
-    return bad ? causeCell(problemCauses(payload)[0], true, at) : skipped ? undefined : ok(at);
+    // Яку саме частину передано, не названо: це ще не доказ.
+    return bad ? causeCell(problemCauses(payload)[0], true, at) : undefined;
   }
   const part = components[name.slice('SFTP: '.length)];
   if (!part) {
     return OFF;
   }
   if (part.success === true) {
-    return ok(at);
+    // Змінені файли лише відкладено вбік, нові передасть наступний запуск.
+    return part.status === 'MUTATION_AUTO_ARCHIVED' ? undefined : ok(at);
   }
   // Частину саме синхронізує інший процес: ні успіх, ні збій.
   return part.status === 'SKIPPED_CONCURRENT' && !bad
     ? undefined
     : causeCell(problemCauses(payload).find(({ code }) => code.startsWith(name.slice('SFTP: '.length))) ?? problemCauses(payload)[0], bad, at);
+}
+
+// Етапи перевірки стану, у порядку їх виконання.
+const CHECKS = ['Керовані служби', 'Локальні резервні копії', 'Відновлюваність (restore drill)', ...BAZA_PARTS.map((part) => `${part} (локальна копія)`), 'SFTP: резервні копії', ...SENT, 'NAS/SMB'];
+
+function healthResult(run: Run, name: string): StatusCell | undefined {
+  const { entry, stages } = run;
+  const stage = stages.find((one) => one.name === name);
+  if (stage) {
+    return stageCell(stage, run);
+  }
+  // Вимкненого етапу перевірка не називає, але й обірвана теж.
+  const passed = stages.some((one) => CHECKS.indexOf(one.name) > CHECKS.indexOf(name) || one.name === 'Сповіщення');
+  return stages.length > 0 && (passed || !isBadEvent(entry.severity)) ? OFF : undefined;
 }
 
 const newer = (a: StatusCell | undefined, b: StatusCell | undefined): StatusCell | undefined => ((a?.at ?? '') >= (b?.at ?? '') ? (a ?? b) : b);
@@ -265,7 +310,7 @@ function servicesResult({ services, server_profile: profile }: AttentionInput, n
 const kyivDay = (ms: number): number => Math.floor(kyivWall(ms) / DAY_MS);
 
 export function serverStatus(input: StatusInput): ServerStatusRow {
-  const { server, sentAt, isCopyOverdue, events, now } = input;
+  const { server, sentAt, isCopyOverdue, events, bazaStops, now } = input;
   const problems = [...currentProblems(input)];
   const approved = server.status === 'approved';
   const backups = lastResults(approved ? events('backup') : [], ['sftp', 'smb', DISK, ...LOCAL, ...SENT], backupResult);
@@ -273,11 +318,40 @@ export function serverStatus(input: StatusInput): ServerStatusRow {
   const upkeep = lastResults(approved ? events('maintenance') : [], MAINTENANCE, maintenanceResult);
 
   const copyAt = server.last_backup_ok_at;
+  // Збій, знайдений перевіркою стану, діє до її наступного справжнього
+  // результату або до пізнішого успіху самого етапу.
+  const okAt = (...results: (StatusCell | undefined)[]): string =>
+    results.reduce((at, cell) => (cell?.state === 'ok' && cell.at! > at ? cell.at! : at), '');
+  const doneAt = new Map<string, string>([
+    ['SFTP: резервні копії', (okAt(backups.get('sftp')) && sentAt.sftp) || ''],
+    ['NAS/SMB', (okAt(backups.get('smb')) && sentAt.smb) || ''],
+    ['Локальні резервні копії', copyAt ?? ''],
+    ...BAZA_PARTS.map((part, i): [string, string] => [`${part} (локальна копія)`, okAt(backups.get(LOCAL[i]))]),
+    ...SENT.map((name): [string, string] => [name, okAt(backups.get(name), syncs.get(name))]),
+  ]);
+  const checks = lastResults(approved ? events('health') : [], CHECKS, healthResult, (name) => doneAt.get(name) ?? '');
+  const checked = (column: StatusColumn): StatusCell[] =>
+    [...checks].flatMap(([name, cell]) => (RANK[cell.state] > RANK.ok && columnOf('health', name, null) === column ? [cell] : []));
   const sent = (place: 'sftp' | 'smb'): StatusCell | undefined => {
     const cell = backups.get(place);
     // Передана частина неповної копії свіжою копією не є.
     const at = sentAt[place];
     return cell?.state !== 'ok' ? cell : at ? stale(ok(at), isCopyOverdue(at), STATUS_WORDS.stale, now) : undefined;
+  };
+  let stops: ReturnType<StatusInput['bazaStops']> | undefined;
+  const bazaSent = (name: string, i: number): StatusCell | undefined => {
+    const result = newer(backups.get(name), syncs.get(name));
+    // Зупинку захисту знімає лише повна передача: ні вимкнення, ні інший збій.
+    if (approved && result?.state !== 'ok') {
+      stops ??= bazaStops();
+      for (const { key, entry } of stops) {
+        const cell = (key === 'backup' ? backupResult : syncResult)(toRun(entry), name);
+        if (cell && isStopped(cell) && !server.bazaSentAfter?.(BAZA_PARTS[i], cell.at!, true)) {
+          return cell;
+        }
+      }
+    }
+    return result;
   };
   const baza = (cell: StatusCell | undefined): StatusCell | undefined => cell && stale(cell, cell.state === 'ok' && isCopyOverdue(cell.at!), STATUS_WORDS.staleBaza, now);
   const limit = staleAfterHours(server.server_profile, MAINTENANCE_STALE_HOURS) * HOUR_MS;
@@ -290,7 +364,7 @@ export function serverStatus(input: StatusInput): ServerStatusRow {
     backup: [approved && copyAt && !server.backupOverdue ? ok(copyAt) : undefined],
     sftp: [sent('sftp')],
     smb: [sent('smb')],
-    baza: [...LOCAL.map((name) => baza(backups.get(name))), ...SENT.map((name) => baza(newer(backups.get(name), syncs.get(name))))],
+    baza: [...LOCAL.map((name) => baza(backups.get(name))), ...SENT.map((name, i) => baza(bazaSent(name, i)))],
     services: [approved ? servicesResult(server, now) : undefined],
     disk: [daily(newer(backups.get(DISK), upkeep.get(DISK)))],
     repair: [repair && stale(repair, repair.state === 'ok' && kyivDay(now.getTime()) - kyivDay(Date.parse(repair.at!)) > REPAIR_DAYS, STATUS_WORDS.staleRepair, now)],
@@ -308,7 +382,7 @@ export function serverStatus(input: StatusInput): ServerStatusRow {
   const cellOf = (column: StatusColumn | null, own: (StatusCell | undefined)[]): StatusCell => {
     const known = problems.filter(([key]) => key === column).map(([, cell]) => cell);
     // Той самий прогін двічі не рахується.
-    const cells = [...known, ...own.filter((cell) => !cell || RANK[cell.state] <= RANK.ok || !known.some(({ at }) => at === cell.at))];
+    const cells = [...known, ...[...own, ...(column ? checked(column) : [])].filter((cell) => !cell || RANK[cell.state] <= RANK.ok || !known.some(({ at }) => at === cell.at))];
     const cell = worst(cells);
     const more = new Set(cells.filter((other) => other && RANK[other.state] > RANK.ok).map((other) => other!.text)).size - 1;
     return more > 0 ? { ...cell, text: `${cell.text} (і ще ${more})` } : cell;

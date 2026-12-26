@@ -2,6 +2,7 @@ import type { Statement } from 'better-sqlite3';
 import type { AlertChannel, Destination } from './alertChannels.js';
 import { assertWritable, type Db } from './db.js';
 import { compactPayload, MAX_PAYLOAD_BYTES } from './eventPayload.js';
+import { FILES_DIFFER_WORDS } from './eventText.js';
 import { classifyEvent, EVENT_STREAMS, eventTime, isSuccessfulBackup, type EventStream } from './eventStream.js';
 import { NightWriter } from './nightStore.js';
 import { generateApiKey, hashSecret, hashesMatch } from './crypto.js';
@@ -677,6 +678,40 @@ export class OperationsRepository {
        ORDER BY COALESCE(occurred_at, created_at) DESC, created_at DESC, id DESC LIMIT -1 OFFSET 1`,
     );
     return this.streamEventsStatement.iterate(serverId, stream) as IterableIterator<EventRow>;
+  }
+
+  // Події потоку пізніші за after і не пізніші за before.
+  streamEventsAfter(serverId: string, stream: EventStream, after: string, before: string): EventRow[] {
+    return this.db
+      .prepare('SELECT * FROM events WHERE server_id = ? AND stream = ? AND COALESCE(occurred_at, created_at) > ? AND COALESCE(occurred_at, created_at) <= ?')
+      .all(serverId, stream, after, before) as EventRow[];
+  }
+
+  // Номери подій, що згадують зупинку захисту BAZA, і до якої події вже
+  // переглянуто: повний перегляд дорогий, а нових подій між запитами мало.
+  private stops = { upTo: 0, ids: [] as number[] };
+
+  // Такі події одного сервера, найновіші перші. Видалених за строком немає.
+  bazaStops(serverId: string): EventRow[] {
+    const last = this.db.prepare('SELECT MAX(id) FROM events').pluck().get() as number | null;
+    if (last !== null && last > this.stops.upTo) {
+      const found = this.db
+        .prepare(
+          `SELECT id FROM events WHERE id > ? AND id <= ? AND stream IN ('backup', 'baza_sync') AND severity <> 'SUCCESS'
+             AND (${FILES_DIFFER_WORDS.map(() => 'instr(payload, ?) > 0').join(' OR ')})`,
+        )
+        .pluck()
+        .all(this.stops.upTo, last, ...FILES_DIFFER_WORDS) as number[];
+      this.stops = { upTo: last, ids: [...this.stops.ids, ...found] };
+    }
+    return this.stops.ids.length === 0
+      ? []
+      : (this.db
+          .prepare(
+            `SELECT * FROM events WHERE id IN (SELECT value FROM json_each(?)) AND server_id = ?
+             ORDER BY COALESCE(occurred_at, created_at) DESC, id DESC`,
+          )
+          .all(JSON.stringify(this.stops.ids), serverId) as EventRow[]);
   }
 
   private healthLogWarnings: Statement | undefined;

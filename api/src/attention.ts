@@ -1,3 +1,4 @@
+import { isStopped, partsOf, type BazaPart } from './bazaCloud.js';
 import {
   CHECK_SERVICES,
   CHECK_SFTP,
@@ -38,6 +39,8 @@ export interface AttentionInput {
   // Дві останні перевірки стану поспіль лишили в журналі більше попереджень,
   // ніж звично.
   growingLog?: { passed: number; now: number; usual: number } | null;
+  // Чи передано частину BAZA в хмару повністю пізніше за вказаний час.
+  bazaSentAfter?: (part: BazaPart, at: string, stopped: boolean) => boolean;
 }
 
 const NAMES = {
@@ -125,12 +128,11 @@ function causeReasons(prefix: string, name: string, entry: LatestCategoryStatus,
   }));
 }
 
-function warningReason(prefix: string, name: string, entry: LatestCategoryStatus): AttentionReason {
-  const causes = problemCauses(entry.payload);
+function warningReason(prefix: string, name: string, entry: LatestCategoryStatus, causes: ProblemCause[]): AttentionReason {
   return { key: `${prefix}:last`, level: 'warning', text: summary(name, causes), ...explained(causes), at: entry.occurredAt };
 }
 
-function backupReasons(entry: LatestCategoryStatus, failedNights: number): AttentionReason[] {
+function backupReasons({ entry, causes, isOpen }: OpenProblem, failedNights: number): AttentionReason[] {
   const { severity, payload, occurredAt: at } = entry;
   const run = summarizeBackup({ stream: 'backup', severity, payload, at });
   if (run?.outcome === 'local_only') {
@@ -154,23 +156,23 @@ function backupReasons(entry: LatestCategoryStatus, failedNights: number): Atten
       reasons.push({ key: 'offsite:smb', level: 'critical', text, action: CHECK_SMB, ...placeTech('SMB'), at });
     }
     // Решта помилок того самого прогону.
-    const others = failedStages.filter(({ name }) => !isOffsiteCopyStage(name)).map((stage) => stageCause(stage, exitCode));
+    const others = failedStages.filter(({ name }) => !isOffsiteCopyStage(name)).map((stage) => stageCause(stage, exitCode)).filter(isOpen);
     return [...reasons, ...causeReasons('backup', NAMES.backup, entry, others)];
   }
   // Невдала копія критична, навіть якщо подію позначено лише попередженням.
   const failed = isFailedCopy(run?.outcome);
   if (severity === 'WARNING' && !failed) {
-    return [warningReason('backup', NAMES.backup, entry)];
+    return [warningReason('backup', NAMES.backup, entry, causes)];
   }
   const headline = failed && failedNights >= 2 ? `${plural(failedNights, 'ніч', 'ночі', 'ночей')} поспіль без копії` : NAMES.backup;
-  return causeReasons(failed ? 'backup:failed' : 'backup', NAMES.backup, entry, problemCauses(payload), headline);
+  return causeReasons(failed ? 'backup:failed' : 'backup', NAMES.backup, entry, causes, headline);
 }
 
-const streamReasons = (prefix: string, name: string, entry: LatestCategoryStatus): AttentionReason[] =>
-  entry.severity === 'WARNING' ? [warningReason(prefix, name, entry)] : causeReasons(prefix, name, entry, problemCauses(entry.payload));
+const streamReasons = (prefix: string, name: string, { entry, causes }: OpenProblem): AttentionReason[] =>
+  entry.severity === 'WARNING' ? [warningReason(prefix, name, entry, causes)] : causeReasons(prefix, name, entry, causes);
 
 // null — останній прогін потоку проблеми не має.
-export function problemOf(key: StateKey, entry: LatestCategoryStatus | undefined): LatestCategoryStatus | null {
+function problemOf(key: StateKey, entry: LatestCategoryStatus | undefined): LatestCategoryStatus | null {
   if (!entry || (entry.severity !== 'SUCCESS' && outcomeOf(key, entry) !== 'ok')) {
     return entry ?? null;
   }
@@ -180,6 +182,41 @@ export function problemOf(key: StateKey, entry: LatestCategoryStatus | undefined
   }
   // Успіх із помилковим етапом.
   return key !== 'backup' && outcomeOf(key, entry) === 'warning' ? { ...entry, severity: 'WARNING' } : null;
+}
+
+export interface OpenProblem {
+  entry: LatestCategoryStatus;
+  causes: ProblemCause[];
+  isOpen: (cause: ProblemCause) => boolean;
+}
+
+// Коди завершення, які дає сам лише збій BAZA: решта каже ще про щось.
+const BAZA_EXIT_CODES = [undefined, 0, 10, 50, 70];
+
+// Проблема останнього прогону без причин, які вже минули: збій передачі BAZA в
+// хмару закриває пізніша повна передача тієї самої частини.
+export function openProblem(key: StateKey, server: Pick<AttentionInput, 'latestByCategory' | 'bazaSentAfter'>): OpenProblem | null {
+  const entry = problemOf(key, server.latestByCategory[key]);
+  if (!entry) {
+    return null;
+  }
+  const isOpen = (cause: ProblemCause): boolean => {
+    const parts = partsOf(cause, key === 'bazaSync');
+    return parts.length === 0 || !parts.every((part) => server.bazaSentAfter?.(part, entry.occurredAt, isStopped(cause)));
+  };
+  const all = problemCauses(entry.payload);
+  const causes = all.filter(isOpen);
+  if (causes.length > 0) {
+    return { entry, causes, isOpen };
+  }
+  const { details } = toLoosePayload(entry.payload);
+  const failed = key === 'backup' && isFailedCopy(summarizeBackup({ stream: 'backup', severity: entry.severity, payload: entry.payload, at: entry.occurredAt })?.outcome);
+  if (failed || !(BAZA_EXIT_CODES as unknown[]).includes(details.exitCode)) {
+    return { entry, causes: all, isOpen: () => true };
+  }
+  // За збоєм BAZA могли ховатися зауваження решти кроків.
+  const warnings = (rawStages(details) ?? []).filter(({ status }) => status === 'warning').map((stage) => stageCause(stage, details.exitCode)).filter(isOpen);
+  return warnings.length > 0 ? { entry: { ...entry, severity: 'WARNING' }, causes: warnings, isOpen } : null;
 }
 
 const HOUR_MS = 3_600_000;
@@ -260,7 +297,7 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
   }
   const services = serviceReasons(server.services);
   reasons.push(...services);
-  const problem = (key: StateKey): LatestCategoryStatus | null => problemOf(key, server.latestByCategory[key]);
+  const problem = (key: StateKey): OpenProblem | null => openProblem(key, server);
   const backup = problem('backup');
   if (backup) {
     reasons.push(...backupReasons(backup, server.failedNightsInRow ?? 0));
