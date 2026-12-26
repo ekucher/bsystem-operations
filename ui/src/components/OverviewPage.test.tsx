@@ -134,7 +134,7 @@ describe('огляд 1.1', () => {
 
   it('без копії й без даних ніщо не виглядає як успіх', async () => {
     const empty = server({
-      group: 'review', attention: [{ key: 'first-signal', level: 'warning', text: 'Ще не було сигналу', at: null }],
+      group: 'review', attention: [{ key: 'first-signal', level: 'warning', text: 'Сервер підтверджено, чекаємо від нього першого сигналу', at: null }],
       copies: { localOkAt: null, fresh: false, sftp: { state: 'unknown', at: null }, smb: { state: 'unknown', at: null }, localOnly: false, parts: null },
     });
     install(overview([empty]), 'admin', (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(fleetNights([empty.id], 'N'))) : undefined));

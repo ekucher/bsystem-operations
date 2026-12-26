@@ -18,13 +18,13 @@ export const STAGES: [StageKey, string][] = [
 export const RESULTS: StageResult[] = ['ok', 'warning', 'error', 'none'];
 export const NIGHT_CLASSES: NightClass[] = ['full', 'local', 'partial', 'failed', 'nodata', 'wait'];
 export const CLASS_TITLE: Record<NightClass, string> = {
-  full: 'повних', local: 'лише на сервері', partial: 'неповних', failed: 'помилок', nodata: 'немає даних', wait: 'немає результату',
+  full: 'повних', local: 'лише на сервері', partial: 'неповних', failed: 'збоїв', nodata: 'немає даних', wait: 'результату ще немає',
 };
 
 export const resultText = (result: StageResult, n: number): string => ({
   ok: 'готово',
-  warning: 'з попередженням',
-  error: form(n, 'помилка', 'помилки', 'помилок'),
+  warning: 'із зауваженням',
+  error: form(n, 'збій', 'збої', 'збоїв'),
   none: 'без результату',
   off: 'результату не очікували',
 })[result];
@@ -111,7 +111,7 @@ export function matchesPick(s: MonitorServer, pick: Pick, data: FleetNights | un
 }
 
 export function pickLabel(pick: Pick, period: string): string {
-  if (pick.kind === 'since') return `з учора: ${{ new: 'нові', ongoing: 'тривають', resolved: 'відновилися' }[pick.value]}`;
+  if (pick.kind === 'since') return `з учора: ${{ new: 'нові проблеми', ongoing: 'досі не вирішено', resolved: 'вирішено' }[pick.value]}`;
   if (pick.kind === 'tonight') return `${period}, ${STAGES.find((x) => x[0] === pick.stage)![1].toLocaleLowerCase('uk')}: ${resultText(pick.result, 2)}`;
   return `${nightLabel(pick.date)}: ${pick.cls === 'notfull' ? 'без повної копії' : CLASS_TITLE[pick.cls]}`;
 }

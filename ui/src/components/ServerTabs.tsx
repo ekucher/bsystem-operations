@@ -2,7 +2,7 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { IconWarning } from '../icons';
 import type { TabId } from '../router';
 
-export interface TabDef { id: TabId; label: string; problem: boolean }
+export interface TabDef { id: TabId; label: string; problem: 'critical' | 'warning' | null }
 
 export default function ServerTabs({ tabs, active, base, children }: { tabs: TabDef[]; active: TabId; base: string; children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
@@ -24,7 +24,7 @@ export default function ServerTabs({ tabs, active, base, children }: { tabs: Tab
         {tabs.map((t) => (
           <button key={t.id} id={`tab-${t.id}`} type="button" role="tab" aria-selected={t.id === active} aria-controls="tabpanel" tabIndex={t.id === active ? 0 : -1} onClick={() => open(t.id)}>
             {t.label}
-            {t.problem && <span className="tab-mark"><IconWarning /><span className="visually-hidden">, є проблема</span></span>}
+            {t.problem && <span className={`tab-mark ${t.problem}`}><IconWarning /><span className="visually-hidden">, {t.problem === 'critical' ? 'є проблема' : 'є зауваження'}</span></span>}
           </button>
         ))}
       </div>

@@ -25,8 +25,8 @@
   "group": "action",
   "since": "new",
   "attention": [
-    { "key": "offsite:sftp", "level": "critical", "text": "Копія лише на сервері: SFTP її не прийняв", "at": "2026-12-25T21:58:00.000Z" },
-    { "key": "maintenance:last", "level": "warning", "text": "Обслуговування: Обробка trace і логів: попередження", "at": "2026-12-25T23:24:00.000Z" }
+    { "key": "offsite:sftp", "level": "critical", "text": "Копія лише на сервері: SFTP її не прийняв", "action": "Перевірте інтернет і доступ до SFTP.", "tech": "крок «SFTP: резервні копії», збій: немає з'єднання", "at": "2026-12-25T21:58:00.000Z" },
+    { "key": "maintenance:last", "level": "warning", "text": "Обслуговування: журнали програми не оброблено", "action": "Не терміново: перегляньте журнал на сервері.", "tech": "крок «Обробка trace і логів», увага", "at": "2026-12-25T23:24:00.000Z" }
   ],
   "acknowledgement": {
     "kind": "work", "by": "olena", "at": "2026-12-26T06:40:00.000Z", "until": "2026-12-27T06:00:00.000Z", "note": "Чекаємо на SFTP",
@@ -41,6 +41,7 @@
   },
   "failedNightsInRow": 0,
   "maintenance": { "outcome": "warning", "startedAt": "2026-12-25T23:00:00.000Z", "finishedAt": "2026-12-25T23:24:00.000Z", "durationMs": 1440000 },
+  "lastHealth": { "at": "2026-12-26T04:00:00.000Z", "outcome": "ok", "passed": 7, "total": 7, "logWarnings": 3, "usualLogWarnings": 3 },
   "contact": { "name": "Контактна особа 1", "role": "адміністратор лабораторії", "phone": "+380 00 000 00 01", "hours": "будні, 09:00–17:00", "note": null, "updatedAt": "2026-12-20T08:00:00.000Z", "updatedBy": "admin" },
   "tags": [{ "id": "0d9c0000-0000-4000-8000-000000000001", "name": "Північ", "color": 0 }],
   "passport": null
@@ -74,17 +75,20 @@
 | `copies.sftp.state`, `smb.state` | з останнього зрозумілого прогону, а не з найкращого за ніч |
 | `copies.sftp.at` | коли туди востаннє передано копію. Позначка «передано» має залежати від віку цього часу |
 | `maintenance` | останнє обслуговування, крім пропущених запусків: `outcome` (`ok`, `warning`, `error`), початок, кінець, тривалість. `null` — подій обслуговування немає; `startedAt` і `durationMs` = `null`, коли тривалості в події немає |
+| `lastHealth` | остання перевірка стану, крім пропущених: скільки кроків пройдено й скільки попереджень лишилося в журналі сервера. `usualLogWarnings` — найменше число за попередні 50 перевірок. `null` у числах — невідомо; `lastHealth` = `null` — перевірок зі списком кроків немає |
 | `acknowledgement.active` | `false`, коли минув строк, з'явилася нова критична проблема або проблем уже немає. Сервер лишається у своїй групі, `fresh` не змінюється. Причина в `inactiveReason`: `expired`, `new_problem`, `resolved` |
 | `acknowledgement.closedAt` | коли зникли всі взяті в роботу проблеми. Закрита позначка не оживає: якщо проблема повернулася, `inactiveReason` лишається `resolved`, а ключ є в `newProblemKeys`. Якщо зникла лише частина, справа триває, але повернення зниклої — вже нова проблема |
 | `commonCauses` | однакова проблема щонайменше на 3 серверах і 20 % тих, хто міг її мати. Згортати в картку лише `groupedServerIds`; решта мають ще інші критичні проблеми |
 | `silent` | `{silent, total}`, коли мовчать щонайменше 3 і 80 % цілодобових серверів: «спершу перевірте мережу монітора» |
 
-Ключі `attention`: `pending`, `offline`, `first-signal`, `key:waiting`, `key:expired`, `backup:first`, `backup:overdue`, `backup:failed:<причина>`, `backup:<причина>`, `backup:last`, `backup:unrecognized`, `offsite:sftp`, `offsite:smb`, `parts:less`, `service:<ім'я>`, `maintenance:<причина>`, `maintenance:last`, `health:<причина>`, `health:last`, `baza:<причина>`, `baza:last`, `stale:health`, `stale:maintenance`.
+Ключі `attention`: `pending`, `offline`, `first-signal`, `key:waiting`, `key:expired`, `backup:first`, `backup:overdue`, `backup:failed:<причина>`, `backup:<причина>`, `backup:last`, `backup:unrecognized`, `offsite:sftp`, `offsite:smb`, `parts:less`, `service:<ім'я>`, `maintenance:<причина>`, `maintenance:last`, `health:<причина>`, `health:last`, `health:log`, `baza:<причина>`, `baza:last`, `stale:health`, `stale:maintenance`.
 
 - `<причина>` — етап, компонент із кодом причини або `код <N>`; чисел і часу з тексту в ній немає, тож між ночами ключ сталий. На кожну причину — окремий запис, тому записів із префіксом `backup:failed:`, `maintenance:` тощо може бути кілька. `…:last` — попередження або помилка без названої причини.
 - `backup:first` — жодної локальної копії ще не було: спершу `warning`, після порога прострочення `critical` (замість `backup:overdue`). Такий сервер не буває в `ok`.
 - `backup:unrecognized` — прийшов звіт про копіювання, якого монітор не розуміє. Стан копії лишається за попереднім зрозумілим прогоном.
 - Відоме обмеження: ключ беруть з однієї події. Якщо про один збій прийде спершу подія без причини й коду завершення (`backup:failed:last`), а потім підсумкова з кодом (`backup:failed:код 40`), це два різні ключі: взята в роботу справа закриється, а проблема стане новою. Перевірені BRAVO-Toolkit 5.2 і 5.3 такої пари зі станом копії не надсилають.
+- `health:log` — дві останні перевірки стану поспіль лишили в журналі сервера більше попереджень, ніж найменше число за попередні 50.
+- Крім `text`, причина може мати `meaning` (що це означає), `action` (що робити) і `tech` (код, крок Toolkit, шлях — лише для «Подробиці для техпідтримки»). Поля немає — сказати нічого. Усі тексти складає API (`api/src/eventText.ts`), екран їх не перекладає.
 - Нові ключі можливі: показувати `text`, а не розбирати ключ. Якщо друге місце копію прийняло, текст це каже: «SFTP не прийняв копію, у мережевій папці вона є».
 
 ## Ночі парку: `GET /admin/fleet/nights?days=30`
@@ -131,14 +135,14 @@
   "lastBackup": {
     "eventId": 9001, "outcome": "local_only", "startedAt": "2026-12-25T21:00:00.000Z", "finishedAt": "2026-12-25T21:58:00.000Z", "durationMs": 3480000,
     "generationId": "20261225_230000", "published": 3, "enabled": 3, "sftp": "failed", "smb": "off",
-    "reasons": ["SFTP: резервні копії: немає з'єднання"],
+    "reasons": ["Збій копії на SFTP"], "tech": ["крок «SFTP: резервні копії», збій: немає з'єднання"],
     "stages": [
-      { "name": "Архівація MODEL", "status": "ok", "details": null, "durationMs": 1500 },
-      { "name": "SFTP: резервні копії", "status": "error", "details": "немає з'єднання", "durationMs": 900 }
+      { "name": "Архівація MODEL", "title": "Резервна копія бази (MODEL)", "status": "ok", "details": null, "durationMs": 1500 },
+      { "name": "SFTP: резервні копії", "title": "Копія на SFTP", "status": "error", "details": "немає з'єднання", "meaning": "Свіжа копія могла не потрапити за межі сервера.", "action": "Перевірте інтернет і доступ до SFTP.", "durationMs": 900 }
     ]
   },
   "lastAttempt": null,
-  "lastMaintenance": { "eventId": 9002, "outcome": "error", "startedAt": "2026-12-25T23:00:00.000Z", "finishedAt": "2026-12-25T23:30:00.000Z", "durationMs": 1800000, "reasons": ["Реставрація моделі: mdrepair завершився з кодом 2"], "stages": [] },
+  "lastMaintenance": { "eventId": 9002, "outcome": "error", "startedAt": "2026-12-25T23:00:00.000Z", "finishedAt": "2026-12-25T23:30:00.000Z", "durationMs": 1800000, "reasons": ["Ремонт бази не завершено"], "tech": ["крок «Реставрація моделі», збій: mdrepair завершився з кодом 2"], "stages": [] },
   "lastMaintenanceOk": { "eventId": 8800, "outcome": "ok", "startedAt": null, "finishedAt": "2026-12-24T23:25:00.000Z", "durationMs": null, "reasons": [], "stages": [] },
   "nights": [],
   "latestNight": "2026-12-25",
@@ -150,6 +154,7 @@
 - `lastBackup` — остання перевірена локальна копія (`ok`, `warning`, `local_only`). `lastAttempt` — пізніший прогін, що повної копії не дав; `null`, якщо такого не було.
 - `lastMaintenanceOk` — останнє обслуговування без помилки; збігається з `lastMaintenance`, якщо те вдалося.
 - `stages: null` — подробиць уже немає (подію видалено). Стан етапу `unknown` — слово, якого монітор не знає.
+- В етапі `name` і `details` — слова Toolkit; на екран ідуть `title`, `note` (пояснення кроку, що вдався або пропущений), `meaning` і `action` (для кроку зі збоєм або зауваженням).
 - `nights` — останні 30 ночей (див. нижче). `events` — 100 останніх подій у вигляді 1.0; далі `GET /admin/servers/{id}/events?before=<eventsNext>`.
 - `passport` поки завжди `null`: диски, Windows, IP, конфігурація, план розкладу й межі бази надійдуть із новим BRAVO-Toolkit.
 
@@ -160,7 +165,7 @@
 ```json
 {
   "night": "2026-12-25", "state": "local_only", "startedAt": "2026-12-25T21:00:00.000Z", "finishedAt": "2026-12-25T21:58:00.000Z", "durationMs": 3480000,
-  "generationId": "20261225_230000", "published": 3, "enabled": 3, "attempts": 2, "reason": "SFTP: резервні копії: немає з'єднання",
+  "generationId": "20261225_230000", "published": 3, "enabled": 3, "attempts": 2, "reason": "Збій копії на SFTP",
   "sftp": "failed", "smb": "off", "maintenance": "error", "maintenanceDurationMs": 1800000, "health": "ok"
 }
 ```
@@ -176,12 +181,17 @@
 {
   "events": [{
     "id": 9001, "serverId": "…", "at": "2026-12-25T21:58:00.000Z", "receivedAt": "2026-12-25T21:58:02.000Z", "kind": "backup", "category": "backup", "severity": "ERROR",
+    "outcome": "error", "title": "Повна копія, частин 3 з 3. Збій копії на SFTP",
     "message": "Копія 20261225_230000: повна, прогін ЧАСТКОВО (опубліковано 3 з 3, код завершення 50)",
-    "reasons": ["SFTP: резервні копії: немає з'єднання"], "stages": [], "details": { "exitCode": 50 }
+    "reasons": ["Збій копії на SFTP"], "tech": ["крок «SFTP: резервні копії», збій: немає з'єднання"], "stages": [], "details": { "exitCode": 50 }
   }],
   "next": "2026-12-25T21:58:00.000Z_9001"
 }
 ```
+
+`title` — готовий рядок стрічки, `outcome` — `ok`, `warning`, `error` або `skipped`; `message` і `tech` — для техпідтримки. `result=bad` — усе, крім успіхів і спокійних перевірок стану.
+
+Спокійна перевірка стану — `WARNING` із кодом 10, у якій усі кроки пройдено, а попередження є лише в журналі сервера (`logWarningCount`). Для людини це `ok`: у події, ночі, розкладі й групі сервера. Якщо бракує хоч одного потрібного числа, подію вкорочено або є пропущений крок, вона лишається `warning`.
 
 `stages` у `details` не повторюється. Пошуку в тексті подій немає: він блокував би API. Подій «зв'язок зник / відновився» теж немає, бо вони не зберігаються.
 
@@ -209,7 +219,7 @@
 ```json
 {
   "from": "2026-12-19T10:00:00.000Z", "to": "2026-12-26T07:00:00.000Z", "plan": null, "lastHeartbeatAt": "2026-12-26T06:58:00.000Z",
-  "runs": [{ "eventId": 9001, "task": "ARCHIV", "startedAt": "2026-12-25T21:00:00.000Z", "finishedAt": "2026-12-25T21:58:00.000Z", "durationMs": 3480000, "result": "error", "text": "SFTP: резервні копії: немає з'єднання" }]
+  "runs": [{ "eventId": 9001, "task": "ARCHIV", "startedAt": "2026-12-25T21:00:00.000Z", "finishedAt": "2026-12-25T21:58:00.000Z", "durationMs": 3480000, "result": "error", "text": "Повна копія, частин 3 з 3. Збій копії на SFTP" }]
 }
 ```
 
@@ -222,9 +232,9 @@
   "entries": [
     { "at": "2026-12-25T21:58:00.000Z", "kind": "problem_ended", "by": null, "text": "Копія знову повна" },
     { "at": "2026-12-23T10:00:00.000Z", "kind": "note", "by": "olena", "text": "Замінили диск із копіями" },
-    { "at": "2026-12-22T21:03:00.000Z", "kind": "problem_started", "by": null, "text": "Почалося: архів не пройшов перевірку цілісності" }
+    { "at": "2026-12-22T21:03:00.000Z", "kind": "problem_started", "by": null, "text": "Почалося: копія не пройшла перевірку" }
   ],
-  "pastCase": { "from": "2026-10-14", "to": "2026-10-15", "nights": 2, "reason": "архів не пройшов перевірку цілісності", "note": "Замінили кабель" }
+  "pastCase": { "from": "2026-10-14", "to": "2026-10-15", "nights": 2, "reason": "Копія не пройшла перевірку", "note": "Замінили кабель" }
 }
 ```
 
@@ -271,5 +281,6 @@
 
 ## Для розробника API
 
-- Міграція 18 одностороння: щоб повернути попередню версію, потрібна копія бази, зроблена до оновлення.
+- Міграції 18 і 19 односторонні: щоб повернути попередню версію, потрібна копія бази, зроблена до оновлення.
+- Міграція 19 ставить у чергу перерахунок ночей, тексти й правила яких змінилися: до 50 за хвилину. Доти старі ночі показано, як були; ночі, події яких уже видалено, такими й лишаються.
 - Навантаження (тимчасова база, 150 серверів, 200 тис. подій, 400 ночей): у каталозі `api` запустити `npx tsx scripts/monitor-load.ts`. Межа — 300 мс на запит.

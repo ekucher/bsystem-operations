@@ -10,6 +10,7 @@ import LoadState from './Load';
 import PeriodPicker from './PeriodPicker';
 
 const TEXT: Record<ServiceState, string> = { running: 'працює', stopped: 'зупинена', disabled: 'вимкнено навмисно', unknown: 'невідомо' };
+const START: Record<string, string> = { Automatic: 'запускається автоматично', Manual: 'запускається вручну', Disabled: 'запуск вимкнено навмисно' };
 const ICON = { running: IconSuccess, stopped: IconCritical, disabled: IconSkipped, unknown: IconWarning };
 
 interface Span { from: number; to: number; state: ServiceState | 'service' }
@@ -63,7 +64,7 @@ export default function ServicesTab({ serverId }: { serverId: string }) {
                     <div className="service-head">
                       <strong>{s.name}</strong>
                       <span className="service-state"><Icon />{TEXT[s.state]}{s.state !== 'disabled' && (s.since ? ` з ${stamp(s.since)}` : `, без змін з ${stamp(s.knownFrom)}`)}</span>
-                      <span className="muted">тип запуску: {s.startMode ?? 'невідомо'} · станом на {stamp(s.reportedAt)}</span>
+                      <span className="muted">{s.startMode ? START[s.startMode] ?? s.startMode : 'як запускається, невідомо'} · станом на {stamp(s.reportedAt)}</span>
                     </div>
                     <div className="strip" role="img" aria-label={`${s.name}: зупинок поза обслуговуванням ${stops}, на час обслуговування ${planned}`}>
                       {line.map((x, i) => <i key={i} className={`strip-${x.state}`} style={{ flexGrow: Math.max(x.to - x.from, total / 250) }} title={`${stamp(x.from)} – ${stamp(x.to)}: ${x.state === 'service' ? 'зупинка на обслуговування' : TEXT[x.state]}`} />)}

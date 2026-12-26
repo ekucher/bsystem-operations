@@ -1,19 +1,22 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, saveContact } from '../api';
 import { allReasons, lastRunFailed, nameOf } from '../fleet';
-import { stamp } from '../fmt';
+import { lowerFirst, stamp } from '../fmt';
 import { IconCopy, IconEdit, IconPlus, IconUser } from '../icons';
 import { useStore } from '../store';
 import type { Contact, ContactInput, MonitorServer } from '../types';
 import Modal from './Modal';
 
 function problemText(s: MonitorServer): string {
+  const reasons = allReasons(s);
+  const tech = reasons.flatMap((a) => (a.tech ? [a.tech] : []));
   return [
     `${nameOf(s)} (код ${s.institution_code}), сервер ${s.hostname}`,
     `Остання повна копія: ${s.copies.localOkAt ? stamp(s.copies.localOkAt) : 'ще не було'}${lastRunFailed(s) ? ', але останній запуск не вдався' : ''}`,
     `Toolkit: ${s.bravo_version ?? 'версія невідома'}`,
     'Що не так:',
-    ...(s.attention.length ? allReasons(s).map((a) => `- ${a.text}`) : ['- зауважень немає']),
+    ...(reasons.length ? reasons.flatMap((a) => [`- ${a.text}`, ...(a.meaning ? [`  ${a.meaning}`] : []), ...(a.action ? [`  Що робити: ${lowerFirst(a.action)}`] : [])]) : ['- зауважень немає']),
+    ...(tech.length ? ['Подробиці для техпідтримки:', ...tech.map((line) => `- ${line}`)] : []),
   ].join('\n');
 }
 

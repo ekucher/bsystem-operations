@@ -178,11 +178,12 @@ function Deliveries() {
   return (
     <>
       <h2>Доставка</h2>
+      <p className="muted">Чи дійшли повідомлення про проблеми до месенджерів</p>
       <div className="tabs" role="group" aria-label="Фільтр доставки">
         {FILTERS.map(([key, label]) => <button key={key} type="button" className="tab" aria-pressed={filter === key} onClick={() => { setFilter(key); setLimit(50); }}>{label}</button>)}
       </div>
       <LoadState load={load} />
-      {list && (list.length === 0 ? <div className="empty"><p>Таких повідомлень немає.</p></div> : (
+      {list && (list.length === 0 ? <div className="empty"><p>{filter === 'all' ? 'Повідомлень ще не було.' : 'Таких повідомлень немає.'}</p></div> : (
         <ul className="panel flush deliveries">
           {list.map((d) => {
             const { text, cls, Icon } = STATE[d.status];

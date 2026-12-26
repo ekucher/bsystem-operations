@@ -1,6 +1,6 @@
 // Відбір і порядок списку. Групи, причини й свіжість рахує API.
-import { nightOf, stamp } from './fmt';
-import type { Acknowledgement, AttentionReason, MonitorServer } from './types';
+import { nightOf, plural, stamp } from './fmt';
+import type { Acknowledgement, AttentionReason, HealthSummary, MonitorServer } from './types';
 
 export const nameOf = (s: MonitorServer): string => s.institution_name ?? `Заклад ${s.institution_code}`;
 
@@ -31,13 +31,16 @@ export function rerunFailed(s: MonitorServer): boolean {
 }
 export const RERUN_TEXT = 'Копія за ніч є, але останній запуск не вдався';
 
-// Кілька відомих текстів простішими словами; решту показуємо, як надіслав API.
-function plainText(a: AttentionReason, s: MonitorServer): string {
-  if (a.key === 'first-signal') return 'Сервер підтверджено, чекаємо від нього першого сигналу';
-  if (a.key === 'key:waiting') return `Сервер ще не отримав новий ключ. Він забере його сам${a.at ? ` до ${stamp(a.at)}` : ''}, робити нічого не треба`;
-  if (a.key === 'key:expired') return 'Сервер вчасно не забрав новий ключ: перевидайте ключ';
-  if (a.key === 'backup:first' && failedRun(s)) return 'Жодної повної копії ще не було';
-  return a.text;
+// Тексти складає API; тут — лише те, що залежить від сусідньої причини.
+const plainText = (a: AttentionReason, s: MonitorServer): string =>
+  a.key === 'backup:first' && failedRun(s) ? 'Жодної повної копії ще не було' : a.text;
+
+// Рядок під «Свіжа копія є»: чому записи в журналі не є приводом діяти.
+export function healthLine({ at, passed, total, logWarnings, usualLogWarnings }: HealthSummary): string {
+  const text = `Перевірка стану ${stamp(at)}: пройдено ${passed} з ${total}.`;
+  if (!logWarnings) return text;
+  const usual = usualLogWarnings !== null && logWarnings <= usualLogWarnings ? ', як зазвичай' : '';
+  return `${text} У журналі сервера ${plural(logWarnings, 'попередження', 'попередження', 'попереджень')}${usual}; їхнього змісту Монітор не отримує. Терміново робити нічого не треба.`;
 }
 
 // Усі причини, спершу ті, що кажуть про брак копії.

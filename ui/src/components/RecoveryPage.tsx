@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ApiError, getRecovery } from '../api';
-import { age, stamp, time } from '../fmt';
+import { age, lowerFirst, stamp, time } from '../fmt';
 import { IconChevronLeft, IconCloudUp, IconCopy, IconFolder, IconServer } from '../icons';
 import { useStore } from '../store';
 import type { Recovery } from '../types';
@@ -51,7 +51,7 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
             <h2>Остання повна копія</h2>
             <p className="run-when"><strong className="num">{stamp(latest.finishedAt)}</strong> <span>({age(latest.finishedAt)} тому)</span></p>
             <p><strong>{latest.dataAt ? `Дані повернуться на ${stamp(latest.dataAt)}.` : 'Час, на який повернуться дані, невідомий.'}</strong> Роботу після цього часу з копії не відновити.</p>
-            {failed && <p className="error">Пізніший запуск {stamp(failed.finishedAt)} повної копії не дав{failed.reason && `: ${failed.reason}`}.</p>}
+            {failed && <p className="error">Пізніший запуск {stamp(failed.finishedAt)} повної копії не дав{failed.reason && `: ${lowerFirst(failed.reason)}`}.</p>}
             <p className="muted">ID {latest.generationId || 'невідомий'} · {latest.enabled === null ? 'кількість частин невідома' : `частин ${latest.published ?? '?'} з ${latest.enabled}`}</p>
             <ul className="places">
               <Place Type={IconServer} label="На сервері" at={latest.finishedAt} state="ok" staleHours={30} />
@@ -60,7 +60,7 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
             </ul>
             <p className="muted">За звітом сервера. Чи файл досі є, монітор не знає: перевірте кроком 1.</p>
             {data.baza.map((b) => (
-              <p key={b.component}><strong>{b.component} (окремо від копії):</strong> локально {b.localAt ? stamp(b.localAt) : 'немає даних'}; на SFTP {b.sftpAt ? stamp(b.sftpAt) : 'немає даних'}.</p>
+              <p key={b.component}><strong>Резервна копія {b.component} зберігається окремо:</strong> на сервері {b.localAt ? stamp(b.localAt) : 'немає даних'}; на SFTP {b.sftpAt ? stamp(b.sftpAt) : 'немає даних'}.</p>
             ))}
           </div>
           <div className="panel">

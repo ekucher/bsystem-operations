@@ -9,7 +9,7 @@ import type { MonitorServer, Run, ServerCard, Severity } from '../types';
 import { ROWS_QUERY } from '../useFleet';
 import { ProductMark, ReasonIcon } from './marks';
 import NightMatrix from './NightMatrix';
-import StageList, { stageSummary } from './StageList';
+import { Stages } from './StageList';
 import { RowTags } from './Tags';
 
 export let lastOpened: string | null = null;
@@ -17,7 +17,7 @@ export const forgetOpened = (): void => { lastOpened = null; };
 const remember = (id: string) => () => { lastOpened = id; };
 
 const STATE_ICON = { ok: IconSuccess, warning: IconWarning, error: IconCritical };
-const RESULT_TEXT = { ok: 'готово', warning: 'з попередженням', error: 'з помилкою' };
+const RESULT_TEXT = { ok: 'готово', warning: 'є зауваження', error: 'збій' };
 type State = keyof typeof STATE_ICON;
 const stateOf = (severity: Severity): State => (severity === 'SUCCESS' ? 'ok' : severity === 'WARNING' ? 'warning' : 'error');
 
@@ -68,7 +68,7 @@ function RunSection({ title, run, none }: { title: string; run: Run | null; none
       <h3>{title}{run && `: ${stamp(run.finishedAt)}`}</h3>
       {!run ? <p className="muted">{none}</p>
         : !run.stages ? <p className="muted">Немає подробиць: подію вже видалено.</p>
-        : <><p className="muted">{stageSummary(run.stages)}</p><StageList stages={run.stages} /></>}
+        : <Stages stages={run.stages} />}
     </section>
   );
 }
@@ -88,8 +88,8 @@ function RowDetail({ server }: { server: MonitorServer }) {
   }, [server.id, stamps]);
   return (
     <div className="row-detail" id={`d-${server.id}`}>
-      {error && <p className="error" role="alert">{data ? 'Не вдалося оновити етапи: показано попередні.' : 'Не вдалося отримати етапи.'}</p>}
-      {!data && !error && <p className="muted" role="status">Завантажуємо етапи…</p>}
+      {error && <p className="error" role="alert">{data ? 'Не вдалося оновити кроки: показано попередні.' : 'Не вдалося отримати кроки.'}</p>}
+      {!data && !error && <p className="muted" role="status">Завантажуємо кроки…</p>}
       {data && (
         <>
           <RunSection title="Останній запуск копії" run={data.lastAttempt ?? data.lastBackup} none="Повної копії в даних монітора немає." />
@@ -170,7 +170,7 @@ export default function ServerRow({ server, latest }: { server: MonitorServer; l
     </a>
   );
   const more11 = server.status === 'pending' ? <span className="row-more" /> : (
-    <button type="button" className="row-more" aria-expanded={open} aria-controls={`d-${server.id}`} aria-label={`Етапи копії й обслуговування: ${nameOf(server)}`} onClick={() => setOpen(!open)}>
+    <button type="button" className="row-more" aria-expanded={open} aria-controls={`d-${server.id}`} aria-label={`Кроки копії й обслуговування: ${nameOf(server)}`} onClick={() => setOpen(!open)}>
       <IconChevronRight />
     </button>
   );

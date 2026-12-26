@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from 'react';
 import { getRuns } from '../api';
-import { nightLabel, nightShort, stamp, time } from '../fmt';
+import { lowerFirst, nightLabel, nightShort, stamp, time } from '../fmt';
 import { IconCalendar, IconChevronLeft, IconChevronRight, IconWarning } from '../icons';
 import { addDays } from '../period';
 import { useStore } from '../store';
@@ -11,33 +11,43 @@ import LoadState from './Load';
 import { duration } from './StageList';
 
 // Лише фактичні запуски з подій: плану, «пропущено» й «із запізненням» монітор ще не знає.
-const TASKS: [TaskRun['task'], string][] = [['ARCHIV', 'BRAVO_ARCHIV'], ['MAINTENANCE', 'BRAVO_MAINTENANCE'], ['HEALTH', 'BRAVO_HEALTH'], ['SyncBAZA', 'SyncBAZA']];
-const RESULT: Record<TaskRun['result'], string> = { ok: 'успішно', warning: 'з попередженням', error: 'помилка', skipped: 'пропущено: уже працював інший екземпляр' };
+const TASKS: [TaskRun['task'], string][] = [['ARCHIV', 'Резервна копія'], ['MAINTENANCE', 'Обслуговування'], ['HEALTH', 'Перевірка стану'], ['SyncBAZA', 'Резервна копія BAZA']];
+const RESULT: Record<TaskRun['result'], string> = { ok: 'успішно', warning: 'є зауваження', error: 'збій', skipped: 'не запускалося' };
 const LOOK: Record<TaskRun['result'], string> = { ok: 'ontime', warning: 'late', error: 'error', skipped: 'missed' };
 const MARK: Record<TaskRun['result'], string> = { ok: '', warning: '!', error: '✕', skipped: '' };
 
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 const startOf = (r: TaskRun): number => Date.parse(r.startedAt ?? r.finishedAt);
 // Від старіших до новіших: порядок відповіді контракт не обіцяє.
 const inOrder = (runs: TaskRun[]): TaskRun[] => [...runs].sort((a, b) => startOf(a) - startOf(b));
-const describe = (r: TaskRun): string => `${TASKS.find((t) => t[0] === r.task)![1]}, ${stamp(startOf(r))}, ${RESULT[r.result]}${r.durationMs === null ? '' : `, ${duration(r.durationMs)}`}`;
+const nameOfTask = (r: TaskRun): string => TASKS.find(([id]) => id === r.task)?.[1] ?? r.task;
+const describe = (r: TaskRun): string => `${nameOfTask(r)}, ${stamp(startOf(r))}, ${RESULT[r.result]}${r.durationMs === null ? '' : `, ${duration(r.durationMs)}`}`;
 
 function Timeline({ data, dates }: { data: Runs; dates: string[] }) {
-  const [selected, setSelected] = useState(0);
+  // За подією, а не за номером: опитування додає нові запуски.
+  const [selected, setSelected] = useState<number | null>(null);
   const from = Date.parse(data.from);
-  const span = dates.length * 86_400_000;
+  // Поточна доба триває довше за 24 години, доки о 22:00 не почнеться нова.
+  const span = Math.max(dates.length * DAY_MS, Date.parse(data.to) - from);
   const rows = TASKS.filter(([id]) => data.runs.some((r) => r.task === id));
   const flat = rows.flatMap(([id]) => inOrder(data.runs).filter((r) => r.task === id));
   if (!flat.length) return <p className="muted">За цей час запусків у даних немає.</p>;
-  const index = Math.min(selected, flat.length - 1);
+  const newest = flat.reduce((best, r, i) => (startOf(r) > startOf(flat[best]) ? i : best), 0);
+  const chosen = flat.findIndex((r) => r.eventId === selected);
+  const index = chosen < 0 ? newest : chosen;
+  const select = (i: number) => setSelected(flat[i].eventId);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const next = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? index - 1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? index + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? flat.length - 1 : null;
     if (next === null) return;
     e.preventDefault();
     const n = Math.max(0, Math.min(flat.length - 1, next));
-    setSelected(n);
+    select(n);
     e.currentTarget.querySelector<HTMLElement>(`[data-run="${n}"]`)?.focus();
   };
-  const ticks = dates.length === 1 ? [0, 6, 12, 18, 24].map((h) => [h / 24, time(from + h * 3_600_000)] as const) : dates.map((d, i) => [(i + 0.5) / dates.length, nightShort(d)] as const);
+  // Кожні 6 годин і кінець шкали; позначка впритул до кінця злилася б із ним.
+  const hours = Array.from({ length: Math.ceil(span / (6 * HOUR_MS)) }, (_, i) => (i * 6 * HOUR_MS) / span).filter((x) => x < 0.92);
+  const ticks = dates.length === 1 ? [...hours, 1].map((x) => [x, time(from + x * span)] as const) : dates.map((d, i) => [((i + 0.5) * DAY_MS) / span, nightShort(d)] as const);
   return (
     <>
       <div className="timeline" role="group" aria-label="Шкала запусків: стрілки переходять між запусками" onKeyDown={onKey}>
@@ -48,7 +58,7 @@ function Timeline({ data, dates }: { data: Runs; dates: string[] }) {
               {flat.map((r, i) => r.task === id && (
                 <button key={r.eventId} type="button" data-run={i} tabIndex={i === index ? 0 : -1} className={`tl-run tl-${LOOK[r.result]}${i === index ? ' selected' : ''}`}
                   style={{ left: `${Math.min(99.5, Math.max(0, ((startOf(r) - from) / span) * 100))}%`, width: `${Math.max(0.4, ((r.durationMs ?? 0) / span) * 100)}%` }}
-                  aria-label={describe(r)} title={describe(r)} onClick={() => setSelected(i)} onFocus={() => setSelected(i)}>
+                  aria-label={describe(r)} title={describe(r)} onClick={() => select(i)} onFocus={() => select(i)}>
                   {MARK[r.result]}
                 </button>
               ))}
@@ -61,7 +71,7 @@ function Timeline({ data, dates }: { data: Runs; dates: string[] }) {
         </div>
       </div>
       <p aria-live="polite" className="tl-detail">{describe(flat[index])}: {flat[index].text}</p>
-      <p className="legend-line"><span><i className="tl-run tl-ontime" /> успішно</span><span><i className="tl-run tl-late">!</i> з попередженням</span><span><i className="tl-run tl-missed" /> пропущено через інший екземпляр</span><span><i className="tl-run tl-error">✕</i> помилка</span></p>
+      <p className="legend-line"><span><i className="tl-run tl-ontime" /> успішно</span><span><i className="tl-run tl-late">!</i> є зауваження</span><span><i className="tl-run tl-missed" /> не запускалося: тривала інша робота</span><span><i className="tl-run tl-error">✕</i> збій</span></p>
     </>
   );
 }
@@ -100,11 +110,11 @@ function Window({ serverId, latest }: { serverId: string; latest: string }) {
         <div className="table-scroll" tabIndex={0} role="region" aria-label="Таблиця запусків">
           <table className="night-table">
             <thead><tr><th>Завдання</th><th>Коли</th><th>Результат</th><th>Тривалість</th></tr></thead>
-            <tbody>{inOrder(load.data.runs).reverse().map((r) => <tr key={r.eventId}><td>{r.task}</td><td className="num">{stamp(startOf(r))}</td><td>{RESULT[r.result]}</td><td className="num">{duration(r.durationMs) || '—'}</td></tr>)}</tbody>
+            <tbody>{inOrder(load.data.runs).reverse().map((r) => <tr key={r.eventId}><td>{nameOfTask(r)}</td><td className="num">{stamp(startOf(r))}</td><td>{RESULT[r.result]}</td><td className="num">{duration(r.durationMs) || '—'}</td></tr>)}</tbody>
           </table>
         </div>
       ) : <Timeline key={query} data={load.data} dates={dates} />)}
-      {cross.length > 0 && <p className="overlap"><IconWarning />Накладання: {cross.slice(0, 2).map(([a, b]) => `${a.task} і ${b.task}, ${stamp(startOf(b))}`).join('; ')}</p>}
+      {cross.length > 0 && <p className="overlap"><IconWarning />Накладання: {cross.slice(0, 2).map(([a, b]) => `${nameOfTask(a)} і ${lowerFirst(nameOfTask(b))}, ${stamp(startOf(b))}`).join('; ')}</p>}
     </section>
   );
 }
@@ -125,7 +135,7 @@ function Tasks({ serverId }: { serverId: string }) {
                 const last = inOrder(data.runs).reverse().find((r) => r.task === id);
                 return <tr key={id}><td>{title}</td><td className="num">{last ? stamp(startOf(last)) : '—'}</td><td>{last ? RESULT[last.result] : 'немає даних'}</td></tr>;
               })}
-              <tr><td>Сигнал «живий»</td><td className="num">{data.lastHeartbeatAt ? stamp(data.lastHeartbeatAt) : '—'}</td><td>{data.lastHeartbeatAt ? 'сигнал отримано' : 'немає даних'}</td></tr>
+              <tr><td>Зв’язок із сервером</td><td className="num">{data.lastHeartbeatAt ? stamp(data.lastHeartbeatAt) : '—'}</td><td>{data.lastHeartbeatAt ? 'сигнал отримано' : 'немає даних'}</td></tr>
             </tbody>
           </table>
         </div>

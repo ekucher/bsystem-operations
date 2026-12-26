@@ -7,17 +7,17 @@ import { useLoad } from '../useLoad';
 import LoadState from './Load';
 import NightBar, { NIGHT_TEXT } from './NightBar';
 import { Legend, summaryOfNights } from './NightMatrix';
-import StageList, { duration, usePhone } from './StageList';
+import { duration, Stages, usePhone } from './StageList';
 
-const OUTCOME: Record<RunOutcome, string> = { ok: 'готово', warning: 'з попередженням', error: 'з помилкою' };
+const OUTCOME: Record<RunOutcome, string> = { ok: 'готово', warning: 'є зауваження', error: 'збій' };
 const outcome = (value: RunOutcome | null): string => (value ? OUTCOME[value] : '—');
 const toMinutes = (ms: number): number => Math.round(ms / 60_000);
 
 const sentence = (n: NightCell): string => [
   NIGHT_TEXT[n.state],
-  n.enabled ? `${n.published ?? '?'} з ${n.enabled} компонентів` : null,
+  n.enabled ? `частин ${n.published ?? '?'} з ${n.enabled}` : null,
   n.durationMs ? `тривалість ${duration(n.durationMs)}` : null,
-  n.attempts > 1 ? `прогонів: ${n.attempts}` : null,
+  n.attempts > 1 ? `запусків: ${n.attempts}` : null,
   n.maintenance ? `обслуговування ${OUTCOME[n.maintenance]}` : null,
 ].filter(Boolean).join(', ');
 
@@ -31,8 +31,8 @@ function NightStages({ serverId, night }: { serverId: string; night: string }) {
   return (
     <>
       <LoadState load={load} />
-      {load.data && runs.length === 0 && <p className="muted">Подробиць етапів за цю ніч немає.</p>}
-      {runs.map((e) => <StageList key={e.id} stages={e.stages!} />)}
+      {load.data && runs.length === 0 && <p className="muted">Подробиць про кроки за цю ніч немає.</p>}
+      {runs.map((e) => <Stages key={e.id} stages={e.stages} />)}
     </>
   );
 }
@@ -100,7 +100,7 @@ export default function NightsPanel({ serverId, nights: all }: { serverId: strin
         {night.reason && <p className="night-reason">{night.reason}</p>}
       </div>
       <details className="night-stages" open={stages} onToggle={(e) => setStages(e.currentTarget.open)}>
-        <summary>Етапи цієї ночі</summary>
+        <summary>Кроки цієї ночі</summary>
         {stages && <NightStages serverId={serverId} night={night.night} />}
       </details>
       {table && (

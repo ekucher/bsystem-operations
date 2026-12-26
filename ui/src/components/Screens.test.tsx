@@ -104,7 +104,7 @@ describe('екрани 1.1', () => {
   it('viewer: сповіщення без каналів, без кнопок додавання', async () => {
     role = 'viewer';
     open('#/alerts');
-    expect(await screen.findByText('Таких повідомлень немає.')).toBeInTheDocument();
+    expect(await screen.findByText('Повідомлень ще не було.')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Канали' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Додати сервер/ })).not.toBeInTheDocument();
     expect(requested.some((u) => u.includes('alert-channels'))).toBe(false);
@@ -112,9 +112,9 @@ describe('екрани 1.1', () => {
 
   it('розклад: останній запуск — найновіший, хоч би в якому порядку прийшли', async () => {
     open(`#/server/${one.id}/schedule`);
-    const row = (await screen.findByRole('cell', { name: 'BRAVO_ARCHIV' })).closest('tr')!;
+    const row = (await screen.findByRole('cell', { name: 'Резервна копія' })).closest('tr')!;
     expect(row).toHaveTextContent('25.12');
-    expect(row).toHaveTextContent('помилка');
+    expect(row).toHaveTextContent('збій');
   });
 
   it('настінний екран: без кнопок дій і контактів', async () => {

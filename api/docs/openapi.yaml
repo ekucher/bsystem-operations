@@ -112,7 +112,7 @@ components:
     EventResult:
       name: result
       in: query
-      description: bad — усе, крім SUCCESS
+      description: bad — усе, крім SUCCESS і спокійних перевірок стану (усі кроки пройдено, попередження лише в журналі сервера)
       schema: { type: string, enum: [all, bad], default: all }
     EventBefore:
       name: before
@@ -133,7 +133,22 @@ components:
           description: "Сталий ключ проблеми, напр. offline, backup:first, backup:overdue, backup:failed:код 41, offsite:sftp, service:BRAVO, maintenance:Реставрація моделі"
         level: { type: string, enum: [critical, warning] }
         text: { type: string }
+        meaning: { type: string, description: "Що це означає" }
+        action: { type: string, description: "Що робити" }
+        tech: { type: string, description: "Код, крок Toolkit, шлях — для техпідтримки" }
         at: { type: string, format: date-time, nullable: true }
+    HealthSummary:
+      type: object
+      nullable: true
+      description: Остання перевірка стану, крім пропущених
+      required: [at, outcome, passed, total, logWarnings, usualLogWarnings]
+      properties:
+        at: { type: string, format: date-time }
+        outcome: { type: string, enum: [ok, warning, error] }
+        passed: { type: integer }
+        total: { type: integer }
+        logWarnings: { type: integer, nullable: true, description: "Попереджень у журналі сервера; null — невідомо" }
+        usualLogWarnings: { type: integer, nullable: true, description: "Найменше за попередні 50 перевірок" }
     CopyState:
       type: string
       enum: [ok, warning, failed, 'off', unknown]
@@ -231,8 +246,11 @@ components:
         kind: { type: string, enum: [backup, baza, maintenance, health, other] }
         category: { type: string }
         severity: { $ref: '#/components/schemas/Severity' }
+        title: { type: string, description: "Готовий рядок для оператора" }
+        outcome: { type: string, enum: [ok, warning, error, skipped], description: "Результат для людини; спокійна перевірка стану — ok, хоч severity і WARNING" }
         message: { type: string }
         reasons: { type: array, items: { type: string } }
+        tech: { type: array, items: { type: string }, description: "Кроки, коди, шляхи — для техпідтримки" }
         stages: { type: array, nullable: true, items: { $ref: '#/components/schemas/StageView' } }
         details: { type: object }
     StageView:
@@ -243,6 +261,10 @@ components:
         status: { type: string, enum: [ok, warning, error, skipped, unknown] }
         details: { type: string, nullable: true }
         durationMs: { type: number, nullable: true }
+        title: { type: string, description: "Назва кроку для оператора" }
+        note: { type: string, description: "Пояснення кроку, що вдався або пропущений" }
+        meaning: { type: string }
+        action: { type: string }
     EventPage:
       type: object
       required: [events, next]
@@ -856,7 +878,8 @@ paths:
         міняють новим кодом, а не reissue. Монітор 1.1 додає до кожного
         сервера attention, group, since, acknowledgement, copies, contact,
         tags, failedNightsInRow, maintenance (останнє обслуговування:
-        outcome, startedAt, finishedAt, durationMs), passport (поки завжди null), а до
+        outcome, startedAt, finishedAt, durationMs), lastHealth (HealthSummary),
+        passport (поки завжди null), а до
         відповіді — summary й tags (docs/monitor-1.1-api.md). Доступно
         admin і viewer.
       security:

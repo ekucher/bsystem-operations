@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, approveServer, getCard } from '../api';
-import { lastRunFailed, nameOf, rerunFailed, RERUN_TEXT, shownReasons } from '../fleet';
+import { healthLine, lastRunFailed, nameOf, rerunFailed, RERUN_TEXT, shownReasons } from '../fleet';
 import { age } from '../fmt';
 import { IconChevronLeft, IconCritical, IconSuccess, IconWarning } from '../icons';
 import type { TabId } from '../router';
@@ -9,6 +9,7 @@ import type { ServerCard } from '../types';
 import { useLoad } from '../useLoad';
 import { newestVersion } from '../version';
 import About from './About';
+import { Advice, TechDetails } from './Advice';
 import ContactCard from './ContactCard';
 import HistoryTab from './HistoryTab';
 import LoadState from './Load';
@@ -38,13 +39,17 @@ function Card({ card, tab, reload }: { card: ServerCard; tab: TabId; reload: () 
     : server.status === 'revoked' ? 'Ключ відкликано'
     : !copies.fresh ? (!copies.localOkAt ? 'Повної копії в даних монітора немає' : rerunFailed(server) ? RERUN_TEXT : lastRunFailed(server) ? 'Останній запуск повної копії не дав' : `Свіжої копії немає ${age(copies.localOkAt)}`)
     : group === 'action' ? 'Свіжа копія є, але потрібна дія'
-    : group === 'review' ? 'Свіжа копія є, є зауваження' : copies.localOnly ? 'Копія лише на цьому сервері' : 'Свіжа копія є, зауважень немає';
-  const problem = (tab: TabId) => server.attention.some((a) => (TAB_OF[a.key.split(':')[0]] ?? 'state') === tab);
+    : group === 'review' ? 'Свіжа копія є. Перегляньте зауваження' : copies.localOnly ? 'Копія лише на цьому сервері' : 'Свіжа копія є, зауважень немає';
+  const problem = (tab: TabId): TabDef['problem'] => {
+    const own = server.attention.filter((a) => (TAB_OF[a.key.split(':')[0]] ?? 'state') === tab);
+    return own.some((a) => a.level === 'critical') ? 'critical' : own.length ? 'warning' : null;
+  };
   const tabs: TabDef[] = ([['state', 'Стан'], ['services', 'Служби BRAVO'], ['schedule', 'Розклад'], ['about', 'Про сервер'], ['history', 'Історія']] as const)
-    .map(([id, label]) => ({ id, label, problem: server.status === 'approved' && problem(id) }));
+    .map(([id, label]) => ({ id, label, problem: server.status === 'approved' ? problem(id) : null }));
   const siblings = overview?.servers.filter((s) => s.institution_code === server.institution_code).length ?? 1;
   const version = newestVersion(overview?.summary.versions ?? []);
   const reasons = shownReasons(server).filter((a) => a.text !== headline && a.key !== 'pending');
+  const health = group === 'ok' && server.lastHealth ? healthLine(server.lastHealth) : null;
   const approve = async () => {
     setBusy(true);
     try {
@@ -83,10 +88,21 @@ function Card({ card, tab, reload }: { card: ServerCard; tab: TabId; reload: () 
         {tone === 'bad' ? <IconCritical /> : tone === 'warn' ? <IconWarning /> : <IconSuccess />}
         <div>
           <p className="status-title">{headline}</p>
-          {reasons.length > 0 && <ul>{reasons.map((a) => <li key={a.key}>{a.text}{a.key === 'parts:less' && admin && <> <AcceptParts server={server} onDone={reload} /></>}</li>)}</ul>}
+          {reasons.length > 0 && (
+            <ul className="reasons">
+              {reasons.map((a) => (
+                <li key={a.key}>
+                  <strong>{a.text}</strong>{a.key === 'parts:less' && admin && <> <AcceptParts server={server} onDone={reload} /></>}
+                  <Advice meaning={a.meaning} action={a.action} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {health && <p>{health}</p>}
           {copies.localOnly && server.status === 'approved' && <p>{headline === 'Копія лише на цьому сервері' ? 'Копіювання поза сервер вимкнено в налаштуваннях.' : 'Копія лише на цьому сервері: копіювання поза сервер вимкнено.'}</p>}
           {server.connection === 'offline' && server.status === 'approved' && <p>Стан нижче може бути застарілим.</p>}
           {server.connection === 'off-hours' && <p>Вимкнено, сервер робочого часу. Це не збій.</p>}
+          <TechDetails lines={reasons.flatMap((a) => (a.tech ? [a.tech] : []))} />
         </div>
       </div>
 

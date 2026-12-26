@@ -13,7 +13,7 @@ export function SinceYesterday({ servers, onPick }: { servers: MonitorServer[]; 
     return n ? <button type="button" className="link" onClick={() => onPick({ kind: 'since', value })}>{label} {n}</button> : <span className="muted">{label} 0</span>;
   };
   if (!count('new') && !count('ongoing') && !count('resolved')) return <span />;
-  return <p className="since">З учора: {item('new', 'нових')} · {item('ongoing', 'тривають')} · {item('resolved', 'відновилися')}</p>;
+  return <p className="since">З учора: {item('new', 'нових проблем')} · {item('ongoing', 'досі не вирішено')} · {item('resolved', 'вирішено')}</p>;
 }
 
 // servers — відібрані; числа причини — з відповіді, по всьому парку.

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { addNote, getHistory, getServerEvents } from '../api';
-import { dayMonth, plural, stamp } from '../fmt';
+import { dayMonth, lowerFirst, plural, stamp } from '../fmt';
 import { IconArchive, IconClock, IconList, IconPulse, IconWarning, IconWrench } from '../icons';
 import { useStore } from '../store';
 import type { MonitorServer } from '../types';
@@ -36,7 +36,7 @@ function Cases({ server }: { server: MonitorServer }) {
       <h2><IconClock /> Що вже робили</h2>
       <LoadState load={load} />
       {past && (
-        <p className="past-case"><strong>Таке вже було:</strong> {dayMonth(`${past.from}T12:00:00Z`)}–{dayMonth(`${past.to}T12:00:00Z`)}, {plural(past.nights, 'ніч', 'ночі', 'ночей')}{past.reason && `: ${past.reason}`}{past.note && `. Записали: ${past.note}`}</p>
+        <p className="past-case"><strong>Таке вже було:</strong> {dayMonth(`${past.from}T12:00:00Z`)}–{dayMonth(`${past.to}T12:00:00Z`)}, {plural(past.nights, 'ніч', 'ночі', 'ночей')}{past.reason && `: ${lowerFirst(past.reason)}`}{past.note && `. Записали: ${past.note}`}</p>
       )}
       {entries && (entries.length === 0 ? <p className="muted">Записів ще немає.</p> : (
         <ul className="actions-log">
@@ -62,7 +62,7 @@ const FILTERS = [
   ['bad', 'З проблемами', '&result=bad', IconWarning],
   ['backup', 'Копії', '&kind=backup', IconArchive],
   ['maintenance', 'Обслуговування', '&kind=maintenance', IconWrench],
-  ['health', 'Стан', '&kind=health', IconPulse],
+  ['health', 'Перевірка стану', '&kind=health', IconPulse],
 ] as const;
 
 function Events({ server }: { server: MonitorServer }) {

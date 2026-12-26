@@ -23,6 +23,7 @@ describe('словник кроків', () => {
       const cause = failure(name, null, status);
       expect(view.title).not.toBe(name);
       expect(view.action).toBeTruthy();
+      expect(view.action).not.toMatch(/: [А-ЯІЇЄҐ][а-яіїєґ]/);
       expect(cause.text).not.toMatch(/Toolkit|Крок „|trace|maintenance|backup|restore|\.md/i);
       expect(cause.code).toBe(name);
       expect(cause.tech).toContain(name);

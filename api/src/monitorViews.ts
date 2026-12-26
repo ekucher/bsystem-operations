@@ -135,6 +135,8 @@ export interface RunView {
   finishedAt: string;
   durationMs: number | null;
   reasons: string[];
+  // Для техпідтримки; без проблем — порожньо.
+  tech?: string[];
   stages: StageView[] | null;
 }
 export interface BackupRunView extends RunView {
@@ -208,6 +210,7 @@ export interface EventView {
   outcome?: RunOutcome | 'skipped';
   message: string;
   reasons: string[];
+  tech?: string[];
   stages: StageView[] | null;
   details: Record<string, unknown>;
 }

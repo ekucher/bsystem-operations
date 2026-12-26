@@ -91,7 +91,7 @@ describe('зауваження рев’ю P2', () => {
     install(overview([server({ id: 'a', group: 'action', copies: { ...one.copies, fresh: false }, attention: [{ key: 'backup:failed:x', level: 'critical', text: 'Остання копія не створена', at: null }] })]));
     render(<App />);
     await screen.findByText('Остання копія не створена');
-    expect(document.querySelector('.run-line')).toHaveTextContent('останній запуск копії: з помилкою');
+    expect(document.querySelector('.run-line')).toHaveTextContent('останній запуск копії: збій');
   });
 
   it('незнайомий знак ночі — це немає даних, а не вчорашній успіх', async () => {
@@ -129,7 +129,7 @@ describe('зауваження рев’ю P3', () => {
     install(data);
     window.location.hash = '#/upgrade';
     render(<App />);
-    expect(await screen.findByLabelText('Версія-ціль')).toHaveValue('5.3.0');
+    expect(await screen.findByLabelText('Оновлюємо до версії')).toHaveValue('5.3.0');
     expect(document.querySelector('.column-done')).not.toHaveTextContent('S-b');
     expect(screen.getByRole('link', { name: 'S-c' })).toBeInTheDocument();
   });

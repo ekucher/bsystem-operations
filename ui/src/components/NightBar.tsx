@@ -2,12 +2,12 @@ import type { NightState } from '../types';
 
 export const NIGHT_TEXT: Record<NightState, string> = {
   ok: 'повна копія',
-  warning: 'повна, є попередження',
+  warning: 'повна, є зауваження',
   local_only: 'лише на сервері',
   partial: 'неповна копія',
-  failed: 'копії немає: помилка',
+  failed: 'копії немає: збій',
   nodata: 'немає даних',
-  pending: 'немає результату',
+  pending: 'результату ще немає',
 };
 
 interface Props { state: NightState; x: number; width: number; height: number; alert?: boolean }

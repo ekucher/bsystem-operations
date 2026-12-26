@@ -1,6 +1,6 @@
 import { serviceState, staleAfterHours, HEALTH_STALE_HOURS } from './attention.js';
 import type { Db } from './db.js';
-import { describeProblems, eventTitle, humanMessage, toLoosePayload, viewStages } from './eventText.js';
+import { describeProblems, eventTitle, humanMessage, techLines, toLoosePayload, viewStages } from './eventText.js';
 import { addDays, nightStartMs } from './kyivTime.js';
 import type {
   BackupRunView,
@@ -42,6 +42,9 @@ export function periodRange(period: { from: string; to: string; latest: string }
 
 const cursorOf = (row: EventRow): string => `${eventAt(row)}_${row.id}`;
 
+const problemsOf = (payload: unknown, fine: boolean): { reasons: string[]; tech: string[] } =>
+  fine ? { reasons: [], tech: [] } : { reasons: describeProblems(payload), tech: techLines(payload) };
+
 function toEventView(row: EventRow): EventView {
   const payload = toLoosePayload(parseEventPayload(row.payload));
   const { stages: _stages, ...details } = payload.details;
@@ -58,7 +61,7 @@ function toEventView(row: EventRow): EventView {
     title: eventTitle(kind, outcome, payload),
     outcome,
     message: humanMessage(payload.message),
-    reasons: row.severity === 'SUCCESS' || outcome === 'ok' ? [] : describeProblems(payload),
+    ...problemsOf(payload, row.severity === 'SUCCESS' || outcome === 'ok'),
     stages: viewStages(payload.details),
     details,
   };
@@ -78,7 +81,7 @@ function toMaintenanceRun(row: EventRow): MaintenanceRunView {
   return {
     eventId: row.id,
     ...summary,
-    reasons: summary.outcome === 'ok' ? [] : describeProblems(payload),
+    ...problemsOf(payload, summary.outcome === 'ok'),
     stages: viewStages(payload.details),
   };
 }
@@ -102,7 +105,7 @@ function toBackupRun(row: EventRow): BackupRunView {
     enabled: run?.enabled ?? null,
     sftp: run?.sftp ?? 'unknown',
     smb: run?.smb ?? 'unknown',
-    reasons: outcome === 'ok' ? [] : describeProblems(payload),
+    ...problemsOf(payload, outcome === 'ok'),
     stages: viewStages(details),
   };
 }

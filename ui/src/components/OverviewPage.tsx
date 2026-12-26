@@ -25,6 +25,8 @@ export const NO_FILTERS: Filters = { tab: 'all', product: 'all', profile: 'all',
 const ICONS = { action: IconCritical, review: IconEye, ok: IconSuccess, revoked: IconSkipped };
 const TITLES: Record<Group, string> = { action: 'Потрібна дія', review: 'Переглянути', ok: 'Гаразд', revoked: 'Відкликані' };
 
+const NOTES: Partial<Record<Group, string>> = { action: 'щось не працює, відкрийте сервер', review: 'не збій, але варто глянути', ok: 'робити нічого не треба' };
+
 const maintenanceFailed = (s: MonitorServer): boolean => ['ERROR', 'CRITICAL'].includes(s.latestByCategory.maintenance?.severity ?? '');
 const maintenanceStale = (s: MonitorServer): boolean => s.attention.some((a) => a.key === 'stale:maintenance');
 
@@ -132,13 +134,13 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
           {select('Продукт', 'product', [['all', 'усі'], ['LIMS', 'LIMS'], ['VETOFFICE', 'VetOffice']])}
           {select('Режим', 'profile', [['all', 'усі'], ['always-on', 'цілодобові'], ['working-hours', 'робочого часу']])}
           {select('Версія', 'version', [['all', 'усі'], ['old', 'лише стара']])}
-          {select('Обслуговування', 'maint', [['all', 'усі'], ['error', 'з помилкою'], ['stale', 'давно не було']])}
+          {select('Обслуговування', 'maint', [['all', 'усі'], ['error', 'збій'], ['stale', 'давно не було']])}
           {select('Сортування', 'sort', [['urgency', 'спершу термінові'], ['name', 'за назвою'], ['code', 'за кодом']])}
         </div>
       </div>
 
       <SilentCard silent={summary.silent} />
-      {grouping && causes.map((c) => <CauseCard key={c.title} cause={c} servers={shown} />)}
+      {grouping && causes.map((c) => <CauseCard key={`${c.title}:${c.serverIds[0]}`} cause={c} servers={shown} />)}
       {filters.pick && (
         <p className="picked" role="status">
           <span>{waiting ? (failed.has(periodQuery(period)) ? 'Не вдалося отримати дані за цю ніч.' : 'Завантажуємо відбір…') : `Показано ${shown.length}: ${pickLabel(filters.pick, own ? periodLabel(period, own.from, own.to) : '')}`}</span>
@@ -161,6 +163,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
           <section key={g} className={`group group-${g}`} aria-labelledby={`g-${g}`}>
             <h2 id={`g-${g}`}>
               <GroupIcon className={`icon group-icon-${g}`} /> {TITLES[g]} <span className="muted">{list.length}{g === 'action' && inWork > 0 && ` · у роботі ${inWork}`}{g === 'action' && inCards > 0 && ` · ще ${inCards} у картці спільної причини`}</span>
+              {NOTES[g] && <span className="group-note">· {NOTES[g]}</span>}
             </h2>
             {collapsible && (
               <button type="button" className="btn" aria-expanded={open} onClick={() => setOkOpen(!open)}>

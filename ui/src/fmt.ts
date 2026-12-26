@@ -45,6 +45,9 @@ export function age(iso: string, now = Date.now()): string {
   return rest ? `${plural(d, 'день', 'дні', 'днів')} ${rest} год` : plural(d, 'день', 'дні', 'днів');
 }
 
+// «Файл бази…» після двокрапки — «файл бази…»; SFTP, BRAVO і Windows лишаються.
+export const lowerFirst = (text: string): string => text.replace(/^[А-ЯІЇЄҐ](?=[а-яіїєґ'’ ])/, (letter) => letter.toLowerCase());
+
 export function form(n: number, one: string, few: string, many: string): string {
   const a = n % 10;
   const b = n % 100;

@@ -310,6 +310,13 @@ button.row-more:hover { background: var(--surface-2); }
 .run-cards.has-failed .run-failed { grid-column: 2; grid-row: 1; }
 .run-cards.has-failed .card-maint { grid-row: 2; }
 .run-card { padding-top: 12px; padding-bottom: 12px; }
+/* Причина, що вона означає й що робити */
+.advice { display: block; font-weight: 400; color: var(--text); }
+.reasons { display: flex; flex-direction: column; gap: 8px; }
+.server-page .status > div > .reasons { flex-basis: 100%; }
+.tech > summary { min-height: 28px; padding: 4px 0; cursor: pointer; font-size: 13px; font-weight: 400; color: var(--text-muted); }
+.tech li { font-size: 13px; font-weight: 400; color: var(--text-muted); overflow-wrap: anywhere; }
+.group-note { font-size: 13px; font-weight: 400; color: var(--text-muted); }
 .stage-total { margin-top: 8px; font-size: 13px; }
 .stage-more summary { min-height: 28px; padding: 4px 0; cursor: pointer; font-size: 13px; font-weight: 600; }
 .run-card h3 { margin-top: 12px; }
@@ -331,7 +338,7 @@ button.row-more:hover { background: var(--surface-2); }
 
 /* Етапи: рядок 28 px, пояснення в тому самому рядку, «готово» приглушене */
 .stages { margin-top: 6px; }
-.stages li { display: grid; grid-template-columns: minmax(0, 1fr) 94px 40px; gap: 6px; align-items: start; min-height: 28px; padding: 4px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 19px; }
+.stages li { display: grid; grid-template-columns: minmax(0, 1fr) 92px 40px; gap: 6px; align-items: start; min-height: 28px; padding: 4px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 19px; }
 .stage-state { display: flex; gap: 4px; align-items: center; color: var(--text-muted); }
 .stage-time { text-align: right; white-space: nowrap; color: var(--text-muted); }
 .stage-note { color: var(--text-muted); }
@@ -339,7 +346,6 @@ button.row-more:hover { background: var(--surface-2); }
 .stage-warning .stage-name, .stage-warning .stage-state { color: var(--warning-text); font-weight: 700; }
 .stage-error .stage-note, .stage-warning .stage-note { font-weight: 400; color: var(--text); }
 .stages-columns { columns: 2 270px; column-gap: 20px; }
-.stages-columns li { grid-template-columns: minmax(0, 1fr) 88px 36px; gap: 4px; }
 .stages-columns li { break-inside: avoid; }
 
 /* Картка сервера: вкладки ліворуч, контакт і теги завжди збоку */
@@ -350,12 +356,13 @@ button.row-more:hover { background: var(--surface-2); }
 .server-tabs button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; }
 .server-tabs button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
 .tab-mark { display: inline-flex; color: var(--critical-text); }
+.tab-mark.warning { color: var(--warning-text); }
 .tabpanel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tabpanel > .run-cards { margin: 0; }
 .tabpanel .run-cards { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
 .run-card .places { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; }
 .run-card .place { display: block; }
-.stages-columns li { grid-template-columns: minmax(0, 1fr) 76px 34px; gap: 4px; }
+.stages-columns li { grid-template-columns: minmax(0, 1fr) 92px 34px; gap: 4px; }
 .stages-columns .stage-state { font-size: 12px; }
 .status-good > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
 .now { margin-right: 8px; }
@@ -424,7 +431,6 @@ button.row-more:hover { background: var(--surface-2); }
 .state-action { color: var(--critical-text); font-weight: 700; }
 .org-link { align-self: flex-start; }
 
-.server-page .status ul { display: flex; flex-wrap: wrap; column-gap: 28px; }
 /* Період огляду */
 .period-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 16px; margin-top: 4px; }
 .period-bar .since { margin: 0; }
@@ -485,17 +491,19 @@ button.row-more:hover { background: var(--surface-2); }
 .actions-log .num { white-space: nowrap; }
 
 .history .tabs { margin-bottom: 8px; }
-.events li { border-top: 1px solid var(--border); }
-.panel.flush .events li:first-child { border-top: 0; }
-.events summary { display: grid; grid-template-columns: 92px 30px 112px minmax(0, 1fr); gap: 2px 10px; align-items: center; min-height: 44px; padding: 6px 0; cursor: pointer; list-style: none; }
-.events summary::-webkit-details-marker { display: none; }
-.events summary:hover { background: var(--surface-2); }
-.events .panel summary, .panel.flush summary { padding-inline: 16px; }
-.panel.flush summary { grid-template-columns: 92px 30px minmax(0, 260px) 112px minmax(0, 1fr); }
+.events > li { border-top: 1px solid var(--border); }
+.panel.flush .events > li:first-child { border-top: 0; }
+.events > li > details > summary { display: grid; grid-template-columns: 92px 30px 112px minmax(0, 1fr); gap: 2px 10px; align-items: center; min-height: 44px; padding: 6px 0; cursor: pointer; list-style: none; }
+.events > li > details > summary::-webkit-details-marker { display: none; }
+.events > li > details > summary:hover { background: var(--surface-2); }
+.panel.flush .events > li > details > summary { padding-inline: 16px; }
+.panel.flush .events > li > details > summary { grid-template-columns: 92px 30px minmax(0, 260px) 112px minmax(0, 1fr); }
 .event-icon { position: relative; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); color: var(--accent); }
 .event-icon.warning .mark-badge { color: var(--warning-text); }
 .event-server { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .event-kind { font-size: 13px; color: var(--text-muted); }
+.event-runs > li > details > :not(summary) { margin-left: 16px; }
+.event-runs summary { min-height: 28px; padding: 4px 0; }
 .event-body { padding: 4px 16px 12px 46px; font-size: 13px; }
 .more { margin-top: 12px; }
 
@@ -642,11 +650,11 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .row-detail { grid-template-columns: minmax(0, 1fr); }
   .older li { grid-template-columns: minmax(0, 1fr); }
   .row-quiet .row-nights { grid-area: nights; }
-  .events summary, .panel.flush summary { grid-template-columns: 92px 30px minmax(0, 1fr); }
+  .events > li > details > summary, .panel.flush .events > li > details > summary { grid-template-columns: 92px 30px minmax(0, 1fr); }
   .event-kind { grid-column: 3; }
   .event-server { grid-column: 3; grid-row: 1; white-space: normal; }
   .event-message { grid-column: 1 / -1; }
-  .event-body { padding-left: 16px; }
+.event-body { padding-left: 16px; }
   .wall { padding: 16px; }
   .wall-stale { margin: -16px -16px 16px; padding: 10px 16px; font-size: 17px; line-height: 24px; }
   .wall-list li { grid-template-columns: 24px minmax(0, 1fr); gap: 0 10px; }

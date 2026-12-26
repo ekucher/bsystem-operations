@@ -1,47 +1,94 @@
-import { stamp } from '../fmt';
+import { plural, stamp } from '../fmt';
 import { IconArchive, IconCritical, IconFolder, IconList, IconPulse, IconWarning, IconWrench } from '../icons';
-import { detailLabel, formatDetailValue, eventMessage, SUMMARIZED_DETAILS } from '../labels';
-import type { MonitorEvent, Severity } from '../types';
-import StageList from './StageList';
+import { detailLabel, formatDetailValue } from '../labels';
+import type { MonitorEvent } from '../types';
+import { TechDetails } from './Advice';
+import { isBadStage, Stages } from './StageList';
 
 const KIND: Record<MonitorEvent['kind'], [typeof IconList, string]> = {
-  backup: [IconArchive, 'Копія'], baza: [IconFolder, 'BAZA'], maintenance: [IconWrench, 'Обслуговування'], health: [IconPulse, 'Стан'], other: [IconList, 'Інше'],
+  backup: [IconArchive, 'Копія'], baza: [IconFolder, 'Копія BAZA'], maintenance: [IconWrench, 'Обслуговування'], health: [IconPulse, 'Перевірка стану'], other: [IconList, 'Інше'],
 };
-const level = (severity: Severity): 'success' | 'warning' | 'critical' => (severity === 'SUCCESS' ? 'success' : severity === 'WARNING' ? 'warning' : 'critical');
+const RESULT = { success: 'успішно', warning: 'є зауваження', critical: 'збій', skipped: 'не запускалося' };
 
-// Лише відомі поля з простим значенням; решту агентських даних не показуємо.
-const detailRows = (details: Record<string, unknown>): [string, string][] => Object.entries(details).flatMap(([key, value]) => {
-  const label = detailLabel(key);
-  return label && !SUMMARIZED_DETAILS.includes(key) && typeof value !== 'object' ? [[label, formatDetailValue(key, value)] as [string, string]] : [];
-});
+function resultOf({ outcome, severity }: MonitorEvent): keyof typeof RESULT {
+  if (outcome) return outcome === 'ok' ? 'success' : outcome === 'error' ? 'critical' : outcome;
+  return severity === 'SUCCESS' ? 'success' : severity === 'WARNING' ? 'warning' : 'critical';
+}
+const titleOf = (e: MonitorEvent): string => e.title ?? e.message;
+
+// Однакові події одного сервера поспіль — одним рядком, від новішої. Інший
+// результат того самого виду розриває групу. Копії завжди окремо: кожна — своя.
+export function groupEvents(events: MonitorEvent[]): MonitorEvent[][] {
+  const groups: MonitorEvent[][] = [];
+  const latest = new Map<string, MonitorEvent[]>();
+  for (const e of events) {
+    const key = `${e.serverId}:${e.kind}`;
+    const group = latest.get(key);
+    if (group && e.kind !== 'backup' && titleOf(group[0]) === titleOf(e) && resultOf(group[0]) === resultOf(e)) {
+      group.push(e);
+    } else {
+      const own = [e];
+      latest.set(key, own);
+      groups.push(own);
+    }
+  }
+  return groups;
+}
+
+// Лише відомі поля з простим значенням: решту даних сервера не показуємо.
+const techRows = (e: MonitorEvent): string[] => [
+  `Повідомлення сервера: ${e.message}`,
+  ...(e.tech ?? []),
+  ...Object.entries(e.details).flatMap(([key, value]) => {
+    const label = detailLabel(key);
+    return label && typeof value !== 'object' ? [`${label}: ${formatDetailValue(key, value)}`] : [];
+  }),
+];
+
+function EventBody({ event: e }: { event: MonitorEvent }) {
+  return (
+    <>
+      {/* Першу причину вже названо в рядку, причини кроків — у самих кроках. */}
+      {e.reasons.length > 1 && !e.stages?.some(isBadStage) && <ul>{e.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+      {!!e.stages?.length && <Stages stages={e.stages} />}
+      <TechDetails lines={techRows(e)} />
+    </>
+  );
+}
 
 export default function EventList({ events, names }: { events: MonitorEvent[]; names?: Map<string, { name: string; hostname: string }> }) {
   return (
     <ul className="events">
-      {events.map((e) => {
+      {groupEvents(events).map((group) => {
+        const [e] = group;
+        const oldest = group[group.length - 1];
         const [Icon, kind] = KIND[e.kind] ?? KIND.other;
-        const state = level(e.severity);
+        const result = resultOf(e);
         const server = names?.get(e.serverId);
-        const rows = detailRows(e.details);
         return (
-          <li key={e.id}>
+          // Нова подія стає на початок групи: за найстаршою відкрите лишається відкритим.
+          <li key={oldest.id}>
             <details>
               <summary>
                 <span className="num muted">{stamp(e.at)}</span>
-                <span className={`event-icon ${state}`}>
+                <span className={`event-icon ${result}`}>
                   <Icon />
-                  {state !== 'success' && <span className="mark-badge">{state === 'warning' ? <IconWarning /> : <IconCritical />}</span>}
-                  <span className="visually-hidden">{state === 'success' ? 'успішно' : state === 'warning' ? 'попередження' : 'помилка'}</span>
+                  {(result === 'warning' || result === 'critical') && <span className="mark-badge">{result === 'warning' ? <IconWarning /> : <IconCritical />}</span>}
+                  <span className="visually-hidden">{RESULT[result]}</span>
                 </span>
                 {names && <span className="event-server">{server?.name ?? 'сервер'}</span>}
                 <span className="event-kind">{kind}</span>
-                <span className="event-message">{eventMessage(e)}</span>
+                <span className="event-message">
+                  {titleOf(e)}
+                  {group.length > 1 && <span className="muted"> · {plural(group.length, 'раз', 'рази', 'разів')}, {stamp(oldest.at)} – {stamp(e.at)}</span>}
+                </span>
               </summary>
               <div className="event-body">
-                {e.reasons.length > 0 && <ul>{e.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
-                {!!e.stages?.length && <StageList stages={e.stages} />}
-                {rows.length > 0 && <ul>{rows.map(([k, v]) => <li key={k}>{k}: {v}</li>)}</ul>}
-                {!e.reasons.length && !e.stages?.length && !rows.length && <p className="muted">Подробиць немає.</p>}
+                {group.length === 1 ? <EventBody event={e} /> : (
+                  <ul className="event-runs">
+                    {group.map((one) => <li key={one.id}><details><summary className="num">{stamp(one.at)}</summary><EventBody event={one} /></details></li>)}
+                  </ul>
+                )}
                 {names && <a href={`#/server/${e.serverId}`}>Відкрити сервер {server?.hostname}</a>}
               </div>
             </details>

@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react';
 import type { RunStage } from '../types';
 import { IconCritical, IconPending, IconSkipped, IconSuccess, IconWarning } from '../icons';
+import { Advice } from './Advice';
 
 const ICON = { ok: IconSuccess, warning: IconWarning, error: IconCritical, skipped: IconSkipped, unknown: IconPending };
-const STAGE_TEXT: Record<RunStage['status'], string> = { ok: 'готово', warning: 'попередження', error: 'помилка', skipped: 'пропущено', unknown: 'невідомо' };
+const STAGE_TEXT: Record<RunStage['status'], string> = { ok: 'готово', warning: 'увага', error: 'збій', skipped: 'пропущено', unknown: 'невідомо' };
 
+export const isBadStage = (s: RunStage): boolean => s.status === 'error' || s.status === 'warning';
+
+// «10 готово, 2 пропущено»: нулів не пишемо.
 export function stageSummary(stages: RunStage[]): string {
-  const c = { ok: 0, warning: 0, error: 0, skipped: 0, unknown: 0 };
-  for (const s of stages) c[s.status] += 1;
-  return `готово ${c.ok} · попереджень ${c.warning} · пропущено ${c.skipped} · помилок ${c.error}${c.unknown ? ` · невідомо ${c.unknown}` : ''}`;
+  return (['error', 'warning', 'ok', 'skipped', 'unknown'] as const)
+    .map((status) => [stages.filter((s) => s.status === status).length, STAGE_TEXT[status]] as const)
+    .filter(([n]) => n > 0)
+    .map(([n, text]) => `${n} ${text}`)
+    .join(', ');
 }
 
 // Коротші за хвилину показуємо як «<1 хв»; без тривалості — нічого.
@@ -32,19 +38,38 @@ export function usePhone(): boolean {
   return phone;
 }
 
-export default function StageList({ stages, columns }: { stages: RunStage[]; columns?: boolean }) {
+export default function StageList({ stages, columns, brief }: { stages: RunStage[]; columns?: boolean; brief?: boolean }) {
   return (
     <ol className={columns ? 'stages stages-columns' : 'stages'}>
       {stages.map((s, i) => {
         const Icon = ICON[s.status];
         return (
           <li key={`${i}:${s.name}`} className={`stage-${s.status}`}>
-            <span className="stage-name">{s.name}{s.details && <span className="stage-note"> — {s.details}</span>}</span>
+            <span className="stage-name">
+              {s.title ?? s.name}{s.note && <span className="stage-note"> — {s.note}</span>}
+              {!brief && isBadStage(s) && <Advice meaning={s.meaning} action={s.action} />}
+            </span>
             <span className="stage-state"><Icon />{STAGE_TEXT[s.status]}</span>
             <span className="stage-time num">{s.status === 'skipped' ? '' : duration(s.durationMs)}</span>
           </li>
         );
       })}
     </ol>
+  );
+}
+
+// Проблемні кроки видно одразу, решта — під підсумком.
+export function Stages({ stages, columns }: { stages: RunStage[] | null; columns?: boolean }) {
+  if (!stages?.length) return <p className="muted">Подробиць про кроки немає.</p>;
+  const bad = stages.filter(isBadStage);
+  return (
+    <>
+      {bad.length > 0 && <StageList stages={bad} />}
+      <details className="stage-more">
+        <summary>Усі кроки: {stageSummary(stages)}</summary>
+        {/* Пораду вже дано вище. */}
+        <StageList stages={stages} columns={columns} brief />
+      </details>
+    </>
   );
 }

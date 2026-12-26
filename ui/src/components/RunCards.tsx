@@ -1,8 +1,9 @@
 import { age, stamp, year } from '../fmt';
 import { IconArchive, IconClock, IconCloudUp, IconCritical, IconFolder, IconServer, IconSuccess, IconWrench } from '../icons';
-import type { BackupRun, CopyState, MaintenanceRun, RunStage, ServerCard } from '../types';
+import type { BackupRun, CopyState, MaintenanceRun, Run, ServerCard } from '../types';
 import { NIGHT_TEXT } from './NightBar';
-import StageList, { duration, stageSummary, usePhone } from './StageList';
+import { TechDetails } from './Advice';
+import { duration, isBadStage, Stages } from './StageList';
 
 const fullStamp = (iso: string): string => stamp(iso).replace(',', `.${year(iso)},`);
 
@@ -20,8 +21,8 @@ export function Place({ Type, label, at, state, staleHours }: { Type: typeof Ico
           {state === 'off' ? 'вимкнено в налаштуваннях'
             : state === 'failed' ? `цю копію не прийнято${at ? `; востаннє передано ${when}` : ''}`
             : !at ? 'немає даних'
-            : state === 'unknown' ? `стан останнього прогону невідомий; востаннє ${when}`
-            : state === 'warning' ? `${when}, з попередженням` : when}
+            : state === 'unknown' ? `результат останнього запуску невідомий; востаннє ${when}`
+            : state === 'warning' ? `${when}, є зауваження` : when}
         </span>
       </span>
     </li>
@@ -43,42 +44,25 @@ export function Places({ card, ofLastCopy = false }: { card: ServerCard; ofLastC
   );
 }
 
-// На телефоні етапи прогону без відхилень згорнуто під підсумком; на ширшому екрані видно всі.
-function Stages({ stages, columns }: { stages: RunStage[] | null; columns?: boolean }) {
-  const phone = usePhone();
-  if (!stages) return <p className="muted">Подробиць етапів уже немає.</p>;
-  if (phone) {
-    const bad = stages.filter((s) => s.status === 'error' || s.status === 'warning');
-    return (
-      <>
-        {bad.length > 0 && <StageList stages={bad} />}
-        <details className="stage-more">
-          <summary>Усі етапи: {stageSummary(stages)}</summary>
-          <StageList stages={stages} />
-        </details>
-      </>
-    );
-  }
-  return <><p className="muted stage-total">{stageSummary(stages)}</p><StageList stages={stages} columns={columns} /></>;
+// Причини словами, якщо їх не видно з кроків; далі кроки й подробиці.
+function RunBody({ run, id, columns }: { run: Run; id?: string | null; columns?: boolean }) {
+  return (
+    <>
+      {!run.stages?.some(isBadStage) && run.reasons.length > 0 && <ul>{run.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+      <Stages stages={run.stages} columns={columns} />
+      <TechDetails lines={[...(id ? [<>ID копії: <span className="num">{id}</span></>] : []), ...(run.tech ?? [])]} />
+    </>
+  );
 }
 
 const parts = (run: BackupRun): string => (run.enabled === null ? 'кількість частин невідома' : `частин ${run.published ?? '?'} з ${run.enabled}`);
 const took = (ms: number | null, word: string): string => (ms === null ? '' : ` · ${word} ${duration(ms)}`);
 
 function FailedCard({ run }: { run: BackupRun }) {
-  const stages = run.stages ?? [];
-  const bad = stages.filter((s) => s.status === 'error' || s.status === 'warning');
   return (
     <section className="panel run-card run-failed" aria-labelledby="card-failed">
       <h2 id="card-failed"><IconCritical /> Останній запуск: {stamp(run.finishedAt)}, {NIGHT_TEXT[run.outcome]}</h2>
-      {run.reasons.length > 0 && <ul>{run.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
-      {bad.length > 0 && <StageList stages={bad} />}
-      {stages.length > 0 && (
-        <details className="stage-more">
-          <summary>Усі етапи ({stages.length}): {stageSummary(stages)}</summary>
-          <StageList stages={stages} />
-        </details>
-      )}
+      <RunBody run={run} id={run.generationId} />
     </section>
   );
 }
@@ -91,16 +75,16 @@ function BackupCard({ card }: { card: ServerCard }) {
       {!run ? <p>Повної копії в даних монітора немає.</p> : (
         <>
           <p className="run-when"><strong className="num">{fullStamp(run.finishedAt)}</strong> <span className="muted">{age(run.finishedAt)} тому{took(run.durationMs, 'тривала')}</span></p>
-          <p className="muted">ID <span className="num">{run.generationId ?? 'невідомий'}</span> · {parts(run)}{run.outcome !== 'ok' && ` · ${NIGHT_TEXT[run.outcome]}`}</p>
+          <p className="muted">{parts(run)}{run.outcome !== 'ok' && ` · ${NIGHT_TEXT[run.outcome]}`}</p>
           <Places card={card} ofLastCopy />
-          <Stages stages={run.stages} columns />
+          <RunBody run={run} id={run.generationId} columns />
         </>
       )}
     </section>
   );
 }
 
-const RESULT: Record<MaintenanceRun['outcome'], string> = { ok: 'готово', warning: 'з попередженням', error: 'з помилкою' };
+const RESULT: Record<MaintenanceRun['outcome'], string> = { ok: 'готово', warning: 'виконано, є зауваження', error: 'збій' };
 
 function MaintenanceCard({ run, ok }: { run: MaintenanceRun | null; ok: MaintenanceRun | null }) {
   const at = run && (run.startedAt ?? run.finishedAt);
@@ -111,8 +95,7 @@ function MaintenanceCard({ run, ok }: { run: MaintenanceRun | null; ok: Maintena
         <>
           <p className="run-when"><strong className="num">{fullStamp(at!)}</strong> <span className="muted">{age(at!)} тому{took(run.durationMs, 'тривало')}</span></p>
           <p className={`run-result result-${run.outcome}`}>Результат: {RESULT[run.outcome]}{run.outcome === 'error' && <span className="last-ok"> · {ok ? `Останнє успішне: ${stamp(ok.finishedAt)} · ${age(ok.finishedAt)} тому` : 'Успішного обслуговування в історії немає.'}</span>}</p>
-          {run.reasons.length > 0 && <ul>{run.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
-          <Stages stages={run.stages} />
+          <RunBody run={run} />
         </>
       )}
     </section>

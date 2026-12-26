@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { allReasons, rerunFailed, shownReasons } from '../fleet';
 import { nightAwaited, nightOf } from '../fmt';
-import { eventMessage } from '../labels';
 import { noneText, offText } from '../progress';
 import { card, fleetNights, overview, server } from '../testData';
 import type { AttentionReason, MonitorServer, NightCell, Overview, ServerCard } from '../types';
@@ -119,19 +118,6 @@ describe('тексти для оператора', () => {
     const first = warn('backup:first', 'Чекаємо першої резервної копії');
     expect(shownReasons(stale([crit('backup:failed:x', 'впала'), first])).map((a) => a.text)).toEqual(['впала', 'Жодної повної копії ще не було']);
     expect(shownReasons(stale([first]))[0].text).toBe(first.text);
-  });
-
-  it('ключ, що ще не забрано, — без слова «агент»', () => {
-    const [a] = shownReasons(stale([warn('key:waiting', 'Чекаємо, поки агент забере ключ (до 27.12, 09:00)', '2026-12-27T07:00:00.000Z')]));
-    expect(a.text).toBe('Сервер ще не отримав новий ключ. Він забере його сам до 27.12, 09:00, робити нічого не треба');
-  });
-
-  it('збій SFTP у подіях названо з reasons, а не кодом', () => {
-    const message = 'Generation 20261225_230000: COMPLETE, прогін З ПОМИЛКАМИ (опубліковано 2 з 2, код завершення 50)';
-    expect(eventMessage({ message, severity: 'ERROR', reasons: ['SFTP: резервні копії: немає з’єднання', 'друга'] }))
-      .toBe('Копія 20261225_230000: повна, прогін З ПОМИЛКАМИ (опубліковано 2 з 2). SFTP: резервні копії: немає з’єднання (і ще 1)');
-    expect(eventMessage({ message, severity: 'ERROR', reasons: [] })).toContain('Не вдалося передати копії на SFTP');
-    expect(eventMessage({ message: 'Збій (код завершення 77)', severity: 'ERROR', reasons: [] })).toBe('Збій (код завершення 77)');
   });
 
   it('«не очікується» пояснено', () => {

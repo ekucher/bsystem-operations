@@ -161,7 +161,21 @@ export interface AttentionReason {
   key: string;
   level: 'critical' | 'warning';
   text: string;
+  meaning?: string;
+  action?: string;
+  // Лише для «Подробиці для техпідтримки».
+  tech?: string;
   at: string | null;
+}
+
+// Остання перевірка стану; null у числах — невідомо.
+export interface HealthSummary {
+  at: string;
+  outcome: RunOutcome;
+  passed: number;
+  total: number;
+  logWarnings: number | null;
+  usualLogWarnings: number | null;
 }
 
 export interface Acknowledgement {
@@ -204,6 +218,7 @@ export interface MonitorServer extends ServerSummary {
   contact: Contact | null;
   // Відсутнє, доки API його не дає.
   maintenance?: { outcome: RunOutcome; startedAt: string | null; finishedAt: string; durationMs: number | null } | null;
+  lastHealth?: HealthSummary | null;
   tags: Tag[];
 }
 
@@ -258,10 +273,15 @@ export interface FleetNights {
 }
 
 export interface RunStage {
+  // name і details — слова Toolkit, решта — для оператора.
   name: string;
   status: 'ok' | 'warning' | 'error' | 'skipped' | 'unknown';
   details: string | null;
   durationMs: number | null;
+  title?: string;
+  note?: string;
+  meaning?: string;
+  action?: string;
 }
 
 export interface Run {
@@ -269,6 +289,7 @@ export interface Run {
   finishedAt: string;
   durationMs: number | null;
   reasons: string[];
+  tech?: string[];
   stages: RunStage[] | null;
 }
 
@@ -333,8 +354,11 @@ export interface MonitorEvent {
   kind: 'backup' | 'baza' | 'maintenance' | 'health' | 'other';
   category: string;
   severity: Severity;
+  title?: string;
+  outcome?: RunOutcome | 'skipped';
   message: string;
   reasons: string[];
+  tech?: string[];
   stages: RunStage[] | null;
   details: Record<string, unknown>;
 }

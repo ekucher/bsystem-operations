@@ -36,13 +36,13 @@ export default function UpgradePage() {
       <h1>Оновлення версій</h1>
       <div className="filters">
         <label className="select">
-          <span>Версія-ціль</span>
+          <span>Оновлюємо до версії</span>
           <select value={version ?? ''} onChange={(e) => setTarget(e.target.value)}>{versions.map((v) => <option key={v}>{v}</option>)}</select>
         </label>
         <TagFilterMenu />
       </div>
       <TagSelection outside={outside} />
-      <p className="muted">Перевірено зв’язок і свіжу копію. Екран нічого не запускає.</p>
+      <p className="muted">Перевірено зв’язок і свіжу копію. Оновлення запускають на сервері, не тут.</p>
       <div className="columns">
         {columns.map((c) => (
           <section key={c.key} className={`panel column column-${c.key}`} aria-labelledby={`col-${c.key}`}>

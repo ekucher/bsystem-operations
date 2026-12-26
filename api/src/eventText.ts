@@ -9,7 +9,9 @@ interface Words {
   action?: string;
 }
 
-const ASK_ADMIN = 'Натисніть „Скопіювати опис проблеми“ і передайте адміністраторові BRAVO.';
+// Після двокрапки — askAdmin, окремим реченням — ASK_ADMIN.
+const askAdmin = 'натисніть „Скопіювати опис проблеми“ і передайте адміністраторові BRAVO.';
+const ASK_ADMIN = `Н${askAdmin.slice(1)}`;
 const SERVER_LOG = 'Перегляньте журнал на сервері.';
 export const CHECK_SFTP = 'Перевірте інтернет і доступ до SFTP.';
 export const CHECK_SMB = 'Перевірте, чи папка доступна й чи є в ній місце.';
@@ -29,7 +31,7 @@ const EXIT_CODES = new Map<number, Words>([
   [35, { text: 'Встановлено старішу версію BRAVO, запуск заблоковано', action: `Терміново! ${ASK_ADMIN}` }],
   [36, { text: 'Бракує прав адміністратора', action: 'Запустіть від імені адміністратора.' }],
   [37, { text: 'BRAVO не може писати у свої каталоги', action: 'Перевірте диск і місце на ньому.' }],
-  [40, { text: 'Копію на сервері не створено', action: `Перевірте місце на диску. Якщо його досить: ${ASK_ADMIN}` }],
+  [40, { text: 'Копію на сервері не створено', action: `Перевірте місце на диску. Якщо його досить: ${askAdmin}` }],
   [41, { text: 'Копія не пройшла перевірку', meaning: 'Покладатися на неї не можна.', action: `Старих копій не видаляйте. ${ASK_ADMIN}` }],
   [42, { text: 'Контрольну суму копії не створено або вона не збіглася', action: `Старих копій не видаляйте. ${ASK_ADMIN}` }],
   [43, { text: 'Не вдалося відновити дані', action: `Терміново! Повторно не запускайте, копій не видаляйте. ${ASK_ADMIN}` }],
@@ -128,7 +130,7 @@ const STEPS = new Map<string, Step>([
   ['Автоматичне вимкнення сервера', { title: 'Вимкнення сервера', text: 'Сервер не вимкнувся', action: 'Вимкніть вручну, якщо треба.' }],
   // Перевірка стану
   ['Керовані служби', { title: 'Служби BRAVO', text: 'Служба BRAVO не працює', action: 'Відкрийте вкладку „Служби BRAVO“.' }],
-  ['Локальні резервні копії', { title: 'Копії на сервері', text: 'На сервері бракує свіжої або справної копії', action: `Сьогодні ж: ${ASK_ADMIN}` }],
+  ['Локальні резервні копії', { title: 'Копії на сервері', text: 'На сервері бракує свіжої або справної копії', action: `Сьогодні ж: ${askAdmin}` }],
   ['Відновлюваність (restore drill)', { title: 'Пробне відновлення', text: 'Пробне відновлення не вдалося або давно не було', action: ASK_ADMIN }],
   ['NAS/SMB', NETWORK_COPY],
   ['Сповіщення', MESSAGES],
@@ -150,12 +152,12 @@ function rangeStep(details: string): Step {
   const title = 'Запас номерів записів';
   // Решта випадків: файла з діапазонами немає або його не прочитати.
   return /перевищено поріг/i.test(details)
-    ? { title, text: 'Вільні номери записів закінчуються', action: `Цього тижня: ${ASK_ADMIN}`, warns: true }
+    ? { title, text: 'Вільні номери записів закінчуються', action: `Цього тижня: ${askAdmin}`, warns: true }
     : {
         title,
         text: 'Запас номерів записів не перевірено',
         meaning: 'BRAVO не дала файла для перевірки.',
-        action: `Якщо повториться завтра: ${ASK_ADMIN}`,
+        action: `Якщо повториться завтра: ${askAdmin}`,
         warns: true,
       };
 }
@@ -196,7 +198,7 @@ function stepOf(name: string, details: string | null): Step | null {
       title: `Резервна копія ${what}`,
       text: `Резервну копію ${what} не створено`,
       meaning: 'Цієї частини в новій копії немає.',
-      action: `Перевірте місце на диску. Якщо його досить: ${ASK_ADMIN}`,
+      action: `Перевірте місце на диску. Якщо його досить: ${askAdmin}`,
     };
   }
   const local = /^Локальна синхронізація BAZA_(APP|WWW)$|^BAZA_(APP|WWW) \(локальна копія\)$/.exec(name);
@@ -416,7 +418,7 @@ function generalCause(loose: LoosePayload): ProblemCause {
     code: cause.code,
     text: `Не перевірено: ${lowerFirst(stepOf(skipped.name, skipped.details)?.title ?? humanTerms(skipped.name))}`,
     ...(skipped.details && { meaning: `Причина: ${humanTerms(skipped.details)}.` }),
-    action: `Нічого не робіть: BRAVO перевірить наступного разу. Якщо повториться завтра: ${ASK_ADMIN}`,
+    action: `Нічого не робіть: BRAVO перевірить наступного разу. Якщо повториться завтра: ${askAdmin}`,
     tech: `${cause.tech}; ${stageTech(skipped)}`,
   };
 }
@@ -494,6 +496,16 @@ export function problemCauses(payload: unknown): ProblemCause[] {
 }
 
 export const describeProblems = (payload: unknown): string[] => [...new Set(problemCauses(payload).map((cause) => cause.text))];
+
+// Те саме словами Toolkit: шляхи, коди, назви кроків зі збоєм або зауваженням.
+export function techLines(payload: unknown): string[] {
+  const stages = rawStages(toLoosePayload(payload).details) ?? [];
+  const lines = [
+    ...problemCauses(payload).map(({ tech }) => tech ?? ''),
+    ...stages.filter(({ status }) => status === 'error' || status === 'warning').map(stageTech),
+  ];
+  return [...new Set(lines.filter(Boolean))];
+}
 
 export interface HealthCount {
   passed: number;
