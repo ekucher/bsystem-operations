@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Passport } from '../types';
 import PassportPanels from './PassportPanels';
 
@@ -8,6 +8,7 @@ const GB = 1024 ** 3;
 const row = (name: string) => screen.getByText(name, { selector: 'dt' }).nextElementSibling as HTMLElement;
 const passport = (patch: Partial<Passport> = {}): Passport => ({ receivedAt: '2026-12-26T21:00:00.000Z', windowsSupportEnd: null, ...patch });
 
+beforeEach(() => vi.useFakeTimers({ now: Date.parse('2026-12-26T22:00:00Z'), toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
 describe('відомості про сервер', () => {
@@ -39,10 +40,11 @@ describe('відомості про сервер', () => {
   });
 
   it('строк підтримки: минув, скоро, далеко, невідомий', () => {
-    vi.useFakeTimers({ now: Date.parse('2026-12-26T12:00:00Z') });
     const { rerender } = render(<PassportPanels passport={passport({ windowsSupportEnd: '2023-10-10' })} />);
     expect(row('Підтримка Microsoft')).toHaveTextContent('закінчилася 10.10.2023');
     expect(row('Підтримка Microsoft')).toHaveClass('bad');
+    rerender(<PassportPanels passport={passport({ windowsSupportEnd: '2026-12-26' })} />);
+    expect(row('Підтримка Microsoft')).toHaveTextContent('до 26.12.2026');
     rerender(<PassportPanels passport={passport({ windowsSupportEnd: '2027-01-12' })} />);
     expect(row('Підтримка Microsoft')).toHaveClass('warn');
     rerender(<PassportPanels passport={passport({ windowsSupportEnd: '2031-10-14' })} />);
@@ -61,6 +63,22 @@ describe('відомості про сервер', () => {
     expect(row('Раптові вимкнення')).toHaveClass('warn');
     expect(row('Помилки дисків')).toHaveTextContent('не було');
     expect(screen.queryByText('Сині екрани')).not.toBeInTheDocument();
+  });
+
+  it('застарілі відомості не видають за свіжі', () => {
+    const { rerender } = render(<PassportPanels passport={passport({ receivedAt: '2026-11-20T10:00:00.000Z' })} />);
+    expect(screen.getByRole('note')).toHaveTextContent('застарілі: вони на 20.11.2026');
+    expect(screen.queryByText(/оновлюються кілька разів/)).not.toBeInTheDocument();
+    rerender(<PassportPanels passport={passport()} />);
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('без даних — без порожніх карток; мало вільної пам’яті не тривога', () => {
+    const { rerender } = render(<PassportPanels passport={passport({ hardware: {}, events30d: {} })} />);
+    expect(screen.queryByRole('heading', { name: 'Обладнання' })).not.toBeInTheDocument();
+    expect(screen.queryByText('За 30 діб')).not.toBeInTheDocument();
+    rerender(<PassportPanels passport={passport({ hardware: { memoryTotalBytes: 100 * GB, memoryFreeBytes: 2 * GB } })} />);
+    expect(screen.getByText('вільно 2 ГБ з 100 ГБ (2 %)').closest('.meter')).not.toHaveClass('meter-warning');
   });
 
   it('адресу можна скопіювати', async () => {

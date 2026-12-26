@@ -44,6 +44,8 @@ export function useUserSettings(): { settings: UserSettings; adopt: (user: AuthU
   // Те саме після втрати сеансу: чекає, доки ця людина ввійде знову.
   const left = useRef<{ username: string; patch: UserSettings }>({ username: '', patch: {} });
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // Номер входу: відмова запиту з минулого сеансу новіших налаштувань не чіпає.
+  const visit = useRef(0);
 
   const show = (username: string, next: UserSettings) => {
     current.current = { username, settings: next };
@@ -52,6 +54,7 @@ export function useUserSettings(): { settings: UserSettings; adopt: (user: AuthU
 
   const save: SaveSettings = (patch) => {
     const { username } = current.current;
+    const started = visit.current;
     const next = merge(current.current.settings, patch);
     show(username, next);
     // На вході облікового запису ще немає: діє лише тут.
@@ -60,7 +63,7 @@ export function useUserSettings(): { settings: UserSettings; adopt: (user: AuthU
     unsaved.current = { ...unsaved.current, ...patch };
     // По черзі: пізніша зміна не має прийти на сервер раніше.
     const result = queue.current.then(async () => {
-      if (current.current.username !== username) return null;
+      if (current.current.username !== username || visit.current !== started) return null;
       const sent = unsaved.current;
       if (Object.keys(sent).length === 0) return null;
       unsaved.current = {};
@@ -69,6 +72,7 @@ export function useUserSettings(): { settings: UserSettings; adopt: (user: AuthU
         return null;
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) return 'У цьому браузері ввійшов інший користувач. Оновіть сторінку.';
+        if (visit.current !== started) return null;
         if (current.current.username === username) unsaved.current = { ...sent, ...unsaved.current };
         else if (left.current.username === username) left.current.patch = { ...sent, ...left.current.patch };
         return 'Монітор не зберіг налаштування. Вони діють, доки сторінку відкрито.';
@@ -86,6 +90,7 @@ export function useUserSettings(): { settings: UserSettings; adopt: (user: AuthU
     }
     // Запит попереднього користувача, що завис, нових не затримує.
     queue.current = Promise.resolve();
+    visit.current += 1;
     unsaved.current = {};
     show(user.username, user.settings ?? {});
     remember(user.username, user.settings ?? {});

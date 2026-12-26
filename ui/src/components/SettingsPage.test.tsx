@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -171,12 +171,13 @@ describe('налаштування', () => {
     }
   });
 
-  it('запит, що завис до виходу, не затримує змін після входу', async () => {
+  it('запит, що завис до виходу, не затримує змін після входу й пізньою відмовою їх не скасовує', async () => {
     const answer = vi.mocked(fetch).getMockImplementation()!;
     let hang = true;
+    let fail = () => {};
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith('/auth/me/settings') && hang) { hang = false; return new Promise<Response>(() => {}); }
+      if (url.endsWith('/auth/me/settings') && hang) { hang = false; return new Promise<Response>((_, reject) => { fail = () => reject(new Error('timeout')); }); }
       if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 });
       if (url.endsWith('/auth/login')) return json({ username: 'viewer', role: 'viewer', settings: saved });
       return answer(input, init);
@@ -193,6 +194,9 @@ describe('налаштування', () => {
     await user.click(await screen.findByRole('radio', { name: 'Пісок' }));
     expect(await screen.findByText('Збережено')).toBeInTheDocument();
     expect(saved).toEqual({ palette: 'sand' });
+    await act(async () => fail());
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Розмір шрифту' }), 'Дрібний');
+    await waitFor(() => expect(saved).toEqual({ palette: 'sand', fontSize: 'small' }));
   });
 
   it('зміна з іншої вкладки: свого користувача — підхоплюється, чужого — ні', async () => {

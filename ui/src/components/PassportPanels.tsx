@@ -22,7 +22,8 @@ const SOON_DAYS = 180;
 function support(end: string | null): MaybeRow {
   if (!end) return undefined;
   const until = Date.parse(end);
-  if (until < Date.now()) return ['Підтримка Microsoft', `закінчилася ${date(until)}: оновлень безпеки немає`, 'bad'];
+  // Останній день підтримки ще діє.
+  if (until + DAY < Date.now()) return ['Підтримка Microsoft', `закінчилася ${date(until)}: оновлень безпеки немає`, 'bad'];
   return ['Підтримка Microsoft', `до ${date(until)}`, until - Date.now() < SOON_DAYS * DAY ? 'warn' : undefined];
 }
 
@@ -30,9 +31,10 @@ const ROLE = { system: 'Windows', data: 'дані BRAVO', copies: 'резерв�
 const HEALTH = { healthy: 'справний', warning: 'є попередження', unhealthy: 'несправний' };
 const LOW_PERCENT = 10;
 
-function Meter({ label, total, free, note }: { label: ReactNode; total: number; free: number; note?: string }) {
+// Мало вільної пам'яті — звичайна річ для сервера бази, тож попереджає лише диск.
+function Meter({ label, total, free, note, warn = false }: { label: ReactNode; total: number; free: number; note?: string; warn?: boolean }) {
   const left = (free / total) * 100;
-  const low = left < LOW_PERCENT;
+  const low = warn && left < LOW_PERCENT;
   return (
     <div className={low ? 'meter meter-warning' : 'meter'}>
       <strong>{label}</strong>
@@ -74,8 +76,11 @@ export default function PassportPanels({ passport }: { passport: Passport | null
   const event = (name: string, count: number | undefined): MaybeRow => count !== undefined && [name, count === 0 ? 'не було' : count, count > 0 ? 'warn' : undefined];
   const { memoryTotalBytes: memory, memoryFreeBytes: memoryFree } = hardware;
   const offset = passport.utcOffsetMinutes;
+  const stale = Date.now() - Date.parse(passport.receivedAt) > DAY;
+  const failures = [event('Раптові вимкнення', events?.unexpectedShutdowns), event('Сині екрани', events?.blueScreens), event('Помилки дисків', events?.diskErrors)].filter(Boolean);
   return (
     <>
+      {stale && <p className="panel stale" role="note"><IconWarning /> Відомості нижче застарілі: вони на {date(passport.receivedAt)}. Відтоді сервер нових не надсилав.</p>}
       <section className="panel">
         <h2><IconWindow /> Windows</h2>
         <Rows rows={[
@@ -90,9 +95,9 @@ export default function PassportPanels({ passport }: { passport: Passport | null
           offset !== undefined && ['Часовий пояс', `UTC${offset < 0 ? '−' : '+'}${Math.floor(Math.abs(offset) / 60)}${offset % 60 ? `:${String(Math.abs(offset) % 60).padStart(2, '0')}` : ''}`],
           passport.domainJoined !== undefined && ['Домен', passport.domainJoined ? 'у домені' : 'не в домені'],
         ]} />
-        <p className="muted">Відомості на {stamp(passport.receivedAt)}, оновлюються кілька разів на добу.</p>
+        {!stale && <p className="muted">Відомості на {stamp(passport.receivedAt)}, оновлюються кілька разів на добу.</p>}
       </section>
-      <section className="panel">
+      {passport.hardware && Object.keys(passport.hardware).length > 0 && <section className="panel">
         <h2><IconChip /> Обладнання</h2>
         <Rows rows={[
           hardware.virtual !== undefined && ['Машина', hardware.virtual ? 'віртуальна' : 'фізична'],
@@ -102,14 +107,14 @@ export default function PassportPanels({ passport }: { passport: Passport | null
           memory !== undefined && memoryFree === undefined && ['Пам’ять', size(memory)],
         ]} />
         {!!memory && memoryFree !== undefined && memoryFree <= memory && <Meter label="Пам’ять" total={memory} free={memoryFree} />}
-      </section>
+      </section>}
       {!!passport.volumes?.length && (
         <section className="panel volumes">
           <h2><IconDisk /> Місце на дисках</h2>
-          {passport.volumes.map((v) => <Meter key={v.name} label={v.name} total={v.totalBytes} free={v.freeBytes} note={v.roles?.map((role) => ROLE[role]).join(', ')} />)}
+          {passport.volumes.map((v) => <Meter key={v.name} warn label={v.name} total={v.totalBytes} free={v.freeBytes} note={v.roles?.map((role) => ROLE[role]).join(', ')} />)}
         </section>
       )}
-      {(!!passport.disks?.length || passport.smartPredictFailure || events) && (
+      {(!!passport.disks?.length || passport.smartPredictFailure || failures.length > 0) && (
         <section className="panel">
           <h2><IconDisk /> Стан дисків і збої Windows</h2>
           {passport.smartPredictFailure && <p className="error"><IconCritical /> Один із дисків попереджає про близький вихід із ладу. Перевірте диски й підготуйте заміну.</p>}
@@ -127,10 +132,10 @@ export default function PassportPanels({ passport }: { passport: Passport | null
               })}
             </ul>
           )}
-          {events && (
+          {failures.length > 0 && (
             <>
               <h3>За 30 діб</h3>
-              <Rows rows={[event('Раптові вимкнення', events.unexpectedShutdowns), event('Сині екрани', events.blueScreens), event('Помилки дисків', events.diskErrors)]} />
+              <Rows rows={failures} />
             </>
           )}
         </section>

@@ -54,12 +54,15 @@ export function windowsSupportEnd(os: { build?: string; server?: boolean; editio
     return SERVER[build] ?? null;
   }
   const dates = CLIENT[build];
-  // Без редакції дата могла б бути хибною, а в IoT вона інша.
-  if (!dates || !os.edition || /^IoT/i.test(os.edition)) {
+  // Для невідомої редакції, пробної та IoT дата могла б бути хибною.
+  if (!dates || !os.edition || /Eval$/i.test(os.edition)) {
     return null;
   }
   if (/^EnterpriseS/i.test(os.edition)) {
     return dates[2] ?? null;
   }
-  return /^(Enterprise|Education)/i.test(os.edition) ? dates[1] : dates[0];
+  if (/^(Enterprise|Education)/i.test(os.edition)) {
+    return dates[1];
+  }
+  return /^(Core|Professional)/i.test(os.edition) ? dates[0] : null;
 }

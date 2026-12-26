@@ -457,6 +457,7 @@ button.row-more:hover { background: var(--surface-2); }
 /* Картки різної висоти: колонки без порожніх місць. */
 .about { columns: calc(400px * var(--fs)); column-gap: 12px; }
 .about > .panel { break-inside: avoid; margin: 0 0 12px; }
+.about > .stale { column-span: all; display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--warning-text); font-weight: 600; }
 .volumes .meter { grid-template-columns: 32px minmax(60px, 1fr); }
 .facts dd .icon, .disks .icon { margin-right: 6px; }
 .facts .warn, .disks .warn { color: var(--warning-text); font-weight: 600; }
