@@ -145,6 +145,56 @@ describe('налаштування', () => {
     expect(await screen.findByText(/ввійшов інший користувач/)).toBeInTheDocument();
   });
 
+  it('сеанс закінчився під час збереження: після входу тієї самої людини зміна йде на сервер, іншої — ні', async () => {
+    for (const [name, expected] of [['viewer', { palette: 'ocean' }], ['інший', {}]] as const) {
+      saved = {};
+      refuse = 0;
+      let who = 'viewer';
+      const answer = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (!String(input).endsWith('/auth/login')) return answer(input, init);
+        refuse = 0;
+        who = name;
+        return json({ username: who, role: 'viewer', settings: saved });
+      });
+      const user = userEvent.setup();
+      const page = render(<App />);
+      refuse = 401;
+      await user.click(await screen.findByRole('radio', { name: 'Океан' }));
+      await user.type(await screen.findByLabelText('Ім’я'), name);
+      await user.type(screen.getByLabelText('Пароль'), 'test-password');
+      await user.click(screen.getByRole('button', { name: 'Увійти' }));
+      expect(await screen.findByRole('radio', { name: name === 'viewer' ? 'Океан' : 'Смарагд' })).toBeChecked();
+      expect(saved).toEqual(expected);
+      page.unmount();
+      vi.mocked(fetch).mockImplementation(answer);
+    }
+  });
+
+  it('запит, що завис до виходу, не затримує змін після входу', async () => {
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let hang = true;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me/settings') && hang) { hang = false; return new Promise<Response>(() => {}); }
+      if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 });
+      if (url.endsWith('/auth/login')) return json({ username: 'viewer', role: 'viewer', settings: saved });
+      return answer(input, init);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('radio', { name: 'Океан' }));
+    await user.click(screen.getByRole('button', { name: 'Вийти' }));
+    await user.type(await screen.findByLabelText('Ім’я'), 'viewer');
+    await user.type(screen.getByLabelText('Пароль'), 'test-password');
+    await user.click(screen.getByRole('button', { name: 'Увійти' }));
+    await screen.findByRole('button', { name: 'Вийти' });
+    act(() => { window.location.hash = '#/settings'; });
+    await user.click(await screen.findByRole('radio', { name: 'Пісок' }));
+    expect(await screen.findByText('Збережено')).toBeInTheDocument();
+    expect(saved).toEqual({ palette: 'sand' });
+  });
+
   it('зміна з іншої вкладки: свого користувача — підхоплюється, чужого — ні', async () => {
     render(<App />);
     await screen.findByRole('heading', { level: 1, name: 'Налаштування' });

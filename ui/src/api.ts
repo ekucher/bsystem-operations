@@ -76,7 +76,7 @@ export function me(): Promise<AuthUser> {
 }
 
 export function saveSettings(username: string, settings: Record<string, unknown>): Promise<void> {
-  return request('/api/v1/auth/me/settings', { method: 'PATCH', body: JSON.stringify({ username, settings }) });
+  return request('/api/v1/auth/me/settings', { method: 'PATCH', body: JSON.stringify({ username, settings }), signal: AbortSignal.timeout(SERVERS_TIMEOUT_MS) });
 }
 
 export const SERVERS_TIMEOUT_MS = 20_000;

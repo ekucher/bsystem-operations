@@ -41,17 +41,13 @@ export function useUserSettings(): { settings: UserSettings; adopt: (user: AuthU
   const current = useRef({ username: '', settings });
   // Чого сервер ще не зберіг: піде разом із наступною зміною.
   const unsaved = useRef<UserSettings>({});
+  // Те саме після втрати сеансу: чекає, доки ця людина ввійде знову.
+  const left = useRef<{ username: string; patch: UserSettings }>({ username: '', patch: {} });
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   const show = (username: string, next: UserSettings) => {
     current.current = { username, settings: next };
     setSettings(next);
-  };
-
-  const adopt = (user: AuthUser | null) => {
-    unsaved.current = {};
-    show(user?.username ?? '', user ? (user.settings ?? {}) : current.current.settings);
-    if (user) remember(user.username, user.settings ?? {});
   };
 
   const save: SaveSettings = (patch) => {
@@ -74,11 +70,28 @@ export function useUserSettings(): { settings: UserSettings; adopt: (user: AuthU
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) return 'У цьому браузері ввійшов інший користувач. Оновіть сторінку.';
         if (current.current.username === username) unsaved.current = { ...sent, ...unsaved.current };
+        else if (left.current.username === username) left.current.patch = { ...sent, ...left.current.patch };
         return 'Монітор не зберіг налаштування. Вони діють, доки сторінку відкрито.';
       }
     });
     queue.current = result;
     return result;
+  };
+
+  const adopt = (user: AuthUser | null) => {
+    if (!user) {
+      if (current.current.username) left.current = { username: current.current.username, patch: unsaved.current };
+      show('', current.current.settings);
+      return;
+    }
+    // Запит попереднього користувача, що завис, нових не затримує.
+    queue.current = Promise.resolve();
+    unsaved.current = {};
+    show(user.username, user.settings ?? {});
+    remember(user.username, user.settings ?? {});
+    const { username, patch } = left.current;
+    left.current = { username: '', patch: {} };
+    if (username === user.username && Object.keys(patch).length > 0) void save(patch);
   };
 
   useEffect(() => {
