@@ -204,6 +204,17 @@ describe('рядок події', () => {
     expect(eventTitle('baza', 'ok', { message: 'm', details: { syncBaza: true } })).toBe('Синхронізацію BAZA виконано');
   });
 
+  it('завеликий файл бази названо; без пояснення від старої версії — загальний текст', () => {
+    const cause = (details?: string) => failure('Перевірка розмірів .md', details, 'FAIL');
+    const one = cause('DB\\KZPpat.md: 1,64 ГБ; межа: 1,50 ГБ');
+    expect(one).toMatchObject({ text: 'Файл бази завеликий: KZPpat.md — 1,64 ГБ', meaning: 'Дозволена межа — 1,50 ГБ.' });
+    expect(cause('A.md: 3,00 ГБ; B.md: 2,00 ГБ; C.md: 1,90 ГБ; ще файлів: 2; межа: 1,50 ГБ').text)
+      .toBe('Завеликі файли бази: A.md — 3,00 ГБ, B.md — 2,00 ГБ, C.md — 1,90 ГБ і ще 2');
+    for (const unknown of [undefined, 'щось інше', 'межа: 1,50 ГБ']) expect(cause(unknown).text).toBe('Файл бази завеликий');
+    // «Взяти в роботу» тримається на коді: від файлу й розміру він не залежить.
+    expect(one.code).toBe(cause().code);
+  });
+
   it('збої називають причину', () => {
     expect(eventTitle('maintenance', 'error', { message: 'Обслуговування завершено: ERROR', details: { stages: [stage('Перевірка розмірів .md', 'FAIL'), stage('Зупинка служб', 'FAIL')] } }))
       .toBe('Файл бази завеликий (і ще 1)');

@@ -112,16 +112,6 @@ const STEPS = new Map<string, Step>([
   ['Створення необхідних директорій', { title: 'Каталоги BRAVO', text: 'Каталог BRAVO не створено', action: 'Перевірте права й диск.' }],
   ['Міграція старих журналів', { title: 'Перенесення старих журналів', text: 'Частину старих журналів не перенесено', action: NOT_URGENT, warns: true }],
   ['Зупинка служб', { title: 'Зупинка BRAVO', text: 'BRAVO не зупинилася', meaning: 'Решту кроків могло бути пропущено.', action: ASK_ADMIN }],
-  [
-    'Перевірка розмірів .md',
-    {
-      title: 'Розмір файлів бази',
-      text: 'Файл бази завеликий',
-      meaning: 'Файл бази більший за дозволену межу. Який саме і наскільки, Монітор не знає.',
-      action: 'Сьогодні знайдіть назву й розмір у журналі обслуговування на сервері та передайте адміністраторові BRAVO. Файл не видаляйте.',
-      warns: true,
-    },
-  ],
   ['Обробка trace і логів', { title: 'Журнали програми', text: 'Журнали програми не оброблено', action: NOT_URGENT, warns: true }],
   ['Trace: добовий архів і SFTP', { title: 'Архів журналів', text: 'Архів журналів не створено або не передано', action: NOT_URGENT, warns: true }],
   ['Повторна зупинка служб перед архівацією', { title: 'Повторна зупинка BRAVO', text: 'Хтось запустив BRAVO під час обслуговування, її зупинено знову', action: 'Не запускайте служб, доки триває обслуговування.', warns: true }],
@@ -160,6 +150,36 @@ function rangeStep(details: string): Step {
         action: `Якщо повториться завтра: ${askAdmin}`,
         warns: true,
       };
+}
+
+// «Файл.md: 1,64 ГБ; …; ще файлів: 2; межа: 1,50 ГБ». До 5.3.0 включно
+// пояснення немає.
+export const FILE_SIZE_TITLE = 'Розмір файлів бази';
+function fileSizeStep(details: string): Step {
+  const parts = details.split('; ');
+  const limit = /^межа: (.+)$/.exec(parts.at(-1) ?? '')?.[1];
+  const files = parts.flatMap((part) => {
+    const [, path, size] = /^(.+\.md): (.+)$/i.exec(part) ?? [];
+    return path && size ? [{ name: path.split('\\').at(-1)!, size }] : [];
+  });
+  const rest = Number(/^ще файлів: (\d+)$/.exec(parts.at(-2) ?? '')?.[1] ?? 0);
+  const count = files.length + rest;
+  const base = { title: FILE_SIZE_TITLE, warns: true } as const;
+  if (!limit || files.length === 0) {
+    return {
+      ...base,
+      text: 'Файл бази завеликий',
+      meaning: 'Файл бази більший за дозволену межу. Який саме і наскільки, Монітор не знає.',
+      action: 'Сьогодні знайдіть назву й розмір у журналі обслуговування на сервері та передайте адміністраторові BRAVO. Файл не видаляйте.',
+    };
+  }
+  const list = files.map(({ name, size }) => `${name} — ${size}`).join(', ');
+  return {
+    ...base,
+    text: count === 1 ? `Файл бази завеликий: ${list}` : `Завеликі файли бази: ${list}${rest > 0 ? ` і ще ${rest}` : ''}`,
+    meaning: `Дозволена межа — ${limit}.`,
+    action: 'Сьогодні передайте назву й розмір адміністраторові BRAVO. Файл не видаляйте.',
+  };
 }
 
 function otherWarnings(details: string): Step {
@@ -310,6 +330,8 @@ function stepOf({ name, status, details }: StageFacts, exitCode: unknown): Step 
       return environmentStep(details ?? '');
     case 'Контроль діапазонів ID':
       return rangeStep(details ?? '');
+    case 'Перевірка розмірів .md':
+      return fileSizeStep(details ?? '');
     case 'Попередження поза кроками':
       return otherWarnings(details ?? '');
     case 'Реставрація моделі':
@@ -729,7 +751,7 @@ export const STATUS_COLUMNS: { key: StatusColumn; title: string; hint: string }[
   { key: 'services', title: STEPS.get('Керовані служби')!.title, hint: 'чи працюють служби, які не вимкнено навмисно' },
   { key: 'disk', title: STEPS.get('Перевірка вільного місця')!.title, hint: 'чи досить його для копій і роботи BRAVO' },
   { key: 'repair', title: 'Ремонт бази', hint: 'чи відремонтовано базу за останні 7 днів' },
-  { key: 'fileSize', title: STEPS.get('Перевірка розмірів .md')!.title, hint: 'чи не перевищують вони дозволеної межі' },
+  { key: 'fileSize', title: FILE_SIZE_TITLE, hint: 'чи не перевищують вони дозволеної межі' },
   { key: 'ids', title: 'Запас номерів', hint: 'чи вистачає вільних номерів для нових записів' },
   { key: 'logs', title: 'Журнали', hint: 'чи оброблено й збережено журнали програми' },
   { key: 'connection', title: 'Зв’язок', hint: 'чи озивається сервер' },
