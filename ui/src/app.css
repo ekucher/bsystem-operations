@@ -308,6 +308,8 @@ button.tag { cursor: pointer; }
 .tag-edit { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 6px; border: 1px dashed var(--border-strong); border-radius: 12px; background: none; color: var(--text-muted); font-size: 13px; cursor: pointer; }
 .tag-edit:hover { background: var(--border); color: var(--text); }
 .tag-edit svg { width: 13px; height: 13px; }
+/* Назва важливіша за теги: на вужчому екрані вони її обрізали б. */
+@media (max-width: 1279px) { .status-name .row-tags { display: none; } }
 
 /* Групи й рядки */
 .group { margin-top: 12px; }
