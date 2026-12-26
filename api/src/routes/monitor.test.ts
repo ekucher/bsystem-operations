@@ -480,7 +480,7 @@ describe('картка сервера', () => {
     healthy(id);
     backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, SFTP_OK]);
     event(id, 'maintenance', 'ERROR', '2026-01-14T00:30:00.000Z', { exitCode: 60, stages: [stage('Перевірка розмірів .md', 'FAIL')] });
-    // Ключ, який бачила людина у версії 1.1.0-dev.1.
+    // Ключ, який бачила людина у версії 1.1.0-dev.2.
     await send('put', `/servers/${id}/acknowledgement`, { problemKeys: ['maintenance:Перевірка розмірів .md'], until: '2026-01-15T06:00:00.000Z' });
     expect((await overview()).servers[0]).toMatchObject({
       attention: [{ key: 'maintenance:Перевірка розмірів .md', text: 'Обслуговування: файл бази завеликий', action: expect.stringContaining('Файл не видаляйте'), tech: expect.stringContaining('.md') }],

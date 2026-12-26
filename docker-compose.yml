@@ -2,7 +2,7 @@ services:
   api:
     # Тег = версія пакета: попередній образ лишається на диску для відкату
     # без перезбирання (docs/deployment.md).
-    image: "bsystem-operations-api:${OPERATIONS_VERSION:-1.1.0-dev.1}"
+    image: "bsystem-operations-api:${OPERATIONS_VERSION:-1.1.0-dev.2}"
     build:
       context: .
       dockerfile: api/Dockerfile
@@ -77,7 +77,7 @@ services:
         max-file: "3"
 
   ui:
-    image: "bsystem-operations-ui:${OPERATIONS_VERSION:-1.1.0-dev.1}"
+    image: "bsystem-operations-ui:${OPERATIONS_VERSION:-1.1.0-dev.2}"
     build:
       context: .
       dockerfile: ui/Dockerfile
