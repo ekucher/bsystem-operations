@@ -153,19 +153,21 @@ function rangeStep(details: string): Step {
 }
 
 // «Файл.md: 1,64 ГБ; …; ще файлів: 2; межа: 1,50 ГБ». До 5.3.0 включно
-// пояснення немає.
+// пояснення немає. Довга назва скорочується: повна є в подробицях.
 export const FILE_SIZE_TITLE = 'Розмір файлів бази';
+const FILE_NAME_LIMIT = 60;
+const shortName = (name: string): string => (name.length > FILE_NAME_LIMIT ? `${name.slice(0, FILE_NAME_LIMIT - 4)}….md` : name);
 function fileSizeStep(details: string): Step {
   const parts = details.split('; ');
   const limit = /^межа: (.+)$/.exec(parts.at(-1) ?? '')?.[1];
   const files = parts.flatMap((part) => {
     const [, path, size] = /^(.+\.md): (.+)$/i.exec(part) ?? [];
-    return path && size ? [{ name: path.split('\\').at(-1)!, size }] : [];
+    return path && size ? [{ name: shortName(path.split('\\').at(-1)!), size }] : [];
   });
   const rest = Number(/^ще файлів: (\d+)$/.exec(parts.at(-2) ?? '')?.[1] ?? 0);
   const count = files.length + rest;
   const base = { title: FILE_SIZE_TITLE, warns: true } as const;
-  if (!limit || files.length === 0) {
+  if (files.length === 0) {
     return {
       ...base,
       text: 'Файл бази завеликий',
@@ -177,7 +179,7 @@ function fileSizeStep(details: string): Step {
   return {
     ...base,
     text: count === 1 ? `Файл бази завеликий: ${list}` : `Завеликі файли бази: ${list}${rest > 0 ? ` і ще ${rest}` : ''}`,
-    meaning: `Дозволена межа — ${limit}.`,
+    meaning: limit ? `Дозволена межа — ${limit}.` : 'Розмір більший за дозволену межу.',
     action: 'Сьогодні передайте назву й розмір адміністраторові BRAVO. Файл не видаляйте.',
   };
 }

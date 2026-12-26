@@ -210,6 +210,9 @@ describe('рядок події', () => {
     expect(one).toMatchObject({ text: 'Файл бази завеликий: KZPpat.md — 1,64 ГБ', meaning: 'Дозволена межа — 1,50 ГБ.' });
     expect(cause('A.md: 3,00 ГБ; B.md: 2,00 ГБ; C.md: 1,90 ГБ; ще файлів: 2; межа: 1,50 ГБ').text)
       .toBe('Завеликі файли бази: A.md — 3,00 ГБ, B.md — 2,00 ГБ, C.md — 1,90 ГБ і ще 2');
+    // Пояснення обрізано перед межею; назва задовга для заголовка.
+    expect(cause('A.md: 3,00 ГБ; B.m')).toMatchObject({ text: 'Файл бази завеликий: A.md — 3,00 ГБ', meaning: 'Розмір більший за дозволену межу.' });
+    expect(cause(`${'д'.repeat(200)}.md: 3,00 ГБ; межа: 1,50 ГБ`).text).toBe(`Файл бази завеликий: ${'д'.repeat(56)}….md — 3,00 ГБ`);
     for (const unknown of [undefined, 'щось інше', 'межа: 1,50 ГБ']) expect(cause(unknown).text).toBe('Файл бази завеликий');
     // «Взяти в роботу» тримається на коді: від файлу й розміру він не залежить.
     expect(one.code).toBe(cause().code);
