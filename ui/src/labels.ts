@@ -293,6 +293,18 @@ export function humanMessage(message: string): string {
     .replace(/\b(SUCCESS|WARNING|ERROR|CRITICAL)\b/g, (word) => severityLabel(word));
 }
 
+// Підсумок запуску в переліку подій: замість коду завершення — що саме не вдалося.
+export function eventMessage(event: { message: string; reasons: string[]; severity: Severity }): string {
+  const text = humanMessage(event.message);
+  if (event.severity === 'SUCCESS') return text;
+  const code = text.match(/,? ?код завершення (\d+)/);
+  if (!code) return text;
+  const why = event.reasons.length
+    ? event.reasons[0] + (event.reasons.length > 1 ? ` (і ще ${event.reasons.length - 1})` : '')
+    : EXIT_CODE_LABELS[Number(code[1])];
+  if (!why) return text;
+  return `${text.replace(code[0], '').replace(' ()', '')}. ${why.charAt(0).toUpperCase()}${why.slice(1)}`;
+}
 
 export function detailLabel(key: string): string | null {
   return KNOWN_DETAIL_LABELS[key] ?? null;

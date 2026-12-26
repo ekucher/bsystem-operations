@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, releaseServer, takeServer } from '../api';
-import { activeAck, criticalKeys, nameOf } from '../fleet';
+import { activeAck, allReasons, criticalKeys, nameOf } from '../fleet';
 import { kyivAt, stamp } from '../fmt';
 import { useStore } from '../store';
 import type { MonitorServer } from '../types';
@@ -62,7 +62,7 @@ export default function TakeDialog({ servers, onClose }: { servers: MonitorServe
     <Modal title={ack ? 'В роботі' : 'Взяти в роботу'} onClose={onClose}>
       <p><strong>{many ? `Серверів: ${servers.length}` : nameOf(server)}</strong></p>
       <ul className="dialog-reasons">
-        {many ? servers.map((s) => <li key={s.id}>{nameOf(s)}</li>) : server.attention.map((a) => <li key={a.key}>{a.text}</li>)}
+        {many ? servers.map((s) => <li key={s.id}>{nameOf(s)}</li>) : allReasons(server).map((a) => <li key={a.key}>{a.text}</li>)}
       </ul>
       {ack && <p className="muted">Позначив(ла) {ack.by} {stamp(ack.at)}, діє до {stamp(ack.until)}.</p>}
       <form onSubmit={submit}>

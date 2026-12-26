@@ -17,6 +17,15 @@ export const dayMonth = (iso: string | number): string => {
 };
 export const stamp = (iso: string | number): string => `${dayMonth(iso)}, ${time(iso)}`;
 
+// Ніч — дата за Києвом мінус 12 годин, як в API.
+const dateBefore = (iso: string | number, hour: number): string => {
+  const d = kyiv(iso);
+  return new Date(Date.UTC(Number(d.year), Number(d.month) - 1, Number(d.day) - (Number(d.hour) < hour ? 1 : 0))).toISOString().slice(0, 10);
+};
+export const nightOf = (iso: string | number): string => dateBefore(iso, 12);
+// До 08:00 ранку результату ночі ще чекають.
+export const nightAwaited = (night: string, now = Date.now()): boolean => dateBefore(now, 8) <= night;
+
 // Момент «о hour:00 за Києвом» через days днів.
 export function kyivAt(days: number, hour: number, now = Date.now()): Date {
   const d = kyiv(now);

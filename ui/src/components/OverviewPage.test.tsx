@@ -116,7 +116,8 @@ describe('огляд 1.1', () => {
     });
     install(overview([again]));
     render(<App />);
-    expect(await screen.findByText('Справу закрито: проблема минула')).toBeInTheDocument();
+    expect(await screen.findByText('Проблема повернулася')).toBeInTheDocument();
+    expect(screen.queryByText(/проблема минула/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Взяти в роботу' })).toBeEnabled();
     expect(screen.queryByText(/В роботі/)).not.toBeInTheDocument();
     expect(screen.getByText('Резервна копія: MODEL')).toBeInTheDocument();
@@ -138,9 +139,9 @@ describe('огляд 1.1', () => {
     });
     install(overview([empty]), 'admin', (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(fleetNights([empty.id], 'N'))) : undefined));
     render(<App />);
-    await screen.findByText('Ще не було сигналу');
+    await screen.findByText('Сервер підтверджено, чекаємо від нього першого сигналу');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Свіжа копія є на 0 із 1 сервера');
-    expect(screen.getByText('останній запуск копії: невідомо.')).toBeInTheDocument();
+    expect(screen.getByText('остання ніч: невідомо.')).toBeInTheDocument();
     expect(screen.getByText('обслуговування: невідомо.')).toBeInTheDocument();
   });
 });

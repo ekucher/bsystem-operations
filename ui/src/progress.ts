@@ -1,6 +1,6 @@
 // Загальний прогрес парку: числа й стани беруться з /admin/fleet/nights,
 // тут лише відбір серверів і слова.
-import { form, nightLabel } from './fmt';
+import { form, nightAwaited, nightLabel } from './fmt';
 import type { FleetNights, MonitorServer, NightCounts, NightState, StageKey, StageResult } from './types';
 
 export type NightClass = keyof NightCounts;
@@ -26,7 +26,7 @@ export const resultText = (result: StageResult, n: number): string => ({
   warning: 'з попередженням',
   error: form(n, 'помилка', 'помилки', 'помилок'),
   none: 'без результату',
-  off: 'не очікується',
+  off: 'результату ще не мало бути',
 })[result];
 
 // Знак ночі з відповіді. «-» — сервера ще не було.
@@ -45,12 +45,20 @@ const cellOf = (ch: string | undefined): [NightState, NightClass] | undefined =>
 
 export const cellsOf = (data: FleetNights, id: string): string => data.servers.find((s) => s.serverId === id)?.cells ?? '';
 
-// Ніч ще триває лише там, де знак «.»; решта без результату — без даних.
-export function noneText(data: FleetNights, ids: string[]): string {
+// Копія: ніч ще триває там, де знак «.». Обслуговування й перевірка стану такого знака не мають, тож до 08:00 їх чекаємо.
+export function noneText(data: FleetNights, stage: StageKey, ids: string[]): string {
   const column = data.columns.findIndex((c) => c.from === data.latest);
-  const waiting = ids.filter((id) => cellsOf(data, id)[column] === '.').length;
+  const early = (stage === 'maintenance' || stage === 'health') && nightAwaited(data.latest);
+  const waiting = early ? ids.length : ids.filter((id) => cellsOf(data, id)[column] === '.').length;
   const rest = ids.length - waiting;
   return [waiting && `${waiting} ще немає результату`, rest && `${rest} немає даних`].filter(Boolean).join(', ');
+}
+
+// Чому від сервера цієї ночі нічого не чекали.
+export function offText(data: FleetNights, ids: string[]): string {
+  const fresh = ids.filter((id) => /^-*$/.test(cellsOf(data, id))).length;
+  const idle = ids.length - fresh;
+  return [fresh && `${fresh} щойно підключено`, idle && `${idle} робочого часу, міг бути вимкнений`].filter(Boolean).join(', ');
 }
 
 export function nightsOfServer(data: FleetNights, id: string): { night: string; state: NightState }[] {
@@ -58,8 +66,8 @@ export function nightsOfServer(data: FleetNights, id: string): { night: string; 
   return data.columns.flatMap((c, i) => (cellOf(cells[i]) ? [{ night: c.from, state: cellOf(cells[i])![0] }] : []));
 }
 
-// Підсумок останнього прогону копії; null — даних немає.
-export function lastCopyRun(data: FleetNights, id: string): 'ok' | 'warning' | 'error' | null {
+// Підсумок останньої ночі (найкращий її прогін); null — даних немає.
+export function lastCopyNight(data: FleetNights, id: string): 'ok' | 'warning' | 'error' | null {
   const state = nightsOfServer(data, id).filter((n) => n.state !== 'pending').pop()?.state;
   if (state === 'failed' || state === 'partial') return 'error';
   if (state === 'warning' || state === 'local_only') return 'warning';

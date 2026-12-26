@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { EventPage, MonitorEvent } from './types';
 import { useLoad } from './useLoad';
 
@@ -18,49 +18,74 @@ export function usePages(load: (before: string | null) => Promise<EventPage>, ke
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [shownKey, setShownKey] = useState(key);
+  const loading = useRef(false);
   // Номер відбору: відповідь, замовлена для попереднього, не застосовується.
   const generation = useRef(0);
   // Інший відбір — інші сторінки.
   if (shownKey !== key) {
     generation.current += 1;
+    loading.current = false;
     setShownKey(key);
     setPaged(null);
     setBusy(false);
     setFailed(false);
   }
 
-  useEffect(() => {
+  // Перша сторінка з минулого опитування: за нею видно, чи немає між сторінками дірки.
+  const last = useRef<{ key: string; events: MonitorEvent[] } | null>(null);
+  const fetchPage = (before: string) => {
+    const mine = generation.current;
+    loading.current = true;
+    setBusy(true);
+    setFailed(false);
+    const finish = (failure: boolean) => {
+      loading.current = false;
+      setBusy(false);
+      setFailed(failure);
+    };
+    load(before).then(
+      (page) => {
+        if (mine !== generation.current) return;
+        setPaged((old) => ({ events: merge(old?.events ?? [], page.events), next: page.next }));
+        finish(false);
+      },
+      () => { if (mine === generation.current) finish(true); },
+    );
+  };
+
+  // До показу: інакше на мить видно дірку, а натиск у цю мить загубився б.
+  useLayoutEffect(() => {
     const page = first.data;
     if (!page) return;
-    setPaged((old) => {
-      if (!old) return old;
-      const known = new Set(old.events.map((e) => e.id));
-      // Нових більше, ніж сторінка: між ними й накопиченим дірка, тож починаємо від нової.
-      if (page.next && page.events.length > 0 && !page.events.some((e) => known.has(e.id))) return null;
-      return { events: merge(old.events, page.events), next: old.next };
-    });
+    const known = last.current?.key === key ? last.current.events : null;
+    last.current = { key, events: page.events };
+    if (!known) return;
+    // Нових більше, ніж сторінка: між ними й накопиченим дірка, тож починаємо від нової.
+    const gap = known.length > 0 && !page.events.some((e) => known.some((k) => k.id === e.id));
+    if (page.next && !gap) {
+      setPaged((old) => old && { events: merge(old.events, page.events), next: old.next });
+      return;
+    }
+    // Без next перша сторінка містить усе, накопичене вже зайве.
+    generation.current += 1;
+    setPaged(null);
+    setBusy(false);
+    setFailed(false);
+    if (loading.current && page.next) {
+      setPaged({ events: page.events, next: page.next });
+      fetchPage(page.next);
+    } else {
+      loading.current = false;
+    }
   }, [first.data]);
 
   const next = paged ? paged.next : first.data?.next ?? null;
   const events = !first.data ? null : paged ? merge(paged.events, first.data.events) : first.data.events;
   const loadMore = () => {
     if (!next || !events) return;
-    const mine = generation.current;
-    const shown = events;
-    setBusy(true);
-    setFailed(false);
-    load(next).then(
-      (page) => {
-        if (mine !== generation.current) return;
-        setPaged((old) => ({ events: merge(old?.events ?? shown, page.events), next: page.next }));
-        setBusy(false);
-      },
-      () => {
-        if (mine !== generation.current) return;
-        setFailed(true);
-        setBusy(false);
-      },
-    );
+    // Показане стає накопиченим одразу: опитування під час завантаження дірки не лишить.
+    setPaged({ events, next });
+    fetchPage(next);
   };
   return { first, events, hasMore: !!next, loadMore, busy, failed };
 }

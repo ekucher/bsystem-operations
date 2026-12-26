@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { nameOf } from '../fleet';
+import { copyOverdue, nameOf, rerunFailed, RERUN_TEXT } from '../fleet';
 import { age, form, time } from '../fmt';
 import { IconRefresh } from '../icons';
 import { useStore } from '../store';
@@ -14,6 +14,14 @@ export function answerText(total: number, fresh: number): string {
   return `Свіжа копія є на ${fresh} із ${total} ${form(total, 'сервера', 'серверів', 'серверів')}`;
 }
 
+// Чому відповідь каже «1 із 2», а смуга ночі — «2 із 2 готово».
+export function RerunNote({ servers, plain }: { servers: MonitorServer[]; plain?: boolean }) {
+  const list = servers.filter(rerunFailed);
+  if (!list.length) return null;
+  const [first] = list;
+  return <p className="rerun-note">{RERUN_TEXT}: {plain ? nameOf(first) : <a href={`#/server/${first.id}`}>{nameOf(first)}</a>}{list.length > 1 && ` і ще ${list.length - 1}`}.</p>;
+}
+
 // servers — відібрані (без відбору всі): числа ті самі, що й summary відповіді.
 export default function MorningSummary({ servers, selected }: { servers: MonitorServer[]; selected: boolean }) {
   const { overview, updatedAt, offline, refresh } = useStore();
@@ -23,7 +31,9 @@ export default function MorningSummary({ servers, selected }: { servers: Monitor
   const fresh = selected ? approved.filter((s) => s.copies.fresh).length : overview!.summary.fresh;
   const action = selected ? servers.filter((s) => s.group === 'action').length : overview!.summary.groups.action;
   const pending = selected ? servers.filter((s) => s.status === 'pending').length : overview!.summary.pending;
-  const worst = approved.filter((s) => !s.copies.fresh).sort((a, b) => (a.copies.localOkAt ?? '').localeCompare(b.copies.localOkAt ?? ''))[0];
+  // Щойно підключений сервер без копії — лише коли справді прострочених немає.
+  const late = approved.filter(copyOverdue);
+  const worst = (late.length ? late : approved.filter((s) => !s.copies.localOkAt)).sort((a, b) => (a.copies.localOkAt ?? '').localeCompare(b.copies.localOkAt ?? ''))[0];
   const answer = answerText(total, fresh);
   const empty = selected && servers.length === 0;
   const heading = empty ? 'Серверів за відбором немає' : selected ? `Серед відібраних: ${answer.charAt(0).toLocaleLowerCase('uk')}${answer.slice(1)}` : answer;
@@ -63,6 +73,7 @@ export default function MorningSummary({ servers, selected }: { servers: Monitor
           <span className="muted"> Не враховано: {pending} {form(pending, 'очікує', 'очікують', 'очікують')} підтвердження.</span>
         )}
       </p>}
+      {!empty && <RerunNote servers={servers} />}
     </section>
   );
 }

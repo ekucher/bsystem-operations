@@ -9,6 +9,7 @@ import { useStore } from '../store';
 import { isTagFilter, matchesTags, NO_TAGS } from '../tags';
 import type { Group, MonitorServer } from '../types';
 import { ROWS_QUERY } from '../useFleet';
+import { newestVersion } from '../version';
 import FleetProgress from './FleetProgress';
 import { CauseCard, SilentCard, SinceYesterday } from './Insights';
 import { Illustration } from './marks';
@@ -60,7 +61,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
   const set = (patch: Partial<Filters>) => onFilters({ ...filters, ...patch });
   const own = nights[periodQuery(period)];
   const rows = nights[ROWS_QUERY];
-  const latestVersion = summary.versions.find((v) => v.version !== null)?.version ?? null;
+  const latestVersion = newestVersion(summary.versions);
   // Відбір «натиснута ніч» читає знаки саме тієї ночі.
   const night = filters.pick?.kind === 'night' ? filters.pick.date : null;
   const pickData = night ? [own, rows].find((d) => d?.columns.some((c) => c.from === night)) : own;

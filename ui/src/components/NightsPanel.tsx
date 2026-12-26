@@ -11,7 +11,7 @@ import StageList, { duration, usePhone } from './StageList';
 
 const OUTCOME: Record<RunOutcome, string> = { ok: 'готово', warning: 'з попередженням', error: 'з помилкою' };
 const outcome = (value: RunOutcome | null): string => (value ? OUTCOME[value] : '—');
-const toMinutes = (ms: number | null | undefined): number => Math.round((ms ?? 0) / 60_000);
+const toMinutes = (ms: number): number => Math.round(ms / 60_000);
 
 const sentence = (n: NightCell): string => [
   NIGHT_TEXT[n.state],
@@ -20,6 +20,9 @@ const sentence = (n: NightCell): string => [
   n.attempts > 1 ? `прогонів: ${n.attempts}` : null,
   n.maintenance ? `обслуговування ${OUTCOME[n.maintenance]}` : null,
 ].filter(Boolean).join(', ');
+
+// Найбільша ширина однієї ночі: кілька ночей не розтягуємо на всю сторінку.
+const NIGHT_PX = 42;
 
 // Етапи копії тягнуться з подій ночі лише на вимогу.
 function NightStages({ serverId, night }: { serverId: string; night: string }) {
@@ -44,8 +47,13 @@ export default function NightsPanel({ serverId, nights: all }: { serverId: strin
   if (!nights.length) return <section className="panel"><h2><IconCalendar /> Ночі</h2><p className="muted">Даних про ночі ще немає.</p></section>;
   // Графік обслуговування — лише коли API дає тривалість по ночах.
   const upkeep = all.some((n) => n.maintenanceDurationMs != null);
-  const minutes = (n: NightCell): number => toMinutes(show === 'maintenance' ? n.maintenanceDurationMs : n.durationMs);
-  const longest = Math.max(1, ...nights.map(minutes));
+  const minutes = (n: NightCell): number | null => {
+    const ms = show === 'maintenance' ? n.maintenanceDurationMs : n.durationMs;
+    return ms == null ? null : toMinutes(ms);
+  };
+  const known = nights.flatMap((n) => minutes(n) ?? []);
+  const longest = Math.max(1, ...known);
+  const bar = (n: NightCell): number => ((minutes(n) ?? 0) / longest) * 58;
   const found = date ? nights.findIndex((n) => n.night === date) : -1;
   const lastKnown = nights.reduce((last, n, i) => (n.state === 'pending' ? last : i), nights.length - 1);
   const index = found < 0 ? lastKnown : found;
@@ -66,26 +74,25 @@ export default function NightsPanel({ serverId, nights: all }: { serverId: strin
           {([['result', 'Результат'], ['backup', 'Тривалість копії'], ...(upkeep ? [['maintenance', 'Тривалість обслуговування'] as const] : [])] as const).map(([key, label]) => (
             <button key={key} type="button" className="tab" aria-pressed={show === key} onClick={() => setShow(key)}>{label}</button>
           ))}
-          {show !== 'result' && <span className="muted">висота — хвилини, найбільше {longest} хв</span>}
+          {show !== 'result' && <span className="muted">{known.length ? `висота — хвилини, найбільше ${longest} хв` : 'немає даних про тривалість'}</span>}
         </div>
         <button type="button" className="btn" aria-expanded={table} onClick={() => setTable(!table)}>{table ? 'Сховати таблицю' : 'Показати таблицею'}</button>
       </div>
-      <div className="nightpick" title="Стрілки міняють ніч, Home і End — крайні" role="slider" tabIndex={0} aria-label={`Вибір ночі. ${summaryOfNights(title)}`} aria-valuemin={1} aria-valuemax={nights.length} aria-valuenow={index + 1} aria-valuetext={`${nightLabel(night.night)}: ${sentence(night)}`} onKeyDown={onKey}>
+      <div className="nightpick" style={{ maxWidth: nights.length * NIGHT_PX }} title="Стрілки міняють ніч, Home і End — крайні" role="slider" tabIndex={0} aria-label={`Вибір ночі. ${summaryOfNights(title)}`} aria-valuemin={1} aria-valuemax={nights.length} aria-valuenow={index + 1} aria-valuetext={`${nightLabel(night.night)}: ${sentence(night)}`} onKeyDown={onKey}>
         <svg viewBox={`0 0 ${nights.length * step} 76`} preserveAspectRatio="none" aria-hidden="true">
           {nights.map((n, i) => (
             <g key={n.night} onClick={() => setDate(n.night)}>
               <rect className={i === index ? 'hit selected' : 'hit'} x={i * step} y={0} width={step} height={76} />
               {show === 'result'
                 ? <g transform="translate(0 6)"><NightBar state={n.state} x={i * step + 2} width={step - 4} height={58} /></g>
-                : <rect className="dur" x={i * step + 2} y={64 - (minutes(n) / longest) * 58} width={step - 4} height={(minutes(n) / longest) * 58}><title>{`${nightLabel(n.night)}: ${minutes(n)} хв`}</title></rect>}
+                : <rect className="dur" x={i * step + 2} y={64 - bar(n)} width={step - 4} height={bar(n)}><title>{`${nightLabel(n.night)}: ${minutes(n) === null ? 'немає даних' : `${minutes(n)} хв`}`}</title></rect>}
               {i === index && <rect className="marker" x={i * step + 2} y={70} width={step - 4} height={4} />}
             </g>
           ))}
         </svg>
         <div className="axis" aria-hidden="true">
-          <span>{nightShort(nights[0].night)}</span>
-          <span>{nightShort(nights[Math.floor((nights.length - 1) / 2)].night)}</span>
-          <span>{nightShort(nights[nights.length - 1].night)}</span>
+          {(nights.length < 5 ? [0, nights.length - 1] : [0, Math.floor((nights.length - 1) / 2), nights.length - 1])
+            .filter((n, i, list) => list.indexOf(n) === i).map((n) => <span key={n}>{nightShort(nights[n].night)}</span>)}
         </div>
       </div>
       <div className="night-detail" aria-live="polite">

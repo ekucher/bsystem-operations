@@ -2,7 +2,7 @@ import { Fragment, useState, type KeyboardEvent } from 'react';
 import { nightLabel, nightShort } from '../fmt';
 import { IconArchive, IconCalendar, IconCloudUp, IconPulse, IconWrench } from '../icons';
 import { chartQuery, periodLabel, periodQuery } from '../period';
-import { CLASS_TITLE, columnsFor, NIGHT_CLASSES, noneText, RESULTS, resultText, stageCount, STAGES, type NightClass, type Pick } from '../progress';
+import { CLASS_TITLE, columnsFor, NIGHT_CLASSES, noneText, offText, RESULTS, resultText, stageCount, STAGES, type NightClass, type Pick } from '../progress';
 import { useStore } from '../store';
 import type { FleetNights, MonitorServer, StageResult } from '../types';
 import { ROWS_QUERY } from '../useFleet';
@@ -22,7 +22,8 @@ export function TonightRows({ data, selected, onPick }: { data: FleetNights; sel
         if (count.off) parts.push('off');
         const StageIcon = STAGE_ICON[stage];
         const words = (r: StageResult): string => (r === 'ok' ? `${count.ok} із ${total} готово`
-          : r === 'none' && tonight ? noneText(data, data.stages[stage].servers.none.filter((id) => selected.has(id)))
+          : r === 'none' && tonight ? noneText(data, stage, data.stages[stage].servers.none.filter((id) => selected.has(id)))
+          : r === 'off' && tonight ? offText(data, data.stages[stage].servers.off.filter((id) => selected.has(id)))
           : `${count[r]} ${resultText(r, count[r])}`);
         return (
           <li key={stage} data-stage={stage}>

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, saveContact } from '../api';
-import { nameOf } from '../fleet';
+import { allReasons, lastRunFailed, nameOf } from '../fleet';
 import { stamp } from '../fmt';
 import { IconCopy, IconEdit, IconPlus, IconUser } from '../icons';
 import { useStore } from '../store';
@@ -10,10 +10,10 @@ import Modal from './Modal';
 function problemText(s: MonitorServer): string {
   return [
     `${nameOf(s)} (код ${s.institution_code}), сервер ${s.hostname}`,
-    `Остання повна копія: ${s.copies.localOkAt ? stamp(s.copies.localOkAt) : 'ще не було'}`,
+    `Остання повна копія: ${s.copies.localOkAt ? stamp(s.copies.localOkAt) : 'ще не було'}${lastRunFailed(s) ? ', але останній запуск не вдався' : ''}`,
     `Toolkit: ${s.bravo_version ?? 'версія невідома'}`,
     'Що не так:',
-    ...(s.attention.length ? s.attention.map((a) => `- ${a.text}`) : ['- зауважень немає']),
+    ...(s.attention.length ? allReasons(s).map((a) => `- ${a.text}`) : ['- зауважень немає']),
   ].join('\n');
 }
 

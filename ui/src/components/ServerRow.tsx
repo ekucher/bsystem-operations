@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { acceptParts, approveServer, getCard } from '../api';
-import { activeAck, nameOf, shownReasons } from '../fleet';
+import { activeAck, lastRunFailed, nameOf, rerunFailed, RERUN_TEXT, shownReasons } from '../fleet';
 import { age, stamp, time } from '../fmt';
 import { IconChevronRight, IconCritical, IconServer, IconSuccess, IconWarning } from '../icons';
-import { lastCopyRun, nightsOfServer } from '../progress';
+import { lastCopyNight, nightsOfServer } from '../progress';
 import { useStore } from '../store';
 import type { MonitorServer, Run, ServerCard, Severity } from '../types';
 import { ROWS_QUERY } from '../useFleet';
@@ -21,10 +21,10 @@ const RESULT_TEXT = { ok: 'готово', warning: 'з попередження�
 type State = keyof typeof STATE_ICON;
 const stateOf = (severity: Severity): State => (severity === 'SUCCESS' ? 'ok' : severity === 'WARNING' ? 'warning' : 'error');
 
-function StateIcon({ state, label }: { state: State | null; label: string }) {
+function StateIcon({ state, label, text }: { state: State | null; label: string; text?: string }) {
   if (!state) return <span className="dash"><span aria-hidden="true">—</span><span className="visually-hidden">{label}: невідомо. </span></span>;
   const Icon = STATE_ICON[state];
-  return <span className={`run-state run-${state}`}><Icon /><span className="visually-hidden">{label}: {RESULT_TEXT[state]}. </span></span>;
+  return <span className={`run-state run-${state}`}><Icon /><span className="visually-hidden">{label}: {text ?? RESULT_TEXT[state]}. </span></span>;
 }
 
 // Два стислі рядки: остання успішна копія й останнє обслуговування.
@@ -38,16 +38,22 @@ export function RunLines({ server }: { server: MonitorServer }) {
   const done = server.maintenance !== undefined
     ? server.maintenance && { state: server.maintenance.outcome, at: server.maintenance.startedAt ?? server.maintenance.finishedAt }
     : run && { state: stateOf(run.severity), at: run.occurredAt };
-  // Невдалий останній запуск і стара копія не виглядають як «готово».
+  // Невдалий останній запуск, стара копія й відмова SFTP у повторному запуску не виглядають як «готово».
   const failed = server.attention.some((a) => a.key.startsWith('backup:failed'));
-  const last = rows ? lastCopyRun(rows, server.id) : null;
-  const copy = failed ? 'error' : last === 'ok' && !server.copies.fresh ? null : last;
+  const missing = !server.copies.fresh && (!!good || server.attention.some((a) => a.key === 'backup:first' && a.level === 'critical'));
+  const refused = server.attention.some((a) => a.key.startsWith('offsite:'));
+  const night = rows ? lastCopyNight(rows, server.id) : null;
+  const copy: { state: State | null; label: string; text?: string } = failed ? { state: 'error', label: 'останній запуск копії' }
+    : missing ? { state: 'error', label: 'копія', text: 'свіжої немає' }
+    : refused && night !== 'error' ? { state: 'warning', label: 'останній запуск копії', text: 'копію поза сервером не прийнято' }
+    : { state: night, label: 'остання ніч' };
   return (
     <>
       <span className="run-line">
-        <StateIcon state={copy} label="останній запуск копії" />
-        <span>Копія <span className="num">{good ? `${stamp(good)} · ${age(good)}` : 'ще не було'}</span></span>
+        <StateIcon {...copy} />
+        <span>{good ? <>Копія <span className="num">{stamp(good)} · {age(good)}</span></> : 'Копії ще не було'}</span>
       </span>
+      {lastRunFailed(server) && <span className="run-note">{rerunFailed(server) ? RERUN_TEXT : 'Останній запуск копії не вдався'}</span>}
       <span className="run-line">
         <StateIcon state={done ? done.state : null} label="обслуговування" />
         <span>Обслуговування <span className="num">{done ? stamp(done.at) : 'ще не було'}</span></span>
@@ -107,7 +113,9 @@ export function TakeControls({ server, primary }: { server: MonitorServer; prima
     );
   }
   // Закрита позначка не оживає: якщо проблема повернулася, її беруть у роботу заново.
-  const closed = server.acknowledgement?.inactiveReason === 'resolved' && <span className="taken muted">Справу закрито: проблема минула</span>;
+  const old = server.acknowledgement?.inactiveReason === 'resolved' ? server.acknowledgement : null;
+  const back = old?.newProblemKeys.some((k) => old.problemKeys.includes(k));
+  const closed = old && <span className="taken muted">{server.group !== 'action' ? 'Справу закрито: проблема минула' : back ? 'Проблема повернулася' : 'Попередню справу закрито, це нова проблема'}</span>;
   if (!admin || server.group !== 'action') return closed || null;
   return (
     <>

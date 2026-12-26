@@ -673,3 +673,16 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
 .row-title.has-new { display: block; }
 .has-new .row-name { display: inline; }
 .has-new .new-mark { display: inline-block; margin-left: 6px; }
+
+/* Тексти від серверів: шлях без пробілів переноситься, а не розпирає сторінку. */
+.row-reasons span, .status > div, .status li, .dialog-reasons li, .run-card li, .run-card p, .stage-name, .night-detail p, .night-table td:last-child,
+.event-message, .event-body, .event-body li, .tl-detail, .overlap, .service > *, .actions-log span:last-child, .past-case, .place-state span,
+.server-title h1, .server-title p, .org h1, .org-head h2, .insight-text, .insight-list li, .column li, .deliveries li > div, .channels li span,
+.recovery p, .older li, .summary-sub, .rerun-note, .picked span, .modal p, .contact p, .row-host, .toast, .empty { min-width: 0; overflow-wrap: anywhere; }
+.night-table th, .night-table td:not(:last-child) { overflow-wrap: normal; }
+.actions-log .num { flex: none; }
+
+/* Копія за ніч є, але пізніший запуск упав. */
+.run-note { color: var(--critical-text); font-weight: 600; }
+.rerun-note { margin-top: 2px; color: var(--critical-text); font-weight: 600; }
+.wall .rerun-note { margin-top: 16px; font-size: clamp(17px, 1.5vw, 28px); line-height: 1.3; }

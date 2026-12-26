@@ -31,11 +31,13 @@ export function Place({ Type, label, at, state, staleHours }: { Type: typeof Ico
 export function Places({ card }: { card: ServerCard }) {
   const { copies } = card.server;
   const hours = card.backupOverdueHours;
+  // Пізніший запуск упав: куди дійшла саме ця копія, каже її власний прогін.
+  const { sftp, smb } = card.lastAttempt && card.lastBackup ? card.lastBackup : { sftp: copies.sftp.state, smb: copies.smb.state };
   return (
     <ul className="places">
       <Place Type={IconServer} label="На сервері" at={copies.localOkAt} state="ok" staleHours={hours} />
-      <Place Type={IconCloudUp} label="SFTP" at={copies.sftp.at} state={copies.sftp.state} staleHours={hours} />
-      <Place Type={IconFolder} label="Мережева папка" at={copies.smb.at} state={copies.smb.state} staleHours={hours} />
+      <Place Type={IconCloudUp} label="SFTP" at={copies.sftp.at} state={sftp} staleHours={hours} />
+      <Place Type={IconFolder} label="Мережева папка" at={copies.smb.at} state={smb} staleHours={hours} />
     </ul>
   );
 }

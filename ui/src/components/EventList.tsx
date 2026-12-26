@@ -1,6 +1,6 @@
 import { stamp } from '../fmt';
 import { IconArchive, IconCritical, IconFolder, IconList, IconPulse, IconWarning, IconWrench } from '../icons';
-import { detailLabel, formatDetailValue, humanMessage, SUMMARIZED_DETAILS } from '../labels';
+import { detailLabel, formatDetailValue, eventMessage, SUMMARIZED_DETAILS } from '../labels';
 import type { MonitorEvent, Severity } from '../types';
 import StageList from './StageList';
 
@@ -35,7 +35,7 @@ export default function EventList({ events, names }: { events: MonitorEvent[]; n
                 </span>
                 {names && <span className="event-server">{server?.name ?? 'сервер'}</span>}
                 <span className="event-kind">{kind}</span>
-                <span className="event-message">{humanMessage(e.message)}</span>
+                <span className="event-message">{eventMessage(e)}</span>
               </summary>
               <div className="event-body">
                 {e.reasons.length > 0 && <ul>{e.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}

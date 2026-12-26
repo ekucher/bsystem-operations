@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getFleetNights } from '../api';
-import { byUrgency, criticalKeys, nameOf } from '../fleet';
+import { byUrgency, criticalKeys, nameOf, shownReasons } from '../fleet';
 import { form, time } from '../fmt';
 import { useStore } from '../store';
 import { isTagFilter, matchesTags } from '../tags';
@@ -11,10 +11,10 @@ import { TonightRows } from './FleetProgress';
 import FleetStrip from './FleetStrip';
 import { MonitorLine, SilentCard } from './Insights';
 import { Illustration, ReasonIcon } from './marks';
-import { answerText } from './MorningSummary';
+import { answerText, RerunNote } from './MorningSummary';
 import { TagSelection } from './Tags';
 
-const reasonOf = (s: MonitorServer) => s.attention.find((a) => a.level === 'critical') ?? s.attention[0];
+const reasonOf = (s: MonitorServer) => shownReasons(s)[0];
 
 // Настінний екран: без контактів, позначок і кнопок дій.
 export default function WallScreen({ version }: { version: string }) {
@@ -57,6 +57,7 @@ export default function WallScreen({ version }: { version: string }) {
       {cause && <p className="wall-cause"><strong>{cause.title}: {cause.serverIds.length} із {cause.total}.</strong> Схоже на спільну причину.</p>}
       {overview && <FleetStrip servers={servers} rows={nights[ROWS_QUERY]} height={140} maxBar={200} />}
       {all.length > 0 && tonight.data && <TonightRows data={tonight.data} selected={new Set(servers.map((s) => s.id))} />}
+      <RerunNote servers={servers} plain />
       {overview && problems.length === 0 && total > 0 && fresh === total && !stale && <p className="wall-calm"><Illustration calm size={160} />Усе гаразд, діяти не треба</p>}
       {problems.length > 0 && (
         <ul className="wall-list">

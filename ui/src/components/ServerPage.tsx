@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, approveServer, getCard } from '../api';
-import { nameOf, shownReasons } from '../fleet';
+import { lastRunFailed, nameOf, rerunFailed, RERUN_TEXT, shownReasons } from '../fleet';
 import { age } from '../fmt';
 import { IconChevronLeft, IconCritical, IconSuccess, IconWarning } from '../icons';
 import type { TabId } from '../router';
 import { useStore } from '../store';
 import type { ServerCard } from '../types';
 import { useLoad } from '../useLoad';
+import { newestVersion } from '../version';
 import About from './About';
 import ContactCard from './ContactCard';
 import HistoryTab from './HistoryTab';
@@ -35,14 +36,14 @@ function Card({ card, tab, reload }: { card: ServerCard; tab: TabId; reload: () 
   const tone = server.status === 'pending' || server.status === 'revoked' ? 'warn' : !copies.fresh || group === 'action' ? 'bad' : group === 'review' ? 'warn' : 'good';
   const headline = server.status === 'pending' ? 'Очікує підтвердження'
     : server.status === 'revoked' ? 'Ключ відкликано'
-    : !copies.fresh ? (!copies.localOkAt ? 'Повної копії в даних монітора немає' : Date.now() - Date.parse(copies.localOkAt) > card.backupOverdueHours * 3_600_000 ? `Свіжої копії немає ${age(copies.localOkAt)}` : 'Останній запуск повної копії не дав')
+    : !copies.fresh ? (!copies.localOkAt ? 'Повної копії в даних монітора немає' : rerunFailed(server) ? RERUN_TEXT : lastRunFailed(server) ? 'Останній запуск повної копії не дав' : `Свіжої копії немає ${age(copies.localOkAt)}`)
     : group === 'action' ? 'Свіжа копія є, але потрібна дія'
     : group === 'review' ? 'Свіжа копія є, є зауваження' : copies.localOnly ? 'Копія лише на цьому сервері' : 'Свіжа копія є, зауважень немає';
   const problem = (tab: TabId) => server.attention.some((a) => (TAB_OF[a.key.split(':')[0]] ?? 'state') === tab);
   const tabs: TabDef[] = ([['state', 'Стан'], ['services', 'Служби BRAVO'], ['schedule', 'Розклад'], ['about', 'Про сервер'], ['history', 'Історія']] as const)
     .map(([id, label]) => ({ id, label, problem: server.status === 'approved' && problem(id) }));
   const siblings = overview?.servers.filter((s) => s.institution_code === server.institution_code).length ?? 1;
-  const version = overview?.summary.versions.find((v) => v.version !== null)?.version;
+  const version = newestVersion(overview?.summary.versions ?? []);
   const reasons = shownReasons(server).filter((a) => a.text !== headline && a.key !== 'pending');
   const approve = async () => {
     setBusy(true);

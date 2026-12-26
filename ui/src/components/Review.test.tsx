@@ -97,8 +97,8 @@ describe('зауваження рев’ю P2', () => {
   it('незнайомий знак ночі — це немає даних, а не вчорашній успіх', async () => {
     install(overview([one]), (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(fleetNights(['a'], 'OX'))) : undefined));
     render(<App />);
-    await screen.findByText(/останній запуск копії/);
-    expect(document.querySelector('.run-line')).toHaveTextContent('невідомо');
+    await screen.findByText(/остання ніч/);
+    expect(document.querySelector('.run-line')).toHaveTextContent('остання ніч: невідомо');
     expect(document.querySelector('.matrix')!.getAttribute('aria-label')).toContain('немає даних');
   });
 });
