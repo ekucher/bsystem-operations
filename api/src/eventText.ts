@@ -57,11 +57,15 @@ interface Step extends Words {
 
 // Toolkit після 5.3.0: «недостатньо місця: D: вільно 5,00 ГБ із 200,00 ГБ,
 // потрібно 20,00 ГБ; E: не перевірено». Копіювання до 5.3.0 включно називає
-// шлях із кодом причини, обслуговування — нічого.
+// шлях із кодом причини («D:\LIMS: AccessUnavailable»), обслуговування — нічого.
 const DISK_TITLE = 'Місце на диску';
+const NOT_MEASURED = /\b(AccessUnavailable|AccessUndetermined|CapacityUndetermined|VolumeResolutionFailed)\w*/;
+const LOW_REASON = /\b(EstimatedRequirementNotMet|BelowF\w+)/;
 function diskWords(details: string): Words {
-  if (/^місце не перевірено/.test(details)) {
-    const drives = [...details.matchAll(/([A-Z]:|мережева папка) не перевірено/g)].map((found) => found[1]);
+  const unchecked = [...details.matchAll(/([A-Z]:|мережева папка|том) не перевірено/g)].map((found) => found[1]);
+  const named = [...new Set([...details.matchAll(/(?<![\p{L}\d])([A-Z]:)\\/giu)].map((found) => found[1].toUpperCase()))];
+  if (/^місце не перевірено/.test(details) || (NOT_MEASURED.test(details) && !LOW_REASON.test(details))) {
+    const drives = unchecked.length > 0 ? unchecked : named;
     return {
       text: `Місце не перевірено${drives.length > 0 ? `: ${drives.join(', ')}` : ''}`,
       meaning: 'BRAVO не змогла дізнатися, скільки вільного місця.',
@@ -72,15 +76,14 @@ function diskWords(details: string): Words {
   if (low.length > 0) {
     return {
       text: `Замало місця на диску ${low.map(([, drive, free, total]) => `${drive} вільно ${free} із ${total}`).join('; ')}`,
-      meaning: `BRAVO потрібно щонайменше ${low.map(([, drive, , , need]) => (low.length > 1 ? `${drive} ${need}` : need)).join(', ')}.`,
+      meaning: `BRAVO потрібно щонайменше ${low.map(([, drive, , , need]) => (low.length > 1 ? `${drive} ${need}` : need)).join(', ')}.${unchecked.length > 0 ? ` Не перевірено: ${unchecked.join(', ')}.` : ''}`,
       action: 'Звільніть місце, але не видаляйте копії.',
     };
   }
-  const named = [...new Set([...details.matchAll(/(?<![\p{L}\d])([A-Z]:)\\/gu)].map((found) => found[1]))];
   return {
     text: `Замало місця на диску${named.length > 0 ? ` ${named.join(', ')}` : ''}`,
-    meaning: `Для роботи BRAVO місця може не вистачити. ${named.length > 0 ? 'Скільки' : 'На якому диску і скільки'} бракує, сервер не передав.`,
-    action: 'Подивіться вільне місце на дисках сервера й звільніть його, але не видаляйте копії.',
+    meaning: named.length > 0 ? 'Для роботи BRAVO місця може не вистачити. Скільки бракує, сервер не передав.' : 'Для роботи BRAVO місця може не вистачити, або диск недоступний. Який диск, сервер не передав.',
+    action: 'Перевірте диски сервера. Якщо місця мало, звільніть його, але не видаляйте копії.',
   };
 }
 const NETWORK_COPY: Step = {
@@ -222,8 +225,8 @@ type StageFacts = Pick<StageView, 'name' | 'status' | 'details'>;
 // Пояснення без змісту для людини: лишається тільки в подробицях.
 const TECHNICAL_NOTE = /у журнал|LOG|^проблем: \d+/;
 
-// BAZA — окрема резервна копія: її назва завжди з BAZA, щоб успіх не читався як
-// успіх нічної копії.
+// BAZA не «копіюється», а «синхронізується»: успіх не має читатися як успіх
+// нічної копії.
 const bazaPart = (part: string): string => (part === 'WWW' ? 'BAZA WWW' : 'BAZA');
 
 // Ремонт бази обірвано посеред зміни файлів: доки базу не перевірять, BRAVO
@@ -307,26 +310,26 @@ const BAD_NAMES = /INCOMPATIBLE_NAME|несумісн\S+ (?:з SFTP )?імен/;
 
 function bazaTransferStep(part: string, details: string): Step {
   const what = bazaPart(part);
-  const title = `Резервна копія ${what} в хмарі`;
+  const title = `Синхронізація ${what} з хмарою`;
   if (FILES_DIFFER.test(details)) {
     return {
       title,
-      text: `Передачу резервної копії ${what} зупинено: файли відрізняються від уже переданих`,
+      text: `Синхронізацію ${what} з хмарою зупинено: файли відрізняються від уже переданих`,
       meaning: 'BRAVO береже передану копію від перезапису. Файли могли змінити навмисно, пошкодити або зашифрувати.',
       action: `Терміново: нічого не видаляйте й не перезаписуйте. ${ASK_ADMIN}`,
       warns: true,
     };
   }
   if (BAD_NAMES.test(details)) {
-    return { title, text: 'Назва файла не підходить для хмари', meaning: `Такі файли до резервної копії ${what} в хмарі не потрапляють.`, action: ASK_ADMIN, warns: true };
+    return { title, text: 'Назва файла не підходить для хмари', meaning: `Такі файли ${what} у хмару не потрапляють.`, action: ASK_ADMIN, warns: true };
   }
   if (details.includes('буде передано наступним запуском')) {
     return { title, text: `Найновіші файли ${what} буде передано наступного разу`, action: 'Нічого не робіть.', warns: true };
   }
   if (/STATE_INVALID|STATE_NOT_INITIALIZED|RECONCILIATION_REQUIRED/.test(details)) {
-    return { title, text: `Резервну копію ${what} в хмарі не підтверджено`, meaning: 'BRAVO не може довести, що в хмару передано все.', action: `Нічого не видаляйте. ${ASK_ADMIN}` };
+    return { title, text: `Синхронізацію ${what} з хмарою не підтверджено`, meaning: 'BRAVO не може довести, що в хмару передано все.', action: `Нічого не видаляйте. ${ASK_ADMIN}` };
   }
-  const text = `Резервну копію ${what} не передано в хмару`;
+  const text = `Не синхронізовано ${what} з хмарою`;
   const meaning = 'Нові файли могли не потрапити за межі сервера.';
   if (/^INCOMPLETE\b|не вдалося відкрити SFTP-сесію/.test(details)) {
     return { title, text, meaning, action: CHECK_SFTP };
@@ -335,7 +338,7 @@ function bazaTransferStep(part: string, details: string): Step {
   if (details === '' || TECHNICAL_NOTE.test(details)) {
     return {
       title,
-      text: `Проблема з резервною копією ${what} в хмарі`,
+      text: `Проблема із синхронізацією ${what} з хмарою`,
       meaning: 'Причини не названо: це може бути і зв’язок, і змінені файли.',
       action: `Нічого не видаляйте й не перезаписуйте. ${CHECK_SFTP}`,
     };
@@ -375,9 +378,9 @@ function stepOf({ name, status, details }: StageFacts, exitCode: unknown): Step 
   if (local) {
     const what = bazaPart(local[1] ?? local[2]);
     return {
-      title: `Резервна копія ${what} на сервері`,
-      text: `Резервна копія ${what} на сервері неповна`,
-      meaning: 'Нових файлів може в ній не бути.',
+      title: `Синхронізація ${what} на сервері`,
+      text: `${what} на сервері синхронізовано не повністю`,
+      meaning: 'Нових файлів може не бути в копії на сервері.',
       action: `Перевірте диск і чи файли на місці. Якщо так: ${askAdmin}`,
       warns: true,
     };
@@ -732,7 +735,7 @@ function healthTitle(payload: unknown): string {
 
 function bazaTitle({ details }: LoosePayload): string {
   const sent = isRecord(details.components) && Object.values(details.components).some((part) => isRecord(part) && part.success === true);
-  return sent ? 'Резервну копію BAZA передано' : 'Синхронізацію BAZA виконано';
+  return sent ? 'BAZA синхронізовано з хмарою' : 'Синхронізацію BAZA виконано';
 }
 
 function copyTitle(loose: LoosePayload): string | null {
@@ -773,7 +776,7 @@ export const STATUS_COLUMNS: { key: StatusColumn; title: string; hint: string }[
   { key: 'backup', title: 'Резервна копія', hint: 'чи є на сервері свіжа перевірена копія' },
   { key: 'sftp', title: 'Хмара', hint: 'чи передано копію поза сервер' },
   { key: 'smb', title: 'Мережева папка', hint: 'чи передано копію в мережеву папку' },
-  { key: 'baza', title: 'Копія BAZA', hint: 'чи скопійовано файли BAZA на сервері й у хмару' },
+  { key: 'baza', title: 'Синхронізація BAZA', hint: 'чи синхронізовано файли BAZA на сервері й у хмарі' },
   { key: 'services', title: STEPS.get('Керовані служби')!.title, hint: 'чи працюють служби, які не вимкнено навмисно' },
   { key: 'disk', title: DISK_TITLE, hint: 'чи досить його для копій і роботи BRAVO' },
   { key: 'repair', title: 'Ремонт бази', hint: 'чи відремонтовано базу за останні 7 днів' },
@@ -795,7 +798,7 @@ export const STATUS_WORDS = {
   stale: { text: 'Прострочено: свіжого результату немає', meaning: 'Останній результат був добрий, але вже застарів.', action: CHECK_TASKS },
   staleBaza: {
     text: 'Прострочено: свіжого результату немає',
-    meaning: 'Останній результат був добрий, але вже застарів. Якщо копіювання BAZA вимкнули навмисно, це не збій.',
+    meaning: 'Останній результат був добрий, але вже застарів. Якщо синхронізацію BAZA вимкнули навмисно, це не збій.',
     action: CHECK_TASKS,
   },
   staleRepair: { text: 'Не виконано за 7 днів', meaning: 'Базу мають ремонтувати щотижня.', action: `Перегляньте журнал обслуговування на сервері. Якщо причини не видно: ${askAdmin}` },

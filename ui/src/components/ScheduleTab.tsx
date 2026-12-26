@@ -11,7 +11,7 @@ import LoadState from './Load';
 import { duration } from './StageList';
 
 // Лише фактичні запуски з подій: плану, «пропущено» й «із запізненням» монітор ще не знає.
-const TASKS: [TaskRun['task'], string][] = [['ARCHIV', 'Резервна копія'], ['MAINTENANCE', 'Обслуговування'], ['HEALTH', 'Перевірка стану'], ['SyncBAZA', 'Резервна копія BAZA']];
+const TASKS: [TaskRun['task'], string][] = [['ARCHIV', 'Резервна копія'], ['MAINTENANCE', 'Обслуговування'], ['HEALTH', 'Перевірка стану'], ['SyncBAZA', 'Синхронізація BAZA']];
 const RESULT: Record<TaskRun['result'], string> = { ok: 'успішно', warning: 'є зауваження', error: 'збій', skipped: 'не запускалося' };
 const LOOK: Record<TaskRun['result'], string> = { ok: 'ontime', warning: 'late', error: 'error', skipped: 'missed' };
 const MARK: Record<TaskRun['result'], string> = { ok: '', warning: '!', error: '✕', skipped: '' };

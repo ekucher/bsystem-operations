@@ -48,7 +48,7 @@ const NAMES = {
   backup: 'Резервна копія',
   maintenance: 'Обслуговування',
   health: 'Перевірка стану',
-  bazaSync: 'Резервна копія BAZA',
+  bazaSync: 'Синхронізація BAZA',
 } as const;
 export type StateKey = keyof typeof NAMES;
 
@@ -103,9 +103,10 @@ function serviceReasons(services: AttentionInput['services']): AttentionReason[]
   });
 }
 
-// Причина, що сама називає резервну копію, назви не потребує.
+// Причина, що сама називає резервну копію чи синхронізацію BAZA, назви не потребує.
+const NAMES_ITSELF = /резервн\S+ копі|синхроніз\S+ BAZA|BAZA (WWW )?на сервері/i;
 const summary = (name: string, [first, ...rest]: ProblemCause[]): string =>
-  `${/резервн\S+ копі/i.test(first.text) && name.startsWith('Резервн') ? first.text : `${name}: ${lowerFirst(first.text)}`}${rest.length > 0 ? ` (і ще ${rest.length})` : ''}`;
+  `${NAMES_ITSELF.test(first.text) && /^(Резервн|Синхроніз)/.test(name) ? first.text : `${name}: ${lowerFirst(first.text)}`}${rest.length > 0 ? ` (і ще ${rest.length})` : ''}`;
 
 const explained = (causes: ProblemCause[]): Pick<AttentionReason, 'meaning' | 'action' | 'tech'> => {
   const [{ meaning, action }] = causes;

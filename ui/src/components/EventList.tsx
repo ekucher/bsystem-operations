@@ -6,7 +6,7 @@ import { TechDetails } from './Advice';
 import { isBadStage, Stages } from './StageList';
 
 const KIND: Record<MonitorEvent['kind'], [typeof IconList, string]> = {
-  backup: [IconArchive, 'Копія'], baza: [IconFolder, 'Копія BAZA'], maintenance: [IconWrench, 'Обслуговування'], health: [IconPulse, 'Перевірка стану'], other: [IconList, 'Інше'],
+  backup: [IconArchive, 'Копія'], baza: [IconFolder, 'Синхронізація BAZA'], maintenance: [IconWrench, 'Обслуговування'], health: [IconPulse, 'Перевірка стану'], other: [IconList, 'Інше'],
 };
 const RESULT = { success: 'успішно', warning: 'є зауваження', critical: 'збій', skipped: 'не запускалося' };
 

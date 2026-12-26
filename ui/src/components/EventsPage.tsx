@@ -59,7 +59,7 @@ export default function EventsPage() {
           <input type="search" value={f.text} onChange={(e) => set({ text: e.target.value })} />
         </label>
         {select('Результат', 'result', [['bad', 'з проблемами'], ['all', 'усі']])}
-        {select('Вид', 'kind', [['all', 'усі'], ['backup', 'копія'], ['baza', 'копія BAZA'], ['maintenance', 'обслуговування'], ['health', 'перевірка стану'], ['other', 'інше']])}
+        {select('Вид', 'kind', [['all', 'усі'], ['backup', 'копія'], ['baza', 'синхронізація BAZA'], ['maintenance', 'обслуговування'], ['health', 'перевірка стану'], ['other', 'інше']])}
         <TagFilterMenu />
       </div>
       <TagSelection outside={outside} />

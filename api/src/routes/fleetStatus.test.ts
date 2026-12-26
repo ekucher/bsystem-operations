@@ -73,7 +73,7 @@ describe('стан серверів', () => {
     const { columns, servers } = await status();
     expect(columns.map(({ key }) => key)).toEqual(ALL);
     expect(columns.map(({ title }) => title)).toEqual([
-      'Резервна копія', 'Хмара', 'Мережева папка', 'Копія BAZA', 'Служби BRAVO', 'Місце на диску', 'Ремонт бази', 'Розмір файлів бази', 'Запас номерів', 'Журнали', 'Зв’язок',
+      'Резервна копія', 'Хмара', 'Мережева папка', 'Синхронізація BAZA', 'Служби BRAVO', 'Місце на диску', 'Ремонт бази', 'Розмір файлів бази', 'Запас номерів', 'Журнали', 'Зв’язок',
     ]);
     expect(servers).toHaveLength(1);
     expect(servers[0]).toMatchObject({ serverId: good, state: 'ok', lastSeenAt: NOW, other: null, cells: { backup: { text: 'Гаразд', at: '2026-01-13T22:00:00.000Z' } } });
@@ -223,7 +223,7 @@ describe('стан серверів: копія, хмара, папка, BAZA', 
     sync(failedBaza, '2026-01-14T02:00:00.000Z', 'ERROR', { exitCode: 50, components: { BAZA_APP: { status: 'MUTATION_VIOLATION', success: false, error: 'змінено вже підтверджені файли: 3' } } });
     expect((await row(failedBaza)).cells).toMatchObject({
       backup: { state: 'ok' }, sftp: { state: 'ok' },
-      baza: { state: 'error', text: 'Передачу резервної копії BAZA зупинено: файли відрізняються від уже переданих', action: expect.stringContaining('нічого не видаляйте') },
+      baza: { state: 'error', text: 'Синхронізацію BAZA з хмарою зупинено: файли відрізняються від уже переданих', action: expect.stringContaining('нічого не видаляйте') },
     });
   });
 

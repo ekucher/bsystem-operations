@@ -36,7 +36,7 @@ function open(hash: string, s: MonitorServer) {
     if (url.includes('/runs')) {
       const run = (eventId: number, task: string, finishedAt: string, text: string) => ({ eventId, task, startedAt: finishedAt, finishedAt, durationMs: 60_000, result: 'ok', text });
       return json({ from: '2026-12-25T10:00:00.000Z', to: NOW, plan: null, lastHeartbeatAt: null, runs: [
-        run(3, 'HEALTH', '2026-12-26T14:30:00.000Z', PASSED), run(2, 'SyncBAZA', '2026-12-26T09:00:00.000Z', 'Резервну копію BAZA передано'), run(1, 'ARCHIV', '2026-12-25T21:00:00.000Z', 'Повна копія, частин 2 з 2'),
+        run(3, 'HEALTH', '2026-12-26T14:30:00.000Z', PASSED), run(2, 'SyncBAZA', '2026-12-26T09:00:00.000Z', 'BAZA синхронізовано з хмарою'), run(1, 'ARCHIV', '2026-12-25T21:00:00.000Z', 'Повна копія, частин 2 з 2'),
       ] });
     }
     if (url.endsWith('/admin/servers')) return json(overview([s]));
@@ -146,13 +146,13 @@ describe('тексти для оператора', () => {
   it('розклад: зрозумілі назви, вибрано найновіший запуск, шкала до поточного часу', async () => {
     open('#/server/a/schedule', server({ id: 'a' }));
     expect(await screen.findByText(/^Перевірка стану, 26\.12, 16:30, успішно, 1 хв: Пройдено 7 з 7$/)).toBeInTheDocument();
-    const [copy, baza] = ['Резервна копія, 25.12', 'Резервна копія BAZA, 26.12'].map((name) => screen.getByRole('button', { name: new RegExp(`^${name}`) }));
+    const [copy, baza] = ['Резервна копія, 25.12', 'Синхронізація BAZA, 26.12'].map((name) => screen.getByRole('button', { name: new RegExp(`^${name}`) }));
     expect(parseFloat(baza.style.left)).toBeGreaterThan(parseFloat(copy.style.left));
     const health = screen.getByRole('button', { name: /^Перевірка стану, 26\.12/ });
     expect(parseFloat(health.style.left)).toBeLessThan(99.5);
     expect(document.querySelector('.tl-axis')).toHaveTextContent('16:40');
     fireEvent.click(baza);
-    expect(screen.getByText(/Резервну копію BAZA передано$/)).toBeInTheDocument();
+    expect(screen.getByText(/BAZA синхронізовано з хмарою$/)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/BRAVO_|SyncBAZA|екземпляр/);
   });
 

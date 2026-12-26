@@ -108,9 +108,9 @@ describe('словник кроків', () => {
 });
 
 describe('передача BAZA: статуси BRAVO.BazaSync', () => {
-  const STOPPED = 'Передачу резервної копії BAZA зупинено: файли відрізняються від уже переданих';
-  const NOT_SENT = 'Резервну копію BAZA не передано в хмару';
-  const NOT_PROVEN = 'Резервну копію BAZA в хмарі не підтверджено';
+  const STOPPED = 'Синхронізацію BAZA з хмарою зупинено: файли відрізняються від уже переданих';
+  const NOT_SENT = 'Не синхронізовано BAZA з хмарою';
+  const NOT_PROVEN = 'Синхронізацію BAZA з хмарою не підтверджено';
   const BAD_NAME = 'Назва файла не підходить для хмари';
   // Статус, пояснення, текст, чи до місця порада про інтернет.
   const cases: [string, string, string, boolean][] = [
@@ -151,7 +151,7 @@ describe('передача BAZA: статуси BRAVO.BazaSync', () => {
 
   it('перевірка стану причини не називає — порада не відкидає жодної', () => {
     expect(failure('SFTP: BAZA_WWW', 'проблем: 1')).toMatchObject({
-      text: 'Проблема з резервною копією BAZA WWW в хмарі',
+      text: 'Проблема із синхронізацією BAZA WWW з хмарою',
       meaning: 'Причини не названо: це може бути і зв’язок, і змінені файли.',
       action: expect.stringMatching(/^Нічого не видаляйте й не перезаписуйте\. Перевірте інтернет/),
     });
@@ -200,7 +200,7 @@ describe('рядок події', () => {
 
   it('успіх нічної копії та копії BAZA читаються по-різному', () => {
     expect(eventTitle('backup', 'ok', copy('COMPLETE'))).toBe('Повна копія, частин 2 з 2');
-    expect(eventTitle('baza', 'ok', { message: 'm', details: { syncBaza: true, components: { BAZA_APP: { success: true } } } })).toBe('Резервну копію BAZA передано');
+    expect(eventTitle('baza', 'ok', { message: 'm', details: { syncBaza: true, components: { BAZA_APP: { success: true } } } })).toBe('BAZA синхронізовано з хмарою');
     expect(eventTitle('baza', 'ok', { message: 'm', details: { syncBaza: true } })).toBe('Синхронізацію BAZA виконано');
   });
 
@@ -209,9 +209,15 @@ describe('рядок події', () => {
     const one = cause('недостатньо місця: D: вільно 5,00 ГБ із 1\u00a0200,00 ГБ, потрібно 20,00 ГБ');
     expect(one).toMatchObject({ text: 'Замало місця на диску D: вільно 5,00 ГБ із 1\u00a0200,00 ГБ', meaning: 'BRAVO потрібно щонайменше 20,00 ГБ.' });
     expect(cause('мало місця: C: вільно 18,00 ГБ із 200,00 ГБ, потрібно 20,00 ГБ; D: вільно 1,00 ГБ із 50,00 ГБ, потрібно 5,00 ГБ; E: не перевірено'))
-      .toMatchObject({ text: 'Замало місця на диску C: вільно 18,00 ГБ із 200,00 ГБ; D: вільно 1,00 ГБ із 50,00 ГБ', meaning: 'BRAVO потрібно щонайменше C: 20,00 ГБ, D: 5,00 ГБ.' });
+      .toMatchObject({ text: 'Замало місця на диску C: вільно 18,00 ГБ із 200,00 ГБ; D: вільно 1,00 ГБ із 50,00 ГБ', meaning: 'BRAVO потрібно щонайменше C: 20,00 ГБ, D: 5,00 ГБ. Не перевірено: E:.' });
     expect(cause('місце не перевірено: D: не перевірено').text).toBe('Місце не перевірено: D:');
     expect(cause('місце не перевірено').text).toBe('Місце не перевірено');
+    // Копіювання 5.3.0 надсилає problems: недоступний диск — не нестача місця.
+    const problem = (text: string) => describeProblems({ message: 'x', details: { problems: [text] } })[0];
+    expect(problem('D:\\LIMS\\ARC: AccessUnavailable')).toBe('Місце не перевірено: D:');
+    expect(problem('d:\\LIMS: CapacityUndetermined')).toBe('Місце не перевірено: D:');
+    expect(problem('\\\\server\\share: VolumeResolutionFailed')).toBe('Місце не перевірено');
+    expect(problem('D:\\LIMS: BelowFallbackFloorNoEstimate')).toBe('Замало місця на диску D:');
     // Копіювання 5.3.0: шлях і код причини; обслуговування — без подробиць.
     expect(cause('Недостатньо вільного місця або не вдалося перевірити локальні диски: D:\\LIMS\\ARC: EstimatedRequirementNotMet').text).toBe('Замало місця на диску D:');
     for (const unknown of [null, 'недостатньо місця']) expect(cause(unknown)).toMatchObject({ text: 'Замало місця на диску', meaning: expect.stringContaining('сервер не передав') });
