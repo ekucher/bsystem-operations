@@ -38,7 +38,7 @@ export function Places({ card, ofLastCopy = false }: { card: ServerCard; ofLastC
   return (
     <ul className="places">
       <Place Type={IconServer} label="На сервері" at={copies.localOkAt} state="ok" staleHours={hours} />
-      <Place Type={IconCloudUp} label="SFTP" at={copies.sftp.at} state={sftp} staleHours={hours} />
+      <Place Type={IconCloudUp} label="Хмара" at={copies.sftp.at} state={sftp} staleHours={hours} />
       <Place Type={IconFolder} label="Мережева папка" at={copies.smb.at} state={smb} staleHours={hours} />
     </ul>
   );

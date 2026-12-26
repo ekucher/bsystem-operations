@@ -1,4 +1,5 @@
 import type { Db } from './db.js';
+import { cloudTerms } from './eventText.js';
 import { eventTime, type EventStream } from './eventStream.js';
 import { DAY_MS, nightOf, nightStartMs, oldestDetailedNight } from './kyivTime.js';
 import type { CopyState, RunOutcome } from './monitorViews.js';
@@ -214,6 +215,9 @@ export interface CopyTotals {
   max_enabled: number | null;
 }
 
+// Причини, збережені до «Хмари», читаються вже новими словами.
+const readable = (row: BackupNightRow): BackupNightRow => (row.reason === null ? row : { ...row, reason: cloudTerms(row.reason) });
+
 export class NightStore {
   constructor(private readonly db: Db) {}
 
@@ -244,7 +248,7 @@ export class NightStore {
       )
       .all(...[from, serverId].filter((value) => value !== null)) as BackupNightRow[];
     const grouped = new Map<string, BackupNightRow[]>();
-    for (const row of rows) {
+    for (const row of rows.map(readable)) {
       const list = grouped.get(row.server_id);
       if (list) {
         list.push(row);
@@ -256,9 +260,10 @@ export class NightStore {
   }
 
   backupNights(serverId: string, from: string, to: string): BackupNightRow[] {
-    return this.db
+    const rows = this.db
       .prepare('SELECT * FROM backup_nights WHERE server_id = ? AND night BETWEEN ? AND ? ORDER BY night')
       .all(serverId, from, to) as BackupNightRow[];
+    return rows.map(readable);
   }
 
   firstNight(serverId: string): string | null {

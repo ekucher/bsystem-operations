@@ -25,11 +25,11 @@
   "group": "action",
   "since": "new",
   "attention": [
-    { "key": "offsite:sftp", "level": "critical", "text": "Копія лише на сервері: SFTP її не прийняв", "action": "Перевірте інтернет і доступ до SFTP. Якщо доступ є: …", "tech": "крок «SFTP: резервні копії», збій: немає з'єднання", "at": "2026-12-25T21:58:00.000Z" },
+    { "key": "offsite:sftp", "level": "critical", "text": "Копія лише на сервері: хмара її не прийняла", "action": "Перевірте інтернет і доступ до хмари. Якщо доступ є: …", "tech": "крок «SFTP: резервні копії», збій: немає з'єднання", "at": "2026-12-25T21:58:00.000Z" },
     { "key": "maintenance:last", "level": "warning", "text": "Обслуговування: журнали програми не оброблено", "action": "Не терміново: перегляньте журнал на сервері.", "tech": "крок «Обробка trace і логів», увага", "at": "2026-12-25T23:24:00.000Z" }
   ],
   "acknowledgement": {
-    "kind": "work", "by": "olena", "at": "2026-12-26T06:40:00.000Z", "until": "2026-12-27T06:00:00.000Z", "note": "Чекаємо на SFTP",
+    "kind": "work", "by": "olena", "at": "2026-12-26T06:40:00.000Z", "until": "2026-12-27T06:00:00.000Z", "note": "Чекаємо на хмару",
     "problemKeys": ["offsite:sftp"], "active": true, "closedAt": null, "inactiveReason": null, "newProblemKeys": []
   },
   "copies": {
@@ -56,7 +56,7 @@
     "total": 12, "fresh": 9, "pending": 1, "inWork": 1,
     "groups": { "action": 5, "review": 3, "ok": 5, "revoked": 0 },
     "since": { "new": 1, "ongoing": 4, "resolved": 2 },
-    "commonCauses": [{ "key": "offsite:sftp", "title": "SFTP не прийняв копії", "total": 11, "serverIds": ["…"], "groupedServerIds": ["…"] }],
+    "commonCauses": [{ "key": "offsite:sftp", "title": "Хмара не прийняла копії", "total": 11, "serverIds": ["…"], "groupedServerIds": ["…"] }],
     "silent": null,
     "lastSignalAt": "2026-12-26T06:58:00.000Z",
     "versions": [{ "version": "5.3.0", "servers": 9, "notFresh": 1 }, { "version": null, "servers": 1, "notFresh": 1 }]
@@ -88,8 +88,8 @@
 - `backup:unrecognized` — прийшов звіт про копіювання, якого монітор не розуміє. Стан копії лишається за попереднім зрозумілим прогоном.
 - Відоме обмеження: ключ беруть з однієї події. Якщо про один збій прийде спершу подія без причини й коду завершення (`backup:failed:last`), а потім підсумкова з кодом (`backup:failed:код 40`), це два різні ключі: взята в роботу справа закриється, а проблема стане новою. Перевірені BRAVO-Toolkit 5.2 і 5.3 такої пари зі станом копії не надсилають.
 - `health:log` — дві останні перевірки стану поспіль лишили в журналі сервера більше попереджень, ніж звично (`usualLogWarnings`). Нова постійна причина стає звичною приблизно за 8 діб.
-- Крім `text`, причина може мати `meaning` (що це означає), `action` (що робити) і `tech` (код, крок Toolkit, шлях — лише для «Подробиці для техпідтримки»). Поля немає — сказати нічого. Усі тексти складає API (`api/src/eventText.ts`), екран їх не перекладає.
-- Нові ключі можливі: показувати `text`, а не розбирати ключ. Якщо друге місце копію прийняло, текст це каже: «SFTP не прийняв копію, у мережевій папці вона є».
+- Крім `text`, причина може мати `meaning` (що це означає), `action` (що робити) і `tech` (код, крок Toolkit, шлях — лише для «Подробиці для техпідтримки»). Поля немає — сказати нічого. Усі тексти складає API (`api/src/eventText.ts`), екран їх не перекладає. У текстах для людини SFTP називається «хмара»; «SFTP» лишається в `tech`, `name`, `details` і `message`.
+- Нові ключі можливі: показувати `text`, а не розбирати ключ. Якщо друге місце копію прийняло, текст це каже: «Хмара не прийняла копію, у мережевій папці вона є».
 
 ## Ночі парку: `GET /admin/fleet/nights?days=30`
 
@@ -135,10 +135,10 @@
   "lastBackup": {
     "eventId": 9001, "outcome": "local_only", "startedAt": "2026-12-25T21:00:00.000Z", "finishedAt": "2026-12-25T21:58:00.000Z", "durationMs": 3480000,
     "generationId": "20261225_230000", "published": 3, "enabled": 3, "sftp": "failed", "smb": "off",
-    "reasons": ["Збій копії на SFTP"], "tech": ["крок «SFTP: резервні копії», збій: немає з'єднання"],
+    "reasons": ["Збій копії в хмарі"], "tech": ["крок «SFTP: резервні копії», збій: немає з'єднання"],
     "stages": [
       { "name": "Архівація MODEL", "title": "Резервна копія бази (MODEL)", "status": "ok", "details": null, "durationMs": 1500 },
-      { "name": "SFTP: резервні копії", "title": "Копія на SFTP", "status": "error", "details": "немає з'єднання", "meaning": "Свіжа копія могла не потрапити за межі сервера.", "action": "Перевірте інтернет і доступ до SFTP. Якщо доступ є: …", "durationMs": 900 }
+      { "name": "SFTP: резервні копії", "title": "Копія в хмарі", "status": "error", "details": "немає з'єднання", "meaning": "Свіжа копія могла не потрапити за межі сервера.", "action": "Перевірте інтернет і доступ до хмари. Якщо доступ є: …", "durationMs": 900 }
     ]
   },
   "lastAttempt": null,
@@ -165,7 +165,7 @@
 ```json
 {
   "night": "2026-12-25", "state": "local_only", "startedAt": "2026-12-25T21:00:00.000Z", "finishedAt": "2026-12-25T21:58:00.000Z", "durationMs": 3480000,
-  "generationId": "20261225_230000", "published": 3, "enabled": 3, "attempts": 2, "reason": "Збій копії на SFTP",
+  "generationId": "20261225_230000", "published": 3, "enabled": 3, "attempts": 2, "reason": "Збій копії в хмарі",
   "sftp": "failed", "smb": "off", "maintenance": "error", "maintenanceDurationMs": 1800000, "health": "ok"
 }
 ```
@@ -181,9 +181,9 @@
 {
   "events": [{
     "id": 9001, "serverId": "…", "at": "2026-12-25T21:58:00.000Z", "receivedAt": "2026-12-25T21:58:02.000Z", "kind": "backup", "category": "backup", "severity": "ERROR",
-    "outcome": "error", "title": "Повна копія, частин 3 з 3. Збій копії на SFTP",
+    "outcome": "error", "title": "Повна копія, частин 3 з 3. Збій копії в хмарі",
     "message": "Копія 20261225_230000: повна, прогін ЧАСТКОВО (опубліковано 3 з 3, код завершення 50)",
-    "reasons": ["Збій копії на SFTP"], "tech": ["крок «SFTP: резервні копії», збій: немає з'єднання"], "stages": [], "details": { "exitCode": 50 }
+    "reasons": ["Збій копії в хмарі"], "tech": ["крок «SFTP: резервні копії», збій: немає з'єднання"], "stages": [], "details": { "exitCode": 50 }
   }],
   "next": "2026-12-25T21:58:00.000Z_9001"
 }
@@ -219,7 +219,7 @@
 ```json
 {
   "from": "2026-12-19T10:00:00.000Z", "to": "2026-12-26T07:00:00.000Z", "plan": null, "lastHeartbeatAt": "2026-12-26T06:58:00.000Z",
-  "runs": [{ "eventId": 9001, "task": "ARCHIV", "startedAt": "2026-12-25T21:00:00.000Z", "finishedAt": "2026-12-25T21:58:00.000Z", "durationMs": 3480000, "result": "error", "text": "Повна копія, частин 3 з 3. Збій копії на SFTP" }]
+  "runs": [{ "eventId": 9001, "task": "ARCHIV", "startedAt": "2026-12-25T21:00:00.000Z", "finishedAt": "2026-12-25T21:58:00.000Z", "durationMs": 3480000, "result": "error", "text": "Повна копія, частин 3 з 3. Збій копії в хмарі" }]
 }
 ```
 
@@ -243,7 +243,7 @@
 ### `PUT` і `DELETE /admin/servers/{id}/acknowledgement`
 
 ```json
-{ "kind": "work", "problemKeys": ["offsite:sftp"], "until": "2026-12-27T06:00:00.000Z", "note": "Чекаємо на SFTP" }
+{ "kind": "work", "problemKeys": ["offsite:sftp"], "until": "2026-12-27T06:00:00.000Z", "note": "Чекаємо на хмару" }
 ```
 
 - `problemKeys` — критичні ключі, які людина бачила на екрані (не з новішої відповіді): інакше проблема, що з'явилася тим часом, лишилася б непоміченою. Для `work` потрібен хоч один.

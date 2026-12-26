@@ -66,7 +66,7 @@ describe('результат копії', () => {
   });
   it('COMPLETE зі збоєм SFTP чи SMB — лише на сервері', () => {
     expect(summary(complete([...BASE, stage('SFTP: резервні копії', 'ERROR', 'немає з’єднання')], { exitCode: 50 }), 'ERROR'))
-      .toMatchObject({ outcome: 'local_only', sftp: 'failed', smb: 'off', reason: 'Збій копії на SFTP' });
+      .toMatchObject({ outcome: 'local_only', sftp: 'failed', smb: 'off', reason: 'Збій копії в хмарі' });
     expect(summary(complete([...BASE, stage('SFTP: резервні копії', 'OK'), stage('Копіювання архівів на NAS/SMB', 'ERROR')], { exitCode: 51 }), 'ERROR'))
       .toMatchObject({ outcome: 'local_only', sftp: 'ok', smb: 'failed' });
     expect(summary(complete([], { exitCode: 50 }), 'ERROR')).toMatchObject({ outcome: 'local_only', sftp: 'failed' });

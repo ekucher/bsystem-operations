@@ -144,12 +144,12 @@ function backupReasons(entry: LatestCategoryStatus, failedNights: number): Atten
       return stage ? { tech: stageCause(stage, exitCode).tech } : {};
     };
     if (run.sftp === 'failed') {
-      const text = kept(run.smb) ? 'SFTP не прийняв копію, у мережевій папці вона є' : 'Копія лише на сервері: SFTP її не прийняв';
+      const text = kept(run.smb) ? 'Хмара не прийняла копію, у мережевій папці вона є' : 'Копія лише на сервері: хмара її не прийняла';
       reasons.push({ key: 'offsite:sftp', level: 'critical', text, action: CHECK_SFTP, ...placeTech('SFTP'), at });
     }
     if (run.smb === 'failed') {
       const text = kept(run.sftp)
-        ? 'Мережева папка не прийняла копію, на SFTP вона є'
+        ? 'Мережева папка не прийняла копію, у хмарі вона є'
         : 'Копія лише на сервері: мережева папка її не прийняла';
       reasons.push({ key: 'offsite:smb', level: 'critical', text, action: CHECK_SMB, ...placeTech('SMB'), at });
     }

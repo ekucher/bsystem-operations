@@ -24,7 +24,7 @@ function Command({ text }: { text: string }) {
 }
 
 const sent = (state: Recovery['copies'][number]['sftp']): boolean => state === 'ok' || state === 'warning';
-const where = (c: Recovery['copies'][number]): string => ['на сервері', sent(c.sftp) && 'SFTP', sent(c.smb) && 'мережева папка'].filter(Boolean).join(' · ');
+const where = (c: Recovery['copies'][number]): string => ['на сервері', sent(c.sftp) && 'хмара', sent(c.smb) && 'мережева папка'].filter(Boolean).join(' · ');
 const ID = /^\d{8}_\d{6}(?:_\d+)?$/;
 
 function Sheet({ data, at }: { data: Recovery; at: number }) {
@@ -55,12 +55,12 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
             <p className="muted">ID {latest.generationId || 'невідомий'} · {latest.enabled === null ? 'кількість частин невідома' : `частин ${latest.published ?? '?'} з ${latest.enabled}`}</p>
             <ul className="places">
               <Place Type={IconServer} label="На сервері" at={latest.finishedAt} state="ok" staleHours={30} />
-              <Place Type={IconCloudUp} label="SFTP" at={sent(latest.sftp) ? latest.finishedAt : null} state={latest.sftp} staleHours={30} />
+              <Place Type={IconCloudUp} label="Хмара" at={sent(latest.sftp) ? latest.finishedAt : null} state={latest.sftp} staleHours={30} />
               <Place Type={IconFolder} label="Мережева папка" at={sent(latest.smb) ? latest.finishedAt : null} state={latest.smb} staleHours={30} />
             </ul>
             <p className="muted">За звітом сервера. Чи файл досі є, монітор не знає: перевірте кроком 1.</p>
             {data.baza.map((b) => (
-              <p key={b.component}><strong>Резервна копія {b.component} зберігається окремо:</strong> на сервері {b.localAt ? stamp(b.localAt) : 'немає даних'}; на SFTP {b.sftpAt ? stamp(b.sftpAt) : 'немає даних'}.</p>
+              <p key={b.component}><strong>Резервна копія {b.component} зберігається окремо:</strong> на сервері {b.localAt ? stamp(b.localAt) : 'немає даних'}; у хмарі {b.sftpAt ? stamp(b.sftpAt) : 'немає даних'}.</p>
             ))}
           </div>
           <div className="panel">
@@ -78,18 +78,18 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
             <ol className="recovery-steps">
               <li>Подивіться, які копії справді є.
                 <Command text={'.\\BRAVO_DATA_RESTORE.ps1 -ListGenerations'} />
-                {latest.sftp !== 'off' && <Command text={'.\\BRAVO_DATA_RESTORE.ps1 -ListGenerations -Source SFTP'} />}
+                {latest.sftp !== 'off' && <><p>Те саме в хмарі (SFTP — це хмара):</p><Command text={'.\\BRAVO_DATA_RESTORE.ps1 -ListGenerations -Source SFTP'} /></>}
               </li>
               {!gen && <li>ID цієї копії незвичного вигляду, тому команд із ним тут немає: візьміть ID зі списку з кроку 1.</li>}
               {gen && <li>Перевірте копію, нічого не змінюючи.<Command text={`.\\BRAVO_RESTORE_TEST.ps1 -GenerationId "${gen}"`} /></li>}
               {gen && <li>Розпакуйте в порожній каталог і подивіться на дані.<Command text={`.\\BRAVO_DATA_RESTORE.ps1 -GenerationId "${gen}" -Mode OutOfPlace -TargetPath "D:\\RESTORE_CHECK"`} />
                 {sent(latest.sftp) && (
                   <>
-                    <p>Якщо копії на сервері немає, беріть із SFTP:</p>
+                    <p>Якщо копії на сервері немає, беріть із хмари (SFTP — це хмара):</p>
                     <Command text={`.\\BRAVO_DATA_RESTORE.ps1 -GenerationId "${gen}" -Source SFTP -StagingPath "D:\\RESTORE_STAGING" -Mode OutOfPlace -TargetPath "D:\\RESTORE_CHECK"`} />
                   </>
                 )}
-                {sent(latest.smb) && <p className="muted">Параметр -Source приймає лише Local або SFTP: файли з мережевої папки спершу скопіюйте на сервер.</p>}
+                {sent(latest.smb) && <p className="muted">Параметр -Source приймає лише Local (сервер) або SFTP (хмара): файли з мережевої папки спершу скопіюйте на сервер.</p>}
               </li>}
               <li>Повернення даних у робочі каталоги — лише за OPERATIONS.md, розділ «Відновлення на чистий сервер».</li>
             </ol>

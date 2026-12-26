@@ -56,7 +56,7 @@ const open = (hash: string) => {
 };
 
 describe('екрани 1.1', () => {
-  it('аварія: невдала копія на SFTP не пропонується як джерело', async () => {
+  it('аварія: невдала копія в хмарі не пропонується як джерело', async () => {
     open(`#/server/${one.id}/recovery`);
     expect(await screen.findByRole('heading', { name: 'Аварія: з чого відновлювати' })).toBeInTheDocument();
     expect(screen.getAllByText(/20261225_230000/).length).toBeGreaterThan(0);

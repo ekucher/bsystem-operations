@@ -570,7 +570,7 @@ function commonCauses(approved: MonitoredServer[], now: Date): CommonCause[] {
   const has = (key: string) => (server: MonitoredServer): boolean => server.attention.some((reason) => reason.key.startsWith(key));
   // sameHealth — етап перевірки стану, що повторює ту саму проблему.
   const candidates: { key: string; title: string; base: MonitoredServer[]; found: MonitoredServer[]; sameHealth: string }[] = [
-    { key: 'offsite:sftp', title: 'SFTP не прийняв копії', place: 'sftp' as const, sameHealth: 'health:SFTP' },
+    { key: 'offsite:sftp', title: 'Хмара не прийняла копії', place: 'sftp' as const, sameHealth: 'health:SFTP' },
     { key: 'offsite:smb', title: 'Мережева папка не прийняла копії', place: 'smb' as const, sameHealth: 'health:NAS/SMB' },
   ].map(({ place, ...cause }) => {
     const base = reporting.filter(({ copies }) => copies[place].state !== 'off');

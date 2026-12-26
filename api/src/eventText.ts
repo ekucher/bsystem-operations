@@ -14,7 +14,7 @@ const askAdmin = 'натисніть „Скопіювати опис пробл
 const ASK_ADMIN = `Н${askAdmin.slice(1)}`;
 const SERVER_LOG = 'Перегляньте журнал на сервері.';
 // Зв'язок — найчастіша причина, але не єдина: порада має лишати й іншу.
-export const CHECK_SFTP = `Перевірте інтернет і доступ до SFTP. Якщо доступ є: ${askAdmin}`;
+export const CHECK_SFTP = `Перевірте інтернет і доступ до хмари. Якщо доступ є: ${askAdmin}`;
 export const CHECK_SMB = `Перевірте, чи папка доступна й чи є в ній місце. Якщо так: ${askAdmin}`;
 const RUN_SKIPPED = 'Не запускалося: ще тривала інша робота BRAVO';
 export const CHECK_SERVICES = 'Зараз перевірте вкладку „Служби BRAVO“.';
@@ -36,7 +36,7 @@ const EXIT_CODES = new Map<number, Words>([
   [41, { text: 'Копія не пройшла перевірку', meaning: 'Покладатися на неї не можна.', action: `Старих копій не видаляйте. ${ASK_ADMIN}` }],
   [42, { text: 'Контрольну суму копії не створено або вона не збіглася', action: `Старих копій не видаляйте. ${ASK_ADMIN}` }],
   [43, { text: 'Не вдалося відновити дані', action: `Терміново! Повторно не запускайте, копій не видаляйте. ${ASK_ADMIN}` }],
-  [50, { text: 'Копію не передано на SFTP', action: CHECK_SFTP }],
+  [50, { text: 'Копію не передано в хмару', action: CHECK_SFTP }],
   [51, { text: 'Копію не передано в мережеву папку', action: CHECK_SMB }],
   [60, { text: 'Обслуговування завершилося зі збоєм', action: 'Перевірте місце на диску та служби.' }],
   [70, { text: 'Перевірка знайшла проблему', action: ASK_ADMIN }],
@@ -98,7 +98,7 @@ const STEPS = new Map<string, Step>([
   ['Перевірка шляхів', { title: 'Доступ до каталогів', text: 'Каталог недоступний', action: 'Перевірте диск і права на каталоги.' }],
   [
     'SFTP: резервні копії',
-    { title: 'Копія на SFTP', text: 'Збій копії на SFTP', meaning: 'Свіжа копія могла не потрапити за межі сервера.', action: CHECK_SFTP },
+    { title: 'Копія в хмарі', text: 'Збій копії в хмарі', meaning: 'Свіжа копія могла не потрапити за межі сервера.', action: CHECK_SFTP },
   ],
   ['SMB', NETWORK_COPY],
   ['Копіювання архівів на NAS/SMB', NETWORK_COPY],
@@ -260,7 +260,7 @@ const BAD_NAMES = /INCOMPATIBLE_NAME|несумісн\S+ (?:з SFTP )?імен/;
 
 function bazaTransferStep(part: string, details: string): Step {
   const what = bazaPart(part);
-  const title = `Резервна копія ${what} на SFTP`;
+  const title = `Резервна копія ${what} в хмарі`;
   if (FILES_DIFFER.test(details)) {
     return {
       title,
@@ -271,15 +271,15 @@ function bazaTransferStep(part: string, details: string): Step {
     };
   }
   if (BAD_NAMES.test(details)) {
-    return { title, text: 'Назва файла не підходить для SFTP', meaning: `Такі файли до резервної копії ${what} на SFTP не потрапляють.`, action: ASK_ADMIN, warns: true };
+    return { title, text: 'Назва файла не підходить для хмари', meaning: `Такі файли до резервної копії ${what} в хмарі не потрапляють.`, action: ASK_ADMIN, warns: true };
   }
   if (details.includes('буде передано наступним запуском')) {
     return { title, text: `Найновіші файли ${what} буде передано наступного разу`, action: 'Нічого не робіть.', warns: true };
   }
   if (/STATE_INVALID|STATE_NOT_INITIALIZED|RECONCILIATION_REQUIRED/.test(details)) {
-    return { title, text: `Резервну копію ${what} на SFTP не підтверджено`, meaning: 'BRAVO не може довести, що на SFTP передано все.', action: `Нічого не видаляйте. ${ASK_ADMIN}` };
+    return { title, text: `Резервну копію ${what} в хмарі не підтверджено`, meaning: 'BRAVO не може довести, що в хмару передано все.', action: `Нічого не видаляйте. ${ASK_ADMIN}` };
   }
-  const text = `Резервну копію ${what} не передано на SFTP`;
+  const text = `Резервну копію ${what} не передано в хмару`;
   const meaning = 'Нові файли могли не потрапити за межі сервера.';
   if (/^INCOMPLETE\b|не вдалося відкрити SFTP-сесію/.test(details)) {
     return { title, text, meaning, action: CHECK_SFTP };
@@ -288,7 +288,7 @@ function bazaTransferStep(part: string, details: string): Step {
   if (details === '' || TECHNICAL_NOTE.test(details)) {
     return {
       title,
-      text: `Проблема з резервною копією ${what} на SFTP`,
+      text: `Проблема з резервною копією ${what} в хмарі`,
       meaning: 'Причини не названо: це може бути і зв’язок, і змінені файли.',
       action: `Нічого не видаляйте й не перезаписуйте. ${CHECK_SFTP}`,
     };
@@ -356,6 +356,20 @@ export function humanTerms(text: string): string {
     ? replaced.charAt(0).toUpperCase() + replaced.slice(1)
     : replaced;
 }
+
+// Для людини SFTP — це хмара. Так само читаються тексти, збережені раніше
+// (причини ночей), і пояснення Toolkit, які видно поза подробицями.
+const CLOUD_TERMS: [RegExp, string][] = [
+  [/(переда(?:но|ти|чу|ча|чі)) на SFTP/g, '$1 в хмару'],
+  [/на SFTP/g, 'в хмарі'],
+  [/(для|до) SFTP/g, '$1 хмари'],
+  [/SFTP не прийняв(?!\S)/g, 'хмара не прийняла'],
+  [/^SFTP вимкнено/, 'Хмару вимкнено'],
+  [/SFTP вимкнено/g, 'хмару вимкнено'],
+  [/^SFTP/, 'Хмара'],
+  [/SFTP/g, 'хмара'],
+];
+export const cloudTerms = (text: string): string => CLOUD_TERMS.reduce((result, [pattern, term]) => result.replace(pattern, term), text);
 
 const GENERATION_STATUS: Record<string, string> = { COMPLETE: 'повна', INCOMPLETE: 'неповна', FAILED: 'не створена' };
 const SEVERITY: Record<string, string> = {
@@ -449,7 +463,7 @@ function stageWords(stage: StageFacts, exitCode: unknown): Words {
   const { name, status, details } = stage;
   const step = stepOf(stage, exitCode);
   if (isBlocked(stage) && !step?.warns) {
-    return { text: `${step?.title ?? `Крок „${humanTerms(name)}“`}: не виконано`, meaning: `Причина: ${humanTerms(details!)}.`, action: ASK_ADMIN };
+    return { text: `${step?.title ?? `Крок „${humanTerms(name)}“`}: не виконано`, meaning: `Причина: ${cloudTerms(humanTerms(details!))}.`, action: ASK_ADMIN };
   }
   if (!step) {
     return {
@@ -477,7 +491,7 @@ export const viewStages = (details: Record<string, unknown>): StageView[] | null
       const { meaning, action } = stageWords(stage, details.exitCode);
       return { ...view, meaning, action };
     }
-    return view.details && !TECHNICAL_NOTE.test(view.details) ? { ...view, note: view.details } : view;
+    return view.details && !TECHNICAL_NOTE.test(view.details) ? { ...view, note: cloudTerms(view.details) } : view;
   }) ?? null;
 
 export interface ProblemCause extends Words {
@@ -521,7 +535,7 @@ function generalCause(loose: LoosePayload): ProblemCause {
   const cause: ProblemCause =
     typeof code === 'number'
       ? { code: `код ${code}`, ...exitCodeWords(code, component), tech: `код завершення ${code}` }
-      : { code: 'last', text: humanMessage(message), action: ASK_ADMIN };
+      : { code: 'last', text: cloudTerms(humanMessage(message)), action: ASK_ADMIN };
   if (isInterruptedRestore(loose)) {
     return { code: cause.code, ...INTERRUPTED_RESTORE, tech: message };
   }
@@ -534,7 +548,7 @@ function generalCause(loose: LoosePayload): ProblemCause {
   return {
     code: cause.code,
     text: `Не перевірено: ${lowerFirst(stepOf(skipped, code)?.title ?? humanTerms(skipped.name))}`,
-    ...(skipped.details && { meaning: `Причина: ${humanTerms(skipped.details)}.` }),
+    ...(skipped.details && { meaning: `Причина: ${cloudTerms(humanTerms(skipped.details))}.` }),
     action: `Нічого не робіть: BRAVO перевірить наступного разу. Якщо повториться завтра: ${askAdmin}`,
     tech: `${cause.tech}; ${stageTech(skipped)}`,
   };
@@ -690,7 +704,7 @@ export function eventTitle(kind: string, outcome: RunOutcome | 'skipped', payloa
     case 'maintenance':
       return 'Обслуговування виконано';
     default:
-      return copy ?? humanMessage(loose.message);
+      return copy ?? cloudTerms(humanMessage(loose.message));
   }
 }
 

@@ -280,6 +280,14 @@ describe('ночі', () => {
     expect((await get('/fleet/nights')).body.servers.map((s: { cells: string }) => s.cells).sort()).toEqual(['.', '.', '.', '.', 'O']);
   });
 
+  it('причину, збережену до «Хмари», показано новими словами', async () => {
+    const { add, backup, db, get } = await setup();
+    const id = add();
+    backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, SFTP_BAD]);
+    db.prepare("UPDATE backup_nights SET reason = 'Збій копії на SFTP'").run();
+    expect((await get(`/servers/${id}/nights?days=1`)).body.nights[0].reason).toBe('Збій копії в хмарі');
+  });
+
   it('порожні ночі періоду не ховаються за однією повною', async () => {
     const { add, backup, event, get, db } = await setup();
     const id = add();

@@ -214,11 +214,11 @@ describe('монітор 1.1', () => {
     const sftp = stage('SFTP: резервні копії', 'ERROR');
     const alone = { latestByCategory: backup({ status: 'COMPLETE', exitCode: 50, stages: [stage('Архівація MODEL', 'OK'), sftp] }) };
     expect(keys(alone)).toEqual(['offsite:sftp critical']);
-    expect(text(alone)).toEqual(['Копія лише на сервері: SFTP її не прийняв']);
+    expect(text(alone)).toEqual(['Копія лише на сервері: хмара її не прийняла']);
     expect(text({ latestByCategory: backup({ status: 'COMPLETE', exitCode: 50, stages: [sftp, stage('Копіювання архівів на NAS/SMB', 'OK')] }) }))
-      .toEqual(['SFTP не прийняв копію, у мережевій папці вона є']);
+      .toEqual(['Хмара не прийняла копію, у мережевій папці вона є']);
     expect(text({ latestByCategory: backup({ status: 'COMPLETE', exitCode: 51, stages: [stage('SFTP: резервні копії', 'OK'), stage('Копіювання архівів на NAS/SMB', 'ERROR')] }) }))
-      .toEqual(['Мережева папка не прийняла копію, на SFTP вона є']);
+      .toEqual(['Мережева папка не прийняла копію, у хмарі вона є']);
     expect(keys({ latestByCategory: backup({ status: 'COMPLETE', exitCode: 50, stages: [sftp, stage('Копіювання архівів на NAS/SMB', 'ERROR')] }) }))
       .toEqual(['offsite:sftp critical', 'offsite:smb critical']);
   });
@@ -241,7 +241,7 @@ describe('монітор 1.1', () => {
     const stages = [stage('SFTP: резервні копії', 'OK'), stage('SFTP: BAZA_APP', 'ERROR'), stage('Копіювання архівів на NAS/SMB', 'ERROR')];
     const both = { latestByCategory: backup({ status: 'COMPLETE', exitCode: 50, stages }) };
     expect(keys(both)).toEqual(['offsite:smb critical', 'backup:SFTP: BAZA_APP critical']);
-    expect(text(both)[1]).toBe('Проблема з резервною копією BAZA на SFTP');
+    expect(text(both)[1]).toBe('Проблема з резервною копією BAZA в хмарі');
   });
 
   it('ключ називає етап, компонент або код і не залежить від чисел у тексті', () => {

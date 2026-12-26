@@ -38,7 +38,7 @@ export function RunLines({ server }: { server: MonitorServer }) {
   const done = server.maintenance !== undefined
     ? server.maintenance && { state: server.maintenance.outcome, at: server.maintenance.startedAt ?? server.maintenance.finishedAt }
     : run && { state: stateOf(run.severity), at: run.occurredAt };
-  // Невдалий останній запуск, стара копія й відмова SFTP у повторному запуску не виглядають як «готово».
+  // Невдалий останній запуск, стара копія й відмова хмари в повторному запуску не виглядають як «готово».
   const failed = server.attention.some((a) => a.key.startsWith('backup:failed'));
   const missing = !server.copies.fresh && (!!good || server.attention.some((a) => a.key === 'backup:first' && a.level === 'critical'));
   const refused = server.attention.some((a) => a.key.startsWith('offsite:'));

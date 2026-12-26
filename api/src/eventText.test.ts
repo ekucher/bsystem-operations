@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeProblems, eventTitle, humanMessage, humanTerms, problemCauses, viewStages } from './eventText.js';
+import { cloudTerms, describeProblems, eventTitle, humanMessage, humanTerms, problemCauses, viewStages } from './eventText.js';
 
 const stage = (name: string, status: string, details: string | null = null) => ({ name, status, details, durationMs: 1000 });
 const failure = (name: string, details: string | null = null, status = 'ERROR') =>
@@ -24,6 +24,7 @@ describe('словник кроків', () => {
       expect(view.title).not.toBe(name);
       expect(view.action).toBeTruthy();
       expect(view.action).not.toMatch(/: [А-ЯІЇЄҐ][а-яіїєґ]/);
+      expect([view.title, view.action, view.meaning, cause.text, cause.meaning].join(' ')).not.toContain('SFTP');
       expect(cause.text).not.toMatch(/Toolkit|Крок „|trace|maintenance|backup|restore|\.md/i);
       expect(cause.code).toBe(name);
       expect(cause.tech).toContain(name);
@@ -108,9 +109,9 @@ describe('словник кроків', () => {
 
 describe('передача BAZA: статуси BRAVO.BazaSync', () => {
   const STOPPED = 'Передачу резервної копії BAZA зупинено: файли відрізняються від уже переданих';
-  const NOT_SENT = 'Резервну копію BAZA не передано на SFTP';
-  const NOT_PROVEN = 'Резервну копію BAZA на SFTP не підтверджено';
-  const BAD_NAME = 'Назва файла не підходить для SFTP';
+  const NOT_SENT = 'Резервну копію BAZA не передано в хмару';
+  const NOT_PROVEN = 'Резервну копію BAZA в хмарі не підтверджено';
+  const BAD_NAME = 'Назва файла не підходить для хмари';
   // Статус, пояснення, текст, чи до місця порада про інтернет.
   const cases: [string, string, string, boolean][] = [
     ['MUTATION_VIOLATION', 'змінено вже підтверджені файли: 2 (напр.: a.dat) — перезапис заборонено MutationPolicy', STOPPED, false],
@@ -150,7 +151,7 @@ describe('передача BAZA: статуси BRAVO.BazaSync', () => {
 
   it('перевірка стану причини не називає — порада не відкидає жодної', () => {
     expect(failure('SFTP: BAZA_WWW', 'проблем: 1')).toMatchObject({
-      text: 'Проблема з резервною копією BAZA WWW на SFTP',
+      text: 'Проблема з резервною копією BAZA WWW в хмарі',
       meaning: 'Причини не названо: це може бути і зв’язок, і змінені файли.',
       action: expect.stringMatching(/^Нічого не видаляйте й не перезаписуйте\. Перевірте інтернет/),
     });
@@ -217,7 +218,7 @@ describe('рядок події', () => {
     expect(eventTitle('health', 'ok', health(seven, { logWarningCount: 0 }))).toBe('Пройдено 7 з 7');
     const skipped = health([...seven, stage('SFTP: резервні копії', 'SKIPPED', 'відкладено: WinSCP зайнятий іншою операцією')]);
     expect(eventTitle('health', 'ok', skipped)).toBe('Пройдено 7 з 8, пропущено 1');
-    expect(eventTitle('health', 'warning', skipped)).toBe('Не перевірено: копія на SFTP');
+    expect(eventTitle('health', 'warning', skipped)).toBe('Не перевірено: копія в хмарі');
     expect(problemCauses(skipped)[0]).toMatchObject({ code: 'код 10', meaning: 'Причина: відкладено: WinSCP зайнятий іншою операцією.' });
   });
 });
@@ -230,6 +231,20 @@ describe('слова Toolkit', () => {
     ['Прогін BRAVO_ARCHIV завершився без зведення generation', 'Прогін BRAVO_ARCHIV завершився без підсумку копії'],
     ['Generation 20260101_230000: COMPLETE, прогін УСПІШНО', 'Копія 20260101_230000: повна, прогін УСПІШНО'],
   ])('%s', (raw, shown) => expect(humanMessage(raw)).toBe(shown));
+
+  it.each([
+    ['Збій копії на SFTP', 'Збій копії в хмарі'],
+    ['Копію не передано на SFTP', 'Копію не передано в хмару'],
+    ['Назва файла не підходить для SFTP', 'Назва файла не підходить для хмари'],
+    ['SFTP вимкнено', 'Хмару вимкнено'],
+    ['дат: 1; передано на SFTP: 2', 'дат: 1; передано в хмару: 2'],
+    ['Збій копії в хмарі', 'Збій копії в хмарі'],
+  ])('SFTP для людини — хмара: %s', (raw, shown) => expect(cloudTerms(raw)).toBe(shown));
+
+  it('SFTP у поясненні кроку — лише в подробицях', () => {
+    const [view] = viewStages({ stages: [stage('Trace: добовий архів і SFTP', 'OK', 'дат: 1; передано на SFTP: 2')] })!;
+    expect(view).toMatchObject({ note: 'дат: 1; передано в хмару: 2', details: 'дат: 1; передано на SFTP: 2' });
+  });
 
   it('назви етапів', () => {
     expect(humanTerms('Очищення старих backup generation')).toBe('Очищення старих копій');

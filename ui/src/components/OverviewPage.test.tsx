@@ -8,7 +8,7 @@ import type { Overview } from '../types';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const problem = server({
   id: 'b', institution_name: 'Лабораторія «Біда»', hostname: 'DEMO-SRV-02', group: 'action', since: 'new',
-  attention: [{ key: 'offsite:sftp', level: 'critical', text: 'Копія лише на сервері: SFTP її не прийняв', at: null }],
+  attention: [{ key: 'offsite:sftp', level: 'critical', text: 'Копія лише на сервері: хмара її не прийняла', at: null }],
   tags: [{ id: 't1', name: 'Північ', color: 0 }],
 });
 const good = server({ id: 'a', institution_name: 'Лабораторія «Гаразд»' });
@@ -42,7 +42,7 @@ describe('огляд 1.1', () => {
     render(<App />);
     expect(await screen.findByRole('heading', { level: 1, name: /Свіжа копія є на всіх 2 серверах/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Потрібна дія 1/ })).toBeInTheDocument();
-    expect(screen.getByText('Копія лише на сервері: SFTP її не прийняв')).toBeInTheDocument();
+    expect(screen.getByText('Копія лише на сервері: хмара її не прийняла')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Взяти в роботу' })).toBeEnabled();
   });
 
