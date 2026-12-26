@@ -322,6 +322,9 @@ button.tag { cursor: pointer; }
 .status-name { display: flex; align-items: center; gap: 8px; }
 .status-server { flex: none; width: 16px; height: 16px; color: var(--accent); }
 .status-who { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+/* Назва й код установи впадають в око першими. */
+.org-code { color: var(--text); font-weight: 700; }
+.org-name, .status-who > a { font-weight: 700; }
 .status-code { flex: none; font-size: calc(12px * var(--fs)); }
 .status-name a { overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }
 .status-name a:hover { text-decoration: underline; }
@@ -350,7 +353,7 @@ button.tag { cursor: pointer; }
 .bad { color: var(--critical-text); }
 .tag-lines, .add .tag-input + .buttons { margin-top: 12px; }
 .row-id { grid-area: id; display: flex; flex-direction: column; }
-.row-name { color: var(--text); font-weight: 600; text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.row-name { color: var(--text); font-weight: 700; text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .row-name:hover { text-decoration: underline; }
 .row-reasons { grid-area: reasons; }
 .row-reasons li { display: flex; align-items: flex-start; gap: 8px; }
@@ -585,7 +588,7 @@ button.row-more:hover { background: var(--surface-2); }
 .panel.flush .events > li > details > summary { grid-template-columns: calc(92px * var(--fs)) 34px minmax(0, calc(260px * var(--fs))) calc(112px * var(--fs)) minmax(0, 1fr); }
 .event-icon { position: relative; display: inline-grid; place-items: center; width: 33px; height: 33px; border-radius: 50%; background: var(--surface-2); color: var(--accent); }
 .event-icon.warning .mark-badge { color: var(--warning-text); }
-.event-server { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.event-server { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .event-kind { font-size: calc(13px * var(--fs)); color: var(--text-muted); }
 .event-runs > li > details > :not(summary) { margin-left: 16px; }
 .event-runs summary { min-height: 28px; padding: 4px 0; }

@@ -41,7 +41,7 @@ function Mark({ cell, column, row, first, onOpen }: { cell: StatusCell; column: 
 }
 
 // Без назви заклад уже названо за кодом.
-const Code = ({ server }: { server: MonitorServer }) => (server.institution_name ? <span className="muted num status-code">{server.institution_code}</span> : null);
+const Code = ({ server }: { server: MonitorServer }) => (server.institution_name ? <span className="num org-code status-code">{server.institution_code}</span> : null);
 
 interface RowProps { server: MonitorServer; row: ServerStatusRow; columns: Column[]; several: boolean; onOpen: (serverId: string, key: string) => void; onTags?: (server: MonitorServer) => void }
 const Row = memo(function Row({ server, row, columns, several, onOpen, onTags }: RowProps) {
@@ -69,7 +69,7 @@ const Row = memo(function Row({ server, row, columns, several, onOpen, onTags }:
 function CellDialog({ server, cell, column, onClose }: { server: MonitorServer; cell: StatusCell; column: Column; onClose: () => void }) {
   return (
     <Modal title={column.title} onClose={onClose}>
-      <p>{nameOf(server)} <Code server={server} /> · <span className="muted">{server.hostname}</span></p>
+      <p><strong>{nameOf(server)}</strong> <Code server={server} /> · <span className="muted">{server.hostname}</span></p>
       <p className="status-result"><Dot state={cell.state} /><strong>{cell.text}</strong></p>
       {cell.at && <p>Коли: <span className="num">{stamp(cell.at)} · {age(cell.at)} тому</span></p>}
       {cell.meaning && <p><b>Що означає:</b> {cell.meaning}</p>}

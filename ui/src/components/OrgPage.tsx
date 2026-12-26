@@ -21,7 +21,7 @@ export default function OrgPage({ code }: { code: string }) {
       {data && !missing && (
         <>
           <h1>{data.name ?? nameOf(data.servers[0])}</h1>
-          <p className="muted">Код {code} · серверів: {data.servers.length}</p>
+          <p className="muted">Код <strong className="num org-code">{code}</strong> · серверів: {data.servers.length}</p>
           <div className="server-layout">
             <div className="server-main">
               {data.servers.map((s) => {

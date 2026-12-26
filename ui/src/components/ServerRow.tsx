@@ -185,7 +185,7 @@ export default function ServerRow({ server, latest, named }: { server: MonitorSe
       <IconChevronRight />
     </button>
   );
-  const facts = <span className="row-facts-line">{server.institution_name && <span className="muted num">{server.institution_code}</span>}{(named || server.status === 'pending') && <span className="muted">{server.hostname}</span>}<RowTags tags={server.tags} /></span>;
+  const facts = <span className="row-facts-line">{server.institution_name && <span className="num org-code">{server.institution_code}</span>}{(named || server.status === 'pending') && <span className="muted">{server.hostname}</span>}<RowTags tags={server.tags} /></span>;
   const detail = open && <RowDetail server={server} latest={latest} />;
   if (group === 'ok') {
     return (

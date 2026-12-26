@@ -70,7 +70,7 @@ function Card({ card, tab, reload }: { card: ServerCard; tab: TabId; reload: () 
         <div className="server-title">
           <h1 ref={title} tabIndex={-1}>{nameOf(server)}</h1>
           <p className="muted">
-            {server.hostname} · {server.institution_code} · {server.product_type === 'LIMS' ? 'LIMS' : 'VetOffice'} · {server.server_profile === 'working-hours' ? 'робочого часу' : 'цілодобовий'} · Toolkit {server.bravo_version ?? 'невідомий'}
+            {server.hostname} · <strong className="num org-code">{server.institution_code}</strong> · {server.product_type === 'LIMS' ? 'LIMS' : 'VetOffice'} · {server.server_profile === 'working-hours' ? 'робочого часу' : 'цілодобовий'} · Toolkit {server.bravo_version ?? 'невідомий'}
             {server.bravo_version && version && server.bravo_version !== version && ' (стара версія)'}
           </p>
         </div>

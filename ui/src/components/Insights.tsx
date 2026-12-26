@@ -36,7 +36,7 @@ export function CauseCard({ cause, servers }: { cause: CommonCause; servers: Mon
           <ul className="insight-list">
             {list.map((s) => (
               <li key={s.id}>
-                <a href={`#/server/${s.id}`}>{nameOf(s)}</a>
+                <a className="org-name" href={`#/server/${s.id}`}>{nameOf(s)}</a>
                 <span className="muted">
                   {s.hostname}
                   {!grouped.has(s.id) && ' · є ще інша проблема, лишається окремим рядком'}

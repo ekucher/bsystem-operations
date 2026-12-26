@@ -19,7 +19,7 @@ export function RerunNote({ servers, plain }: { servers: MonitorServer[]; plain?
   const list = servers.filter(rerunFailed);
   if (!list.length) return null;
   const [first] = list;
-  return <p className="rerun-note">{RERUN_TEXT}: {plain ? nameOf(first) : <a href={`#/server/${first.id}`}>{nameOf(first)}</a>}{list.length > 1 && ` і ще ${list.length - 1}`}.</p>;
+  return <p className="rerun-note">{RERUN_TEXT}: {plain ? nameOf(first) : <a className="org-name" href={`#/server/${first.id}`}>{nameOf(first)}</a>}{list.length > 1 && ` і ще ${list.length - 1}`}.</p>;
 }
 
 // servers — відібрані (без відбору всі): числа ті самі, що й summary відповіді.
@@ -64,7 +64,7 @@ export default function MorningSummary({ servers, selected }: { servers: Monitor
             {answer}.
             {worst && (
               <>
-                {' '}Найдовше без копії: <a href={`#/server/${worst.id}`}>{nameOf(worst)}</a>
+                {' '}Найдовше без копії: <a className="org-name" href={`#/server/${worst.id}`}>{nameOf(worst)}</a>
                 {worst.copies.localOkAt ? `, ${age(worst.copies.localOkAt)}.` : ', копії ще не було.'}
               </>
             )}

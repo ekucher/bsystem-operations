@@ -50,7 +50,7 @@ export default function UpgradePage() {
             {c.items.length === 0 ? <p className="muted">Немає серверів.</p> : (
               <ul>
                 {c.items.slice(0, 30).map((s) => (
-                  <li key={s.id}><a href={`#/server/${s.id}`}>{nameOf(s)}</a><span className="muted">{s.hostname} · {c.note(s)}</span></li>
+                  <li key={s.id}><a className="org-name" href={`#/server/${s.id}`}>{nameOf(s)}</a><span className="muted">{s.hostname} · {c.note(s)}</span></li>
                 ))}
                 {c.items.length > 30 && <li className="muted">ще {c.items.length - 30}: звузьте відбір тегом</li>}
               </ul>
@@ -62,7 +62,7 @@ export default function UpgradePage() {
         <section className="panel" aria-labelledby="col-unknown">
           <h2 id="col-unknown">Версія невідома <span className="muted">{unknown.length}</span></h2>
           <ul className="actions-log">
-            {unknown.slice(0, 30).map((s) => <li key={s.id}><a href={`#/server/${s.id}`}>{nameOf(s)}</a><span className="muted">{s.hostname}</span></li>)}
+            {unknown.slice(0, 30).map((s) => <li key={s.id}><a className="org-name" href={`#/server/${s.id}`}>{nameOf(s)}</a><span className="muted">{s.hostname}</span></li>)}
             {unknown.length > 30 && <li className="muted">ще {unknown.length - 30}: звузьте відбір тегом</li>}
           </ul>
         </section>

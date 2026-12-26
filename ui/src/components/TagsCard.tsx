@@ -85,7 +85,7 @@ export function TagsDialog({ server, onSaved, onClose }: { server: MonitorServer
   return (
     <Modal title="Теги закладу" onClose={onClose}>
       <p><strong>{nameOf(server)}</strong></p>
-      <p className="muted">Тег отримають усі сервери закладу з кодом {server.institution_code}.</p>
+      <p className="muted">Тег отримають усі сервери закладу з кодом <strong>{server.institution_code}</strong>.</p>
       <TagInput value={names} onChange={setNames} />
       {error && <p role="alert" className="error">{error}</p>}
       <div className="buttons">
