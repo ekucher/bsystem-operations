@@ -64,7 +64,7 @@ describe('екрани 1.1', () => {
     expect(screen.getByText('Контакт не вказано.')).toBeInTheDocument();
   });
 
-  it('події: без відбору періоду — остання ніч із проблемами, теги йдуть у запит', async () => {
+  it('події: без відбору періоду — остання доба із проблемами, теги йдуть у запит', async () => {
     open('#/events?tags=t1');
     expect(await screen.findByText('За цими умовами подій немає.')).toBeInTheDocument();
     expect(requested).toContain('/api/v1/admin/events?days=1&result=bad&tags=t1');

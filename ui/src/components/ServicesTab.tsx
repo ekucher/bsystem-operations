@@ -51,7 +51,7 @@ export default function ServicesTab({ serverId }: { serverId: string }) {
         <LoadState load={load} />
         {data && (data.services.length === 0 ? <p className="muted">Сервер ще не повідомив про служби.</p> : (
           <>
-            <p className="muted">Стан відомий лише на час перевірок, тому момент зміни приблизний. Стрічка: {latest && periodLabel(period, period.kind === 'range' ? period.from : latest, period.kind === 'range' ? period.to : latest).replace('ця ніч · ', 'ця доба ')}. Керування службами з монітора немає.</p>
+            <p className="muted">Стан відомий лише на час перевірок, тому момент зміни приблизний. Стрічка: {latest && periodLabel(period, period.kind === 'range' ? period.from : latest, period.kind === 'range' ? period.to : latest).replace('поточна доба · ', 'ця доба ')}. Керування службами з монітора немає.</p>
             <ul className="service-list">
               {data.services.map((s) => {
                 const Icon = ICON[s.state];

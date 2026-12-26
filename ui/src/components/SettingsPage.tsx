@@ -151,7 +151,7 @@ function ViewSettings({ username }: { username: string }) {
               options={[['auto', 'Згортати, коли їх понад 12'], ['collapsed', 'Завжди згорнуті'], ['open', 'Завжди відкриті']]} />
             <label className="choice">
               <input type="checkbox" checked={view.overviewStats} onChange={(e) => save({ overviewStats: e.target.checked })} />
-              Одразу показувати статистику за ночі
+              Одразу показувати статистику за поточну добу
             </label>
             <Select label="Порядок серверів" value={view.overviewSort} onChange={(overviewSort) => save({ overviewSort })}
               options={[['urgency', 'Спершу термінові'], ['name', 'За назвою'], ['code', 'За кодом']]} />

@@ -166,7 +166,7 @@ function backupReasons({ entry, causes, isOpen }: OpenProblem, failedNights: num
   if (severity === 'WARNING' && !failed) {
     return [warningReason('backup', NAMES.backup, entry, causes)];
   }
-  const headline = failed && failedNights >= 2 ? `${plural(failedNights, 'ніч', 'ночі', 'ночей')} поспіль без копії` : NAMES.backup;
+  const headline = failed && failedNights >= 2 ? `${plural(failedNights, 'доба', 'доби', 'діб')} поспіль без копії` : NAMES.backup;
   return causeReasons(failed ? 'backup:failed' : 'backup', NAMES.backup, entry, causes, headline);
 }
 

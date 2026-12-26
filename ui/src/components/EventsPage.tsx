@@ -39,7 +39,7 @@ export default function EventsPage() {
   const to = period.kind === 'range' && latest && period.to < latest ? period.to : latest;
   const detailsFrom = nights[periodQuery(period)]?.detailsFrom ?? nights[ROWS_QUERY]?.detailsFrom;
   const noDetails = !!detailsFrom && !!to && to < detailsFrom;
-  const label = latest ? (period.kind === 'days' ? `${period.n} ночей` : periodLabel(period, from!, to!)) : '';
+  const label = latest ? (period.kind === 'days' ? `${period.n} діб` : periodLabel(period, from!, to!)) : '';
   const set = (patch: Partial<typeof NONE>) => setF({ ...f, ...patch });
   const select = (title: string, key: 'result' | 'kind', options: [string, string][]) => (
     <label className="select">
@@ -65,7 +65,7 @@ export default function EventsPage() {
       <TagSelection outside={outside} />
       <p className="muted" role="status">
         {label}{pages.events && `. Показано подій: ${pages.events.length}${pages.hasMore ? ', є ще' : ''}`}
-        {noDetails && ' · немає подробиць: події за ці ночі вже не зберігаються'}
+        {noDetails && ' · немає подробиць: події за ці доби вже не зберігаються'}
       </p>
       <LoadState load={pages.first} />
       {pages.events && (pages.events.length === 0 ? (

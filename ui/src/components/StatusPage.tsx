@@ -1,7 +1,7 @@
 import { memo, useMemo, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { getFleetStatus } from '../api';
 import { matches, matchesInstitution, nameOf } from '../fleet';
-import { age, stamp } from '../fmt';
+import { age, namesTime, stamp } from '../fmt';
 import { COLUMN_ICON, IconServer, IconTag } from '../icons';
 import { useStore } from '../store';
 import { matchesTags, NO_TAGS } from '../tags';
@@ -33,7 +33,7 @@ function Mark({ cell, column, row, first, onOpen }: { cell: StatusCell; column: 
   return (
     <button type="button" className="dot-btn" data-dot tabIndex={first ? 0 : -1} aria-haspopup="dialog"
       aria-label={`${column.title}: ${STATE_TEXT[cell.state]}. ${cell.text}`}
-      title={`${column.title}: ${cell.text}${cell.at ? ` · ${stamp(cell.at)}` : ''}`}
+      title={`${column.title}: ${cell.text}${cell.at && !namesTime(cell.text, cell.at) ? ` · ${stamp(cell.at)}` : ''}`}
       onClick={() => onOpen(row.serverId, column.key)}>
       <Dot state={cell.state} />
     </button>
@@ -71,7 +71,7 @@ function CellDialog({ server, cell, column, onClose }: { server: MonitorServer; 
     <Modal title={column.title} onClose={onClose}>
       <p><strong>{nameOf(server)}</strong> <Code server={server} /> · <span className="muted">{server.hostname}</span></p>
       <p className="status-result"><Dot state={cell.state} /><strong>{cell.text}</strong></p>
-      {cell.at && <p>Коли: <span className="num">{stamp(cell.at)} · {age(cell.at)} тому</span></p>}
+      {cell.at && <p>Коли: <span className="num">{!namesTime(cell.text, cell.at) && `${stamp(cell.at)} · `}{age(cell.at)} тому</span></p>}
       {cell.meaning && <p><b>Що означає:</b> {cell.meaning}</p>}
       <Advice action={cell.action} />
       <TechDetails lines={cell.tech ? [cell.tech] : []} />

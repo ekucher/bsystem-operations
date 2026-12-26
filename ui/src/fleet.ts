@@ -29,7 +29,7 @@ export function rerunFailed(s: MonitorServer): boolean {
   const at = failedRun(s)?.at;
   return lastRunFailed(s) && !!at && nightOf(at) === nightOf(s.copies.localOkAt!);
 }
-export const RERUN_TEXT = 'Копія за ніч є, але останній запуск не вдався';
+export const RERUN_TEXT = 'Копія за добу є, але останній запуск не вдався';
 
 // Тексти складає API; тут — лише те, що залежить від сусідньої причини.
 const plainText = (a: AttentionReason, s: MonitorServer): string =>

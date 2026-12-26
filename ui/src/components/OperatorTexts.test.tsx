@@ -79,7 +79,7 @@ describe('однакові події', () => {
     events = [FAILED, event(98), event(97), event(96)];
     open('#/server/a/history', server({ id: 'a' }));
     const row = (await screen.findByText(/3 рази/)).closest('li')!;
-    expect(row).toHaveTextContent('Пройдено 7 з 7 · 3 рази, 26.12, 12:40 – 26.12, 14:40');
+    expect(row).toHaveTextContent('Пройдено 7 з 7 · 3 рази з 26.12, 12:40');
     expect(row.querySelectorAll('.event-runs > li')).toHaveLength(3);
   });
 });

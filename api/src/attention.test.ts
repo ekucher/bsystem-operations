@@ -226,7 +226,7 @@ describe('монітор 1.1', () => {
   it('кілька ночей поспіль без копії', () => {
     const failed = { latestByCategory: backup({ status: 'FAILED', exitCode: 41 }) };
     expect(text({ ...failed, failedNightsInRow: 1 })).toEqual(['Резервна копія: копія не пройшла перевірку']);
-    expect(text({ ...failed, failedNightsInRow: 3 })).toEqual(['3 ночі поспіль без копії: копія не пройшла перевірку']);
+    expect(text({ ...failed, failedNightsInRow: 3 })).toEqual(['3 доби поспіль без копії: копія не пройшла перевірку']);
     expect(keys({ ...failed, failedNightsInRow: 3 })).toEqual(['backup:failed:код 41 critical']);
   });
 

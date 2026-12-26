@@ -143,8 +143,8 @@ describe('огляд 1.1', () => {
     const user = userEvent.setup();
     render(<App />);
     expect(screen.queryByRole('group', { name: 'Період' })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: 'Статистика за ночі' }));
-    await user.click(await screen.findByRole('button', { name: '7 ночей' }));
+    await user.click(await screen.findByRole('button', { name: /^Статистика: / }));
+    await user.click(await screen.findByRole('button', { name: '7 діб' }));
     expect(window.location.hash).toBe('#/?period=7');
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/v1/admin/fleet/nights?days=7', expect.anything()));
     await user.click(screen.getByRole('button', { name: 'Відібрати за тегом Північ' }));
@@ -205,7 +205,7 @@ describe('огляд 1.1', () => {
     none.stages.backup = { total: 1, counts: { ok: 0, warning: 0, error: 0, none: 1, off: 0 }, servers: { ok: [], warning: [], error: [], none: [good.id], off: [] } };
     install(overview([good]), 'admin', (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(none)) : undefined));
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Статистика за ночі' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Статистика: / }));
     expect(await screen.findByRole('button', { name: '1 без результату' })).toBeInTheDocument();
   });
 
@@ -218,7 +218,7 @@ describe('огляд 1.1', () => {
     render(<App />);
     await screen.findByText('Сервер підтверджено, чекаємо від нього першого сигналу');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Свіжа копія є на 0 із 1 сервера');
-    expect(screen.getByText('остання ніч: невідомо.')).toBeInTheDocument();
+    expect(screen.getByText('остання доба: невідомо.')).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('button', { name: /^Подробиці: / }));
     expect(screen.getByText('обслуговування: невідомо.')).toBeInTheDocument();
   });
@@ -236,7 +236,7 @@ describe('огляд за налаштуваннями', () => {
     render(<App />);
     await screen.findByRole('link', { name: 'Я' });
     expect(rowIds()).toEqual(['y', 'x']);
-    expect(screen.getByRole('button', { name: 'Статистика за ночі' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /^Статистика: / })).toHaveAttribute('aria-expanded', 'true');
     await user.click(screen.getByRole('button', { name: 'Фільтри' }));
     const sort = screen.getByRole('combobox', { name: 'Сортування' });
     expect(sort).toHaveValue('code');

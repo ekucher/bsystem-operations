@@ -36,7 +36,7 @@ function Cases({ server }: { server: MonitorServer }) {
       <h2><IconClock /> Що вже робили</h2>
       <LoadState load={load} />
       {past && (
-        <p className="past-case"><strong>Таке вже було:</strong> {dayMonth(`${past.from}T12:00:00Z`)}–{dayMonth(`${past.to}T12:00:00Z`)}, {plural(past.nights, 'ніч', 'ночі', 'ночей')}{past.reason && `: ${lowerFirst(past.reason)}`}{past.note && `. Записали: ${past.note}`}</p>
+        <p className="past-case"><strong>Таке вже було:</strong> {dayMonth(`${past.from}T12:00:00Z`)}–{dayMonth(`${past.to}T12:00:00Z`)}, {plural(past.nights, 'доба', 'доби', 'діб')}{past.reason && `: ${lowerFirst(past.reason)}`}{past.note && `. Записали: ${past.note}`}</p>
       )}
       {entries && (entries.length === 0 ? <p className="muted">Записів ще немає.</p> : (
         <ul className="actions-log">

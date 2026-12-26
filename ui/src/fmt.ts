@@ -17,6 +17,9 @@ export const dayMonth = (iso: string | number): string => {
 };
 export const date = (iso: string | number): string => `${dayMonth(iso)}.${year(iso)}`;
 export const stamp = (iso: string | number): string => `${dayMonth(iso)}, ${time(iso)}`;
+// Текст уже називає цей час («немає свіжих даних з 23.12, 23:56»): удруге його
+// не показуємо. Торішню дату сервер пише з роком.
+export const namesTime = (text: string, iso: string): boolean => text.replace(/(\d\d\.\d\d)\.\d{4}/g, '$1').includes(stamp(iso));
 
 // Ніч — дата за Києвом мінус 12 годин, як в API.
 const dateBefore = (iso: string | number, hour: number): string => {
@@ -70,6 +73,6 @@ export function nightLabel(date: string): string {
   const b = new Date(a.getTime() + 86_400_000);
   const p = (n: number) => String(n).padStart(2, '0');
   const from = a.getUTCMonth() === b.getUTCMonth() ? p(a.getUTCDate()) : `${p(a.getUTCDate())}.${p(a.getUTCMonth() + 1)}`;
-  return `ніч ${from}→${p(b.getUTCDate())}.${p(b.getUTCMonth() + 1)}`;
+  return `доба ${from}→${p(b.getUTCDate())}.${p(b.getUTCMonth() + 1)}`;
 }
 export const nightShort = (date: string): string => `${date.slice(8, 10)}.${date.slice(5, 7)}`;

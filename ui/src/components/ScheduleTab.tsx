@@ -96,7 +96,7 @@ function Window({ serverId, latest }: { serverId: string; latest: string }) {
   const cross = load.data ? overlaps(load.data.runs) : [];
   return (
     <section className="panel">
-      <h2><IconCalendar /> Запуски: {mode === 'day' ? nightLabel(end).replace('ніч', 'доба') : `${nightShort(dates[0])}–${nightShort(end)}`}</h2>
+      <h2><IconCalendar /> Запуски: {mode === 'day' ? nightLabel(end) : `${nightShort(dates[0])}–${nightShort(end)}`}</h2>
       <div className="buttons tl-controls">
         <button type="button" className="tab" aria-pressed={mode === 'day'} onClick={() => setMode('day')}>Доба</button>
         <button type="button" className="tab" aria-pressed={mode === 'week'} onClick={() => setMode('week')}>Тиждень</button>

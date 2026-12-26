@@ -138,7 +138,7 @@ describe('огляд', () => {
     const { servers, summary } = await overview();
     const find = (id: string) => servers.find((s: { id: string }) => s.id === id);
     expect(find(bad)).toMatchObject({ failedNightsInRow: 3, since: 'ongoing', copies: { fresh: false } });
-    expect(find(bad).attention.map((r: { text: string }) => r.text)).toContain('3 ночі поспіль без копії: копія не пройшла перевірку');
+    expect(find(bad).attention.map((r: { text: string }) => r.text)).toContain('3 доби поспіль без копії: копія не пройшла перевірку');
     expect(find(back)).toMatchObject({ failedNightsInRow: 0, since: 'resolved', group: 'ok' });
     expect(summary.since).toEqual({ new: 0, ongoing: 1, resolved: 1 });
   });
@@ -344,7 +344,7 @@ describe('ночі', () => {
     expect((await get('/fleet/nights?from=2026-01-07&to=2026-01-07')).body.stages.backup.counts).toMatchObject({ warning: 1, error: 1 });
   });
 
-  it('понад 90 ночей — тижні від понеділка; період обмежено', async () => {
+  it('понад 90 діб — тижні від понеділка; період обмежено', async () => {
     const { add, backup, get } = await setup();
     const id = add();
     backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', LOCAL);

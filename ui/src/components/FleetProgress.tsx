@@ -29,7 +29,7 @@ export function TonightRows({ data, selected, onPick }: { data: FleetNights; sel
           <li key={stage} data-stage={stage}>
             <span className="tonight-name"><StageIcon />{title}</span>
             <span className="tonight-parts">
-              {noDetails && (stage === 'maintenance' || stage === 'health') ? <span>немає подробиць за ці ночі</span> : parts.length === 0 ? <span>немає серверів</span> : parts.map((r, i) => {
+              {noDetails && (stage === 'maintenance' || stage === 'health') ? <span>немає подробиць за ці доби</span> : parts.length === 0 ? <span>немає серверів</span> : parts.map((r, i) => {
                 const text = words(r);
                 return (
                   <Fragment key={r}>
@@ -66,7 +66,7 @@ export function NightsChart({ data, selected: ids, onPick }: { data: FleetNights
   const columns = columnsFor(data, ids);
   if (!columns.length) return null;
   const weekly = data.granularity === 'week';
-  const title = `${columns.length} ${weekly ? 'тижнів' : 'ночей'}`;
+  const title = `${columns.length} ${weekly ? 'тижнів' : 'діб'}`;
   // Короткий період виділено на тлі 30 ночей.
   const marked = columns.filter((c) => period.kind === 'night'
     ? c.from === data.latest
@@ -100,11 +100,11 @@ export function NightsChart({ data, selected: ids, onPick }: { data: FleetNights
     <div className="chart">
       <div className="chart-head">
         <h3><IconCalendar /> {title}</h3>
-        <span className="muted">повні копії — знизу{weekly && ids && ' · тиждень показано за найгіршою ніччю'}</span>
+        <span className="muted">повні копії — знизу{weekly && ids && ' · тиждень показано за найгіршою добою'}</span>
         <button type="button" className="link" aria-expanded={table} onClick={() => setTable(!table)}>{table ? 'Сховати таблицю' : 'Показати таблицею'}</button>
       </div>
       <div className="chart-body">
-        <div className="y-axis" aria-hidden="true"><span>{total}</span><span>{weekly && !ids ? 'ночей' : 'серверів'}</span><span>0</span></div>
+        <div className="y-axis" aria-hidden="true"><span>{total}</span><span>{weekly && !ids ? 'діб' : 'серверів'}</span><span>0</span></div>
         <div ref={ref} className="chart-plot" role="slider" tabIndex={0} aria-label={`${title} усіх серверів: стрілки міняють стовпчик, Enter обирає його періодом`} aria-valuemin={1} aria-valuemax={columns.length} aria-valuenow={index + 1} aria-valuetext={sentence(columns[index])} onKeyDown={onKey}>
           {width > 0 && (
             <svg width={width} height={HEIGHT} aria-hidden="true" onMouseLeave={() => setHover(null)}>
@@ -151,7 +151,7 @@ export function NightsChart({ data, selected: ids, onPick }: { data: FleetNights
       {table && (
         <div className="table-scroll" tabIndex={0} role="region" aria-label={`Таблиця: ${title}`}>
           <table className="night-table counts">
-            <thead><tr><th>{weekly ? 'Тиждень з' : 'Ніч'}</th>{NIGHT_CLASSES.map((c) => <th key={c}>{CLASS_TITLE[c]}</th>)}</tr></thead>
+            <thead><tr><th>{weekly ? 'Тиждень з' : 'Доба'}</th>{NIGHT_CLASSES.map((c) => <th key={c}>{CLASS_TITLE[c]}</th>)}</tr></thead>
             <tbody>
               {[...columns].reverse().map((n) => (
                 <tr key={n.from}><td className="num">{nightShort(n.from)}</td>{NIGHT_CLASSES.map((c) => <td key={c} className="num">{n.counts[c]}</td>)}</tr>
@@ -176,8 +176,8 @@ export default function FleetProgress({ servers, selected, onPick }: { servers: 
     return (
       <section className="panel progress" aria-label="Усі сервери">
         {failed.has(query) || failed.has(chartKey) || failed.has(ROWS_QUERY)
-          ? <p className="error" role="alert">Не вдалося отримати дані ночей за цей період.</p>
-          : <div className="skeleton" role="status" aria-label="Завантаження ночей"><i /><i /></div>}
+          ? <p className="error" role="alert">Не вдалося отримати дані за цей період.</p>
+          : <div className="skeleton" role="status" aria-label="Завантаження даних"><i /><i /></div>}
       </section>
     );
   }

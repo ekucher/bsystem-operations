@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { fleetNights, overview, server } from '../testData';
+import { namesTime } from '../fmt';
 import type { FleetStatus, StatusCell, StatusState } from '../types';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -282,4 +283,12 @@ describe('стан серверів: налаштовані стовпці', () 
     expect(heads()).toEqual(['Резервна копія', 'Хмара', 'Ремонт бази']);
     expect(screen.queryByText(/У прихованих стовпцях/)).not.toBeInTheDocument();
   });
+});
+
+it('час, уже названий у тексті, вдруге не показується', () => {
+  const at = '2026-12-23T21:56:00.000Z';
+  expect(namesTime('Обслуговування: немає свіжих даних з 23.12, 23:56', at)).toBe(true);
+  expect(namesTime('Немає зв’язку з 23.12.2025, 23:56', '2025-12-23T21:56:00.000Z')).toBe(true);
+  expect(namesTime('Не виконано за 7 днів', at)).toBe(false);
+  expect(namesTime('Останній успіх 22.12, 23:56', at)).toBe(false);
 });

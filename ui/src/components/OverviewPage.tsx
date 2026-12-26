@@ -138,7 +138,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
       </div>
       <div className="tools">
         <button type="button" className="btn" aria-expanded={panel} onClick={() => setPanel(!panel)}>Фільтри{active > 0 && ` (${active})`}</button>
-        <button type="button" className="btn" aria-expanded={stats} onClick={() => setStats(!stats)}>Статистика за ночі</button>
+        <button type="button" className="btn" aria-expanded={stats} onClick={() => setStats(!stats)}>Статистика: {period.kind === 'night' ? 'поточна доба' : period.kind === 'days' ? `${period.n} діб` : 'свій період'}</button>
       </div>
       {panel && (
         <div className="selects open tools-panel">
@@ -152,7 +152,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
       )}
       <TagSelection outside={outside} />
       {stats && (
-        <section className="stats" aria-label="Статистика за ночі">
+        <section className="stats" aria-label="Статистика">
           <div className="period-bar">
             <SinceYesterday servers={selected} onPick={(pick) => set({ pick, tab: 'all' })} />
             {rows && (
@@ -169,7 +169,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
       {grouping && causes.map((c) => <CauseCard key={`${c.title}:${c.serverIds[0]}`} cause={c} servers={shown} />)}
       {filters.pick && (
         <p className="picked" role="status">
-          <span>{waiting ? (failed.has(periodQuery(period)) ? 'Не вдалося отримати дані за цю ніч.' : 'Завантажуємо відбір…') : `Показано ${shown.length}: ${pickLabel(filters.pick, own ? periodLabel(period, own.from, own.to) : '')}`}</span>
+          <span>{waiting ? (failed.has(periodQuery(period)) ? 'Не вдалося отримати дані за цю добу.' : 'Завантажуємо відбір…') : `Показано ${shown.length}: ${pickLabel(filters.pick, own ? periodLabel(period, own.from, own.to) : '')}`}</span>
           <button type="button" className="btn" onClick={() => set({ pick: null })}>Скинути</button>
         </p>
       )}

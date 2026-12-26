@@ -81,7 +81,7 @@ export default function EventList({ events, names, apart }: { events: MonitorEve
                 <span className="event-kind">{kind}</span>
                 <span className="event-message">
                   {titleOf(e)}
-                  {group.length > 1 && <span className="muted"> · {plural(group.length, 'раз', 'рази', 'разів')}, {stamp(oldest.at)} – {stamp(e.at)}</span>}
+                  {group.length > 1 && <span className="muted"> · {plural(group.length, 'раз', 'рази', 'разів')} з {stamp(oldest.at)}</span>}
                 </span>
               </summary>
               <div className="event-body">

@@ -8,7 +8,9 @@ import { duration, isBadStage, Stages } from './StageList';
 const fullStamp = (iso: string): string => stamp(iso).replace(',', `.${year(iso)},`);
 
 // Де лежить копія. Зелений лише свіжий результат: стара копія сіра й завжди з датою та віком.
-export function Place({ Type, label, at, state, staleHours }: { Type: typeof IconServer; label: string; at: string | null; state: CopyState; staleHours: number }) {
+// headAt — час, уже названий у заголовку: удруге його не показуємо.
+export function Place({ Type, label, at, state, staleHours, headAt = null }: { Type: typeof IconServer; label: string; at: string | null; state: CopyState; staleHours: number; headAt?: string | null }) {
+  const same = !!at && !!headAt && stamp(at) === stamp(headAt);
   const old = !!at && Date.now() - Date.parse(at) > staleHours * 3_600_000;
   const look = state === 'failed' ? 'bad' : state === 'off' || !at ? 'none' : old || state === 'unknown' ? 'old' : 'fresh';
   const when = at ? `${stamp(at)} · ${age(at)} тому` : '';
@@ -22,7 +24,7 @@ export function Place({ Type, label, at, state, staleHours }: { Type: typeof Ico
             : state === 'failed' ? `цю копію не прийнято${at ? `; востаннє передано ${when}` : ''}`
             : !at ? 'немає даних'
             : state === 'unknown' ? `результат останнього запуску невідомий; востаннє ${when}`
-            : state === 'warning' ? `${when}, є зауваження` : when}
+            : state === 'warning' ? `${same ? 'копія є' : when}, є зауваження` : same ? 'копія є' : when}
         </span>
       </span>
     </li>
@@ -33,13 +35,14 @@ export function Place({ Type, label, at, state, staleHours }: { Type: typeof Ico
 export function Places({ card, ofLastCopy = false }: { card: ServerCard; ofLastCopy?: boolean }) {
   const { copies } = card.server;
   const hours = card.backupOverdueHours;
+  const headAt = ofLastCopy ? card.lastBackup?.finishedAt ?? null : null;
   // Пізніший запуск упав: куди дійшла саме ця копія, каже її власний прогін.
   const { sftp, smb } = ofLastCopy && card.lastAttempt && card.lastBackup ? card.lastBackup : { sftp: copies.sftp.state, smb: copies.smb.state };
   return (
     <ul className="places">
-      <Place Type={IconServer} label="На сервері" at={copies.localOkAt} state="ok" staleHours={hours} />
-      <Place Type={IconCloudUp} label="Хмара" at={copies.sftp.at} state={sftp} staleHours={hours} />
-      <Place Type={IconFolder} label="Мережева папка" at={copies.smb.at} state={smb} staleHours={hours} />
+      <Place Type={IconServer} label="На сервері" at={copies.localOkAt} state="ok" staleHours={hours} headAt={headAt} />
+      <Place Type={IconCloudUp} label="Хмара" at={copies.sftp.at} state={sftp} staleHours={hours} headAt={headAt} />
+      <Place Type={IconFolder} label="Мережева папка" at={copies.smb.at} state={smb} staleHours={hours} headAt={headAt} />
     </ul>
   );
 }

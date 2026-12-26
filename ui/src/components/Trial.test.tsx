@@ -86,9 +86,9 @@ describe('копія за ніч є, а пізніший запуск упав',
     install(overview([rerun, server({ id: 'g' })]));
     render(<App />);
     const summary = (await screen.findByRole('heading', { level: 1 })).closest('section')!;
-    expect(summary).toHaveTextContent('Копія за ніч є, але останній запуск не вдався: Зоря.');
+    expect(summary).toHaveTextContent('Копія за добу є, але останній запуск не вдався: Зоря.');
     expect(summary).not.toHaveTextContent('Найдовше без копії');
-    expect(document.querySelector('.row-copy')).toHaveTextContent('Копія за ніч є, але останній запуск не вдався');
+    expect(document.querySelector('.row-copy')).toHaveTextContent('Копія за добу є, але останній запуск не вдався');
   });
 
   it('картка каже те саме; інша ніч — інші слова', async () => {
@@ -96,7 +96,7 @@ describe('копія за ніч є, а пізніший запуск упав',
     install(overview([refused]), cardOf(refused, { lastAttempt: { ...card(rerun).lastBackup!, outcome: 'failed', sftp: 'failed' } }));
     window.location.hash = '#/server/r';
     render(<App />);
-    expect(await screen.findByText('Копія за ніч є, але останній запуск не вдався')).toBeInTheDocument();
+    expect(await screen.findByText('Копія за добу є, але останній запуск не вдався')).toBeInTheDocument();
     expect(screen.queryByText(/цю копію не прийнято/)).not.toBeInTheDocument();
     // «Про сервер» показує поточний стан місць, а не стан останньої вдалої копії.
     fireEvent.click(screen.getByRole('tab', { name: /Про сервер/ }));

@@ -41,7 +41,7 @@ function CopyLine({ server }: { server: MonitorServer }) {
   const copy: { state: State | null; label: string; text?: string } = failed ? { state: 'error', label: 'останній запуск копії' }
     : missing ? { state: 'error', label: 'копія', text: 'свіжої немає' }
     : refused && night !== 'error' ? { state: 'warning', label: 'останній запуск копії', text: 'копію поза сервером не прийнято' }
-    : { state: night, label: 'остання ніч' };
+    : { state: night, label: 'остання доба' };
   return (
     <>
       <span className="run-line">
@@ -99,7 +99,7 @@ function RowDetail({ server, latest }: { server: MonitorServer; latest: string |
       <div className="row-facts">
         <span className="muted">{server.hostname} · {server.product_type === 'LIMS' ? 'LIMS' : 'VetOffice'}{server.bravo_version && ` · ${old ? 'стара версія ' : ''}${server.bravo_version}`}</span>
         <MaintenanceLine server={server} />
-        {strip.length > 0 && <span className="row-strip"><span className="muted">Останні {strip.length} ночей:</span> <NightMatrix nights={strip} height={20} /> <span className="muted" aria-hidden="true">{summaryOfNights(strip).replace(/^[^.]*\. /, '')}</span></span>}
+        {strip.length > 0 && <span className="row-strip"><span className="muted">Останні {strip.length} діб:</span> <NightMatrix nights={strip} height={20} /> <span className="muted" aria-hidden="true">{summaryOfNights(strip).replace(/^[^.]*\. /, '')}</span></span>}
       </div>
       {error && <p className="error" role="alert">{data ? 'Не вдалося оновити кроки: показано попередні.' : 'Не вдалося отримати кроки.'}</p>}
       {!data && !error && <p className="muted" role="status">Завантажуємо кроки…</p>}

@@ -97,9 +97,9 @@ describe('зауваження рев’ю P2', () => {
   it('незнайомий знак ночі — це немає даних, а не вчорашній успіх', async () => {
     install(overview([one]), (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(fleetNights(['a'], 'OX'))) : undefined));
     render(<App />);
-    await screen.findByText(/остання ніч/);
+    await screen.findByText(/остання доба/);
     await userEvent.click(await screen.findByRole('button', { name: /^Подробиці: / }));
-    expect(document.querySelector('.run-line')).toHaveTextContent('остання ніч: невідомо');
+    expect(document.querySelector('.run-line')).toHaveTextContent('остання доба: невідомо');
     expect(document.querySelector('.matrix')!.getAttribute('aria-label')).toContain('немає даних');
   });
 });
@@ -110,7 +110,7 @@ describe('зауваження рев’ю P3', () => {
       : url.endsWith('/servers/a') ? Promise.resolve(json(card(one))) : undefined));
     window.location.hash = '#/server/a/services';
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: '7 ночей' }));
+    await userEvent.click(await screen.findByRole('button', { name: '7 діб' }));
     expect(window.location.hash).toBe('#/server/a/services?period=7');
   });
 
@@ -156,7 +156,7 @@ describe('зауваження рев’ю P3', () => {
     data.stages.backup = { total: 1, counts: { ok: 0, warning: 0, error: 0, none: 1, off: 0 }, servers: { ok: [], warning: [], error: [], none: ['a'], off: [] } };
     install(overview([one]), (url) => (url.includes('/fleet/nights') ? Promise.resolve(json(data)) : undefined));
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Статистика за ночі' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Статистика: / }));
     expect(await screen.findByRole('button', { name: '1 немає даних' })).toBeInTheDocument();
   });
 
@@ -173,7 +173,7 @@ describe('зауваження рев’ю P3', () => {
     const chart = await screen.findByRole('slider');
     fireEvent.keyDown(chart, { key: 'Home' });
     fireEvent.keyDown(chart, { key: 'Enter' });
-    expect(await screen.findByText('Не вдалося отримати дані за цю ніч.')).toBeInTheDocument();
+    expect(await screen.findByText('Не вдалося отримати дані за цю добу.')).toBeInTheDocument();
     expect(screen.queryByText(/Показано 0/)).not.toBeInTheDocument();
   });
 

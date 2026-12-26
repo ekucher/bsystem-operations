@@ -43,5 +43,5 @@ export function periodLabel(p: Period, from: string, to: string): string {
   // Без року період понад рік читався б як кілька тижнів.
   const year = (date: string) => (from.slice(0, 4) === to.slice(0, 4) ? '' : `.${date.slice(0, 4)}`);
   const span = from === to ? nightLabel(from) : `${nightShort(from)}${year(from)}–${nightShort(to)}${year(to)}`;
-  return p.kind === 'night' ? `ця ніч · ${span.replace('ніч ', '')}` : p.kind === 'days' ? `${p.n} ночей · ${span}` : span;
+  return p.kind === 'night' ? `поточна доба · ${span.replace('доба ', '')}` : p.kind === 'days' ? `${p.n} діб · ${span}` : span;
 }

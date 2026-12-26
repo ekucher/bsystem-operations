@@ -7,7 +7,7 @@ type Night = { night: string; state: NightState };
 export function summaryOfNights(nights: Night[]): string {
   const count = new Map<string, number>();
   for (const n of nights) count.set(NIGHT_TEXT[n.state], (count.get(NIGHT_TEXT[n.state]) ?? 0) + 1);
-  return `Ночей: ${nights.length}. ${[...count].map(([k, v]) => `${k} — ${v}`).join(', ')}`;
+  return `Діб: ${nights.length}. ${[...count].map(([k, v]) => `${k} — ${v}`).join(', ')}`;
 }
 
 // Мала матриця в рядку списку: картинка з текстовим відповідником.
