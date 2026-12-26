@@ -427,7 +427,7 @@ components:
               type: string
               nullable: true
               description: Спільний канал із тим самим чатом; повідомлення прийде один раз
-              enum: [discord, telegram, slack, teams, discord-general, slack-general, null]
+              enum: [discord, telegram, slack, teams, viber, discord-general, slack-general, null]
             serverCount: { type: integer, description: Підтверджені сервери у відборі групи }
             updatedAt: { type: string, format: date-time }
             updatedBy: { type: string }

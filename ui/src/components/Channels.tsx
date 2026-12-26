@@ -20,6 +20,9 @@ const REJECTED_HINTS: Partial<Record<AlertChannelName, string>> = {
 // Для Viber код — це код помилки Viber, а не HTTP.
 const VIBER_HINTS: Record<number, string> = {
   2: ' Перевірте токен каналу у .env.',
+  7: ' Viber заблокував цей канал.',
+  8: ' Viber не знайшов каналу з таким токеном. Перевірте токен у .env.',
+  9: ' Viber призупинив цей канал.',
   10: ' Канал Viber ще не зареєстровано: це робить той, хто обслуговує монітор, командою viber-setup.',
 };
 

@@ -234,8 +234,9 @@ function isWrongAddress(res: Reply): boolean {
 }
 
 const VIBER_TOO_MANY_REQUESTS = 12;
-// Хибний токен; канал не зареєстровано командою viber-setup.
-const VIBER_WRONG_CHANNEL = [2, 10];
+// Хибний токен; канал заблоковано, не знайдено, призупинено; не зареєстровано
+// командою viber-setup.
+const VIBER_WRONG_CHANNEL = [2, 7, 8, 9, 10];
 
 // Viber Channels Post API: результат — у полі status тіла, 0 = успіх.
 export async function callViber(

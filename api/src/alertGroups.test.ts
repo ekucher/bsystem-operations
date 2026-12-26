@@ -546,6 +546,16 @@ describe('одна смуга Telegram', () => {
     expect(delivered.sort()).toEqual(names);
   });
 
+  it.each([2, 7, 8, 9])('Viber: код %i стосується самого каналу — одна спроба за перевірку', async (status) => {
+    const ctx = await setup({});
+    ctx.config.alertGroupWebhooks.push({ messenger: 'viber', name: 'Свій', authToken: 'group-viber-token-001' });
+    ctx.group({ messenger: 'viber', address: 'Свій' });
+    ['A', 'B'].forEach((name, i) => ctx.server(name, `0${i}`));
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ status }), { status: 200 }));
+    await ctx.check();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('Viber: група пише своїм токеном; спільний канал із тим самим токеном — один раз; незареєстрований — одна спроба', async () => {
     const ctx = await setup({ viber: { authToken: 'shared-viber-token-01' } });
     ctx.config.alertGroupWebhooks.push(
