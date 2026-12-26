@@ -17,6 +17,8 @@ const LOOK: Record<TaskRun['result'], string> = { ok: 'ontime', warning: 'late',
 const MARK: Record<TaskRun['result'], string> = { ok: '', warning: '!', error: '✕', skipped: '' };
 
 const startOf = (r: TaskRun): number => Date.parse(r.startedAt ?? r.finishedAt);
+// Від старіших до новіших: порядок відповіді контракт не обіцяє.
+const inOrder = (runs: TaskRun[]): TaskRun[] => [...runs].sort((a, b) => startOf(a) - startOf(b));
 const describe = (r: TaskRun): string => `${TASKS.find((t) => t[0] === r.task)![1]}, ${stamp(startOf(r))}, ${RESULT[r.result]}${r.durationMs === null ? '' : `, ${duration(r.durationMs)}`}`;
 
 function Timeline({ data, dates }: { data: Runs; dates: string[] }) {
@@ -24,7 +26,7 @@ function Timeline({ data, dates }: { data: Runs; dates: string[] }) {
   const from = Date.parse(data.from);
   const span = dates.length * 86_400_000;
   const rows = TASKS.filter(([id]) => data.runs.some((r) => r.task === id));
-  const flat = rows.flatMap(([id]) => data.runs.filter((r) => r.task === id));
+  const flat = rows.flatMap(([id]) => inOrder(data.runs).filter((r) => r.task === id));
   if (!flat.length) return <p className="muted">За цей час запусків у даних немає.</p>;
   const index = Math.min(selected, flat.length - 1);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -98,7 +100,7 @@ function Window({ serverId, latest }: { serverId: string; latest: string }) {
         <div className="table-scroll" tabIndex={0} role="region" aria-label="Таблиця запусків">
           <table className="night-table">
             <thead><tr><th>Завдання</th><th>Коли</th><th>Результат</th><th>Тривалість</th></tr></thead>
-            <tbody>{[...load.data.runs].reverse().map((r) => <tr key={r.eventId}><td>{r.task}</td><td className="num">{stamp(startOf(r))}</td><td>{RESULT[r.result]}</td><td className="num">{duration(r.durationMs) || '—'}</td></tr>)}</tbody>
+            <tbody>{inOrder(load.data.runs).reverse().map((r) => <tr key={r.eventId}><td>{r.task}</td><td className="num">{stamp(startOf(r))}</td><td>{RESULT[r.result]}</td><td className="num">{duration(r.durationMs) || '—'}</td></tr>)}</tbody>
           </table>
         </div>
       ) : <Timeline key={query} data={load.data} dates={dates} />)}
@@ -120,7 +122,7 @@ function Tasks({ serverId }: { serverId: string }) {
             <thead><tr><th>Завдання</th><th>Останній запуск</th><th>Результат</th></tr></thead>
             <tbody>
               {TASKS.map(([id, title]) => {
-                const last = [...data.runs].reverse().find((r) => r.task === id);
+                const last = inOrder(data.runs).reverse().find((r) => r.task === id);
                 return <tr key={id}><td>{title}</td><td className="num">{last ? stamp(startOf(last)) : '—'}</td><td>{last ? RESULT[last.result] : 'немає даних'}</td></tr>;
               })}
               <tr><td>Сигнал «живий»</td><td className="num">{data.lastHeartbeatAt ? stamp(data.lastHeartbeatAt) : '—'}</td><td>{data.lastHeartbeatAt ? 'сигнал отримано' : 'немає даних'}</td></tr>

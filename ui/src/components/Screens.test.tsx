@@ -32,6 +32,10 @@ beforeEach(() => {
     }
     if (url.endsWith('/auth/me')) return json({ username: role, role });
     if (url.includes('/fleet/nights')) return json(fleetNights([one.id]));
+    if (url.includes('/runs')) {
+      const run = (eventId: number, finishedAt: string, result: string) => ({ eventId, task: 'ARCHIV', startedAt: finishedAt, finishedAt, durationMs: null, result, text: 'копія' });
+      return json({ from: '2026-12-25T10:00:00.000Z', to: '2026-12-26T10:00:00.000Z', plan: null, lastHeartbeatAt: null, runs: [run(2, '2026-12-25T21:00:00.000Z', 'error'), run(1, '2026-11-26T21:00:00.000Z', 'ok')] });
+    }
     if (url.endsWith('/recovery')) return json(recovery);
     if (url.includes('/admin/events')) return json({ events: [], next: null });
     if (url.includes('/admin/notifications')) return json({ notifications: [], nextBefore: null });
@@ -104,6 +108,13 @@ describe('екрани 1.1', () => {
     expect(screen.queryByRole('heading', { name: 'Канали' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Додати сервер/ })).not.toBeInTheDocument();
     expect(requested.some((u) => u.includes('alert-channels'))).toBe(false);
+  });
+
+  it('розклад: останній запуск — найновіший, хоч би в якому порядку прийшли', async () => {
+    open(`#/server/${one.id}/schedule`);
+    const row = (await screen.findByRole('cell', { name: 'BRAVO_ARCHIV' })).closest('tr')!;
+    expect(row).toHaveTextContent('25.12');
+    expect(row).toHaveTextContent('помилка');
   });
 
   it('настінний екран: без кнопок дій і контактів', async () => {
