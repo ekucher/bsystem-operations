@@ -88,6 +88,8 @@ export interface ServerSummary {
   last_backup_ok_at: string | null;
   // Не null — ключ видано або дозволено забрати, але ще не використано.
   key_issue_until: string | null;
+  // Підключено одноразовим кодом: новий ключ дає лише новий код.
+  registered_by_code?: boolean;
   // off-hours — сервер робочого часу вимкнено, це не збій.
   connection?: 'online' | 'off-hours' | 'offline';
   server_profile?: string | null;

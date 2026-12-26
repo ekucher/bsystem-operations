@@ -26,7 +26,7 @@ export const resultText = (result: StageResult, n: number): string => ({
   warning: 'з попередженням',
   error: form(n, 'помилка', 'помилки', 'помилок'),
   none: 'без результату',
-  off: 'результату ще не мало бути',
+  off: 'результату не очікували',
 })[result];
 
 // Знак ночі з відповіді. «-» — сервера ще не було.

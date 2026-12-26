@@ -208,6 +208,10 @@ export function attentionReasons(server: AttentionInput, now: Date = new Date())
     if (!entry || entry.severity !== 'SUCCESS') {
       return entry ?? null;
     }
+    // Копії немає, хоч подію й названо успішною.
+    if (key === 'backup' && isFailedCopy(summarizeBackup({ stream: 'backup', severity: entry.severity, payload: entry.payload, at: entry.occurredAt })?.outcome)) {
+      return entry;
+    }
     // Успіх із помилковим етапом.
     return key !== 'backup' && streamOutcome(entry.severity, entry.payload) === 'warning' ? { ...entry, severity: 'WARNING' } : null;
   };

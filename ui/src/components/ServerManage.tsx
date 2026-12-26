@@ -8,10 +8,14 @@ import Modal from './Modal';
 type Action = 'reissue' | 'revoke';
 
 function consequence(action: Action, server: MonitorServer): string {
+  const back = server.registered_by_code ? 'новим кодом підключення' : 'кнопкою «Перевидати ключ»';
   if (action === 'revoke') {
     return server.status === 'pending'
-      ? 'Заявку буде відхилено: сервер не зможе надсилати події. Повернути його можна кнопкою «Перевидати ключ».'
-      : 'Ключ сервера перестане діяти одразу: події, стан служб і сигнали зв’язку з нього більше не прийматимуться, а сповіщень про нього не буде. Резервні копії на сервері створюватимуться й надалі. Історія подій збережеться. Повернути сервер можна кнопкою «Перевидати ключ».';
+      ? `Заявку буде відхилено: сервер не зможе надсилати події. Повернути його можна ${back}.`
+      : `Ключ сервера перестане діяти одразу: події, стан служб і сигнали зв’язку з нього більше не прийматимуться, а сповіщень про нього не буде. Резервні копії на сервері створюватимуться й надалі. Історія подій збережеться. Повернути сервер можна ${back}.`;
+  }
+  if (server.registered_by_code) {
+    return `Цей сервер підключено одноразовим кодом. Щоб замінити ключ, видайте новий код і введіть його на сервері${server.status === 'revoked' ? '. Не робіть цього, якщо сервер відкликали через злам.' : '; доти діє поточний ключ.'}`;
   }
   return server.status === 'revoked'
     ? 'Сервер знову стане підтвердженим, і агент сам забере новий ключ. Не робіть цього, якщо сервер відкликали через злам.'
@@ -79,9 +83,9 @@ export default function ServerManage({ server, onChanged }: { server: MonitorSer
           <p>{consequence(confirm, server)}</p>
           {error !== null && <p role="alert" className="error">{errorText(error)}{byCode && <> <a href={`#/add/${server.id}`}>Видати код</a></>}</p>}
           <div className="buttons">
-            <button type="button" className={confirm === 'revoke' ? 'btn btn-danger' : 'btn btn-primary'} disabled={busy || offline} onClick={() => void run()}>
+            {confirm === 'reissue' && server.registered_by_code ? <a className="btn btn-primary" href={`#/add/${server.id}`}>Видати код</a> : <button type="button" className={confirm === 'revoke' ? 'btn btn-danger' : 'btn btn-primary'} disabled={busy || offline} onClick={() => void run()}>
               {confirm === 'revoke' ? 'Так, відкликати' : 'Так, перевидати'}
-            </button>
+            </button>}
             <button type="button" className="btn" data-autofocus onClick={() => setConfirm(null)}>Скасувати</button>
           </div>
         </Modal>

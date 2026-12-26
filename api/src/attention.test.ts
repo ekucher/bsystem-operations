@@ -94,9 +94,9 @@ describe('порядок серверів', () => {
     expect(needsAttention(server({ isOnline: false }))).toBe(true);
     expect(needsAttention(server({ backupOverdue: true }))).toBe(true);
     expect(needsAttention(server({ latestByCategory: { backup: entry('WARNING', { message: 'm' }) } }))).toBe(false);
-    // Невдала копія з рівнем WARNING усе одно критична.
-    for (const status of ['INCOMPLETE', 'FAILED']) {
-      const backup = entry('WARNING', { message: 'm', details: { status, exitCode: 40, generationId: '20260101_230000' } });
+    // Невдала копія критична за будь-якого рівня події.
+    for (const [status, severity] of [['INCOMPLETE', 'WARNING'], ['FAILED', 'WARNING'], ['INCOMPLETE', 'SUCCESS'], ['FAILED', 'SUCCESS']] as const) {
+      const backup = entry(severity, { message: 'm', details: { status, exitCode: 40, generationId: '20260101_230000' } });
       expect(criticalKeys(attentionReasons(server({ latestByCategory: { backup } })))[0]).toMatch(/^backup:failed:/);
     }
     expect(needsAttention(server())).toBe(false);

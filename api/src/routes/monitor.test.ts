@@ -257,6 +257,7 @@ describe('ночі', () => {
     const [ok, bad, silent, office, fresh] = ['OK', 'BAD', 'SILENT', 'OFFICE', 'NEW'].map((name) => add(name));
     db.prepare("UPDATE servers SET server_profile = 'working-hours' WHERE id = ?").run(office);
     db.prepare("UPDATE servers SET approved_at = '2026-01-13T10:30:00.000Z' WHERE id = ?").run(fresh);
+    backup(office, '20260110_230000', '2026-01-10T22:00:00.000Z', [...LOCAL, SFTP_OK]);
     backup(ok, '20260112_230000', '2026-01-12T22:00:00.000Z', [...LOCAL, SFTP_BAD]);
     backup(ok, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, SFTP_OK]);
     event(bad, 'backup', 'ERROR', '2026-01-12T21:05:00.000Z', { status: 'INCOMPLETE', exitCode: 40, generationId: '20260112_230000' });
@@ -294,11 +295,17 @@ describe('ночі', () => {
     expect((await results('days=2')).backup).toBe('ok');
     vi.setSystemTime(NOW);
     db.exec("UPDATE servers SET server_profile = 'working-hours'");
-    // Шість порожніх ночей поспіль для нього ще звичайні, сім — уже ні.
-    expect(await results('days=7')).toEqual({ backup: 'ok', offsite: 'ok', maintenance: 'ok', health: 'warning' });
-    expect((await results('days=6')).backup).toBe('off');
-    vi.setSystemTime('2026-01-15T07:00:00.000Z');
     const silent = { backup: 'none', offsite: 'none', maintenance: 'none', health: 'none' };
+    // Три порожні ночі до кінця періоду для нього ще звичайні, чотири — уже тиша, навіть якщо вибрано одну ніч.
+    expect(await results('from=2026-01-05&to=2026-01-10')).toEqual({ backup: 'ok', offsite: 'ok', maintenance: 'ok', health: 'warning' });
+    expect((await results('from=2026-01-10&to=2026-01-10')).backup).toBe('off');
+    expect(await results('from=2026-01-11&to=2026-01-11')).toEqual(silent);
+    expect(await results('days=7')).toEqual(silent);
+    expect(await results('days=1')).toEqual(silent);
+    // До 08:00 тиша минулих ночей теж видна.
+    vi.setSystemTime('2026-01-14T05:00:00.000Z');
+    expect((await results('days=1')).backup).toBe('none');
+    vi.setSystemTime('2026-01-15T07:00:00.000Z');
     expect(await results('days=8')).toEqual(silent);
     // Успіх посередині двох коротких пауз тиші не робить; довга пауза перед ним — робить.
     backup(id, '20260111_230000', '2026-01-11T22:00:00.000Z', [...LOCAL, SFTP_OK]);

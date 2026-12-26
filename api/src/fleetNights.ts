@@ -46,6 +46,9 @@ const BACKUP_RANK: Record<string, number> = { ok: 1, local_only: 1, warning: 2, 
 // Скільки порожніх ночей поспіль роблять тишу сервера робочого часу помітною:
 // окремі порожні ночі для нього звичайні.
 const WORKING_HOURS_SILENT_NIGHTS = 7;
+// Стільки порожніх ночей поспіль наприкінці періоду — вже не вихідні, а тиша:
+// приблизно поріг прострочення копії для такого сервера (80 год).
+const WORKING_HOURS_TAIL_NIGHTS = 4;
 
 function offsiteRank(outcome: string, sftp: string | null, smb: string | null): number {
   if (outcome === 'failed' || sftp === 'failed' || smb === 'failed') {
@@ -56,6 +59,36 @@ function offsiteRank(outcome: string, sftp: string | null, smb: string | null): 
     return 0;
   }
   return outcome === 'partial' || sent.includes('warning') ? 2 : 1;
+}
+
+// Ранг за смугами й чи є в ночі результат.
+function backupNote(outcome: string, sftp: string | null, smb: string | null): Record<'backup' | 'offsite', [number, boolean]> {
+  const backup = BACKUP_RANK[outcome];
+  const offsite = offsiteRank(outcome, sftp, smb);
+  return {
+    backup: [backup, backup > 0],
+    // Поки копіювання поза сервер було вимкнено, його й не чекали.
+    offsite: [offsite, offsite > 0 || (sftp === 'off' && smb === 'off')],
+  };
+}
+
+// Сервери робочого часу, від яких до кінця періоду вже кілька ночей немає
+// результату. Дивиться й раніше за період: одна ніч тиші не показує.
+function silentTails(store: NightStore, serverIds: string[], first: Record<string, string>, to: string): (id: string, stage: StageKey) => boolean {
+  const from = addDays(to, 1 - WORKING_HOURS_TAIL_NIGHTS);
+  const heard = new Set<string>();
+  for (const [serverId, , outcome, sftp, smb] of store.fleetBackupNights(from, to)) {
+    const notes = backupNote(outcome, sftp, smb);
+    for (const stage of ['backup', 'offsite'] as const) {
+      if (notes[stage][1]) {
+        heard.add(`${serverId}:${stage}`);
+      }
+    }
+  }
+  for (const [serverId, stream] of store.fleetStreamNights(serverIds, from, to)) {
+    heard.add(`${serverId}:${stream}`);
+  }
+  return (id, stage) => first[id] <= from && !heard.has(`${id}:${stage}`);
 }
 
 interface Tally {
@@ -82,11 +115,11 @@ function isMissing({ settled, nights }: Tally, [from, to]: [number, number], wor
 }
 
 // Найгірше за період: помилка, брак результату, попередження, успіх.
-function periodResult(tally: Tally, expected: [number, number], workingHours: boolean): StageResult {
+function periodResult(tally: Tally, expected: [number, number], workingHours: boolean, silentTail: boolean): StageResult {
   if (tally.worst === 3) {
     return 'error';
   }
-  if (isMissing(tally, expected, workingHours)) {
+  if (silentTail || isMissing(tally, expected, workingHours)) {
     return 'none';
   }
   return tally.worst === 2 ? 'warning' : tally.worst === 1 ? 'ok' : workingHours ? 'off' : 'none';
@@ -131,11 +164,9 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
         }
       }
     };
-    const backup = BACKUP_RANK[outcome];
-    const offsite = offsiteRank(outcome, sftp, smb);
-    note(row.stages.backup, backup, backup > 0);
-    // Поки копіювання поза сервер було вимкнено, його й не чекали.
-    note(row.stages.offsite, offsite, offsite > 0 || (sftp === 'off' && smb === 'off'));
+    const notes = backupNote(outcome, sftp, smb);
+    note(row.stages.backup, ...notes.backup);
+    note(row.stages.offsite, ...notes.offsite);
   }
   const settledTo = settledCount > 0 ? nights[settledCount - 1] : '';
   for (const { server_id: serverId, stream, ...tallied } of store.fleetStreamResults(period.from, period.to, first, settledTo)) {
@@ -145,6 +176,7 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
   for (const [serverId, stream, night] of store.fleetStreamNights(workingHours, period.from, period.to)) {
     rows.get(serverId)!.stages[stream].nights[nightIndex.get(night)!] = 1;
   }
+  const silent = silentTails(store, workingHours, first, settledTo || addDays(period.from, -1));
 
   const weekly = nights.length > 90;
   // Стовпчик кожної ночі: сама ніч або тиждень від понеділка.
@@ -194,7 +226,7 @@ export function fleetNights(store: NightStore, servers: FleetServer[], period: P
       const result =
         tallies[key].worst === 0 && filled.every((letter) => letter === '-')
           ? 'off'
-          : periodResult(tallies[key], [firstIndex, settledCount], server.workingHours);
+          : periodResult(tallies[key], [firstIndex, settledCount], server.workingHours, server.workingHours && silent(server.id, key));
       results[key] = result;
       stages[key].counts[result] += 1;
       stages[key].servers[result].push(server.id);

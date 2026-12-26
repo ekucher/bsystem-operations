@@ -89,7 +89,7 @@ export default function TagsPage() {
         <Modal title={confirm.kind === 'delete' ? 'Видалити тег?' : 'Об’єднати теги?'} onClose={() => setConfirm(null)}>
           <p>
             {confirm.kind === 'delete'
-              ? `Тег «${confirm.tag.name}» мають ${institutions(confirm.tag.institutions)}. Заклади лишаться, тег із них зникне.`
+              ? `Тег «${confirm.tag.name}» (${institutions(confirm.tag.institutions)}) буде видалено. Заклади лишаться, тег із них зникне.`
               : `Тег «${confirm.tag.name}» (${institutions(confirm.tag.institutions)}) стане тегом «${confirm.into.name}». Скасувати це не можна.`}
           </p>
           <div className="buttons">
