@@ -143,7 +143,7 @@ function Shell({ user, theme, themeChoice, onTheme, onToggleTheme, onLogout }: {
   const [taken, setTaken] = useState<MonitorServer[]>([]);
   const [toast, setToast] = useState('');
   const search = useRef<HTMLInputElement>(null);
-  const routeKey = route.name === 'server' ? `server-${route.id}` : route.name;
+  const routeKey = route.name === 'server' ? `server-${route.id}` : route.name === 'settings' ? `settings-${route.section}` : route.name;
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -242,7 +242,7 @@ function Shell({ user, theme, themeChoice, onTheme, onToggleTheme, onLogout }: {
         {route.name === 'alerts' && <AlertsPage />}
         {route.name === 'add' && <AddServerPage key={route.serverId ?? ''} serverId={route.serverId} />}
         {route.name === 'tags' && <TagsPage />}
-        {route.name === 'settings' && <SettingsPage username={user.username} theme={themeChoice} onTheme={onTheme} />}
+        {route.name === 'settings' && <SettingsPage section={route.section} username={user.username} theme={themeChoice} onTheme={onTheme} />}
         {route.name === 'upgrade' && <UpgradePage />}
         {route.name === 'recovery' && <RecoveryPage key={route.id} id={route.id} />}
         {route.name === 'server' && <ServerPage key={route.id} id={route.id} tab={route.tab} />}

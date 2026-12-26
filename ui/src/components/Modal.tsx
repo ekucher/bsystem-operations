@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 // Нативний <dialog>: Esc, пастка фокуса й повернення фокуса — від браузера.
-export default function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+// keepOnBackdrop — у вікні є незбережене: натискання поза ним не закриває.
+export default function Modal({ title, onClose, keepOnBackdrop, children }: { title: string; onClose: () => void; keepOnBackdrop?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -17,7 +18,7 @@ export default function Modal({ title, onClose, children }: { title: string; onC
     };
   }, []);
   return (
-    <dialog ref={ref} className="modal" aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} className="modal" aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current && !keepOnBackdrop) onClose(); }}>
       <div className="modal-body">
         <div className="modal-head">
           <h2 id={id}>{title}</h2>

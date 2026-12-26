@@ -421,8 +421,8 @@ button.row-more:hover { background: var(--surface-2); }
 .server-main, .server-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .server-side .panel { padding: 12px; }
 .server-tabs { position: relative; display: flex; gap: 2px; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
-.server-tabs button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; }
-.server-tabs button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
+.server-tabs button, .server-tabs a { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; }
+.server-tabs button[aria-selected='true'], .server-tabs a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
 .tab-mark { display: inline-flex; color: var(--critical-text); }
 .tab-mark.warning { color: var(--warning-text); }
 .tabpanel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -635,6 +635,27 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
 .settings-move .btn { min-width: 44px; }
 .settings-move .btn[aria-disabled='true'] { opacity: 0.45; cursor: default; }
 
+.settings .panel.flush { align-items: stretch; gap: 0; }
+.settings .panel.empty { align-items: center; }
+.settings-tabs a { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; min-height: 44px; padding-block: 4px; text-decoration: none; }
+.settings-tabs a span { font-size: 12px; line-height: 16px; font-weight: 400; }
+.settings-head, .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.settings-head { margin-top: 12px; }
+.page-head + h2, .page-head + .picked { margin-top: 16px; }
+.page-head + h2 { margin-bottom: 8px; }
+.channels .channel-name { display: flex; align-items: center; gap: 8px; }
+.channels .channel-name input { flex: none; }
+.groups li > p { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.groups .channel-name { min-width: 0; overflow-wrap: anywhere; }
+.groups .buttons { margin: 0 0 0 auto; }
+.channels.groups .btn { margin-left: 0; }
+.group-form fieldset { flex-direction: column; }
+.group-form .error { margin-top: 4px; }
+.group-form > .picked, .group-form > .choice { margin-top: 8px; }
+.setup-steps { margin-top: 8px; font-size: 13px; }
+.setup-steps summary { min-height: 32px; cursor: pointer; }
+.setup-steps ol { list-style: decimal; padding-left: 20px; }
+
 /* Вхід */
 .login { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 64px 16px; }
 .login-card { display: flex; flex-direction: column; width: min(360px, 100%); padding: 24px; }
@@ -734,6 +755,10 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .status-table th, .status-table td { height: 44px; }
   .status-scroll { scroll-padding-left: 158px; }
   .settings-columns .choice { flex: 1; }
+  .settings-tabs a { flex: 1; }
+  .settings-head .btn { width: 100%; }
+  .groups .buttons { width: 100%; }
+  .groups .buttons .btn { flex: 1 1 130px; }
   .settings-now { order: 1; flex-basis: 100%; }
   .settings-now:empty { display: none; }
   .status-table { width: max(100%, calc(250px + var(--n) * 44px)); }

@@ -1,5 +1,5 @@
 import type {
-  AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, ContactInput, EnrollmentCode, EventPage, FleetNights, FleetStatus, History,
+  AlertChannelName, AlertChannelState, AlertGroupInput, AlertGroups, AlertTestResult, AuthUser, ContactInput, EnrollmentCode, EventPage, FleetNights, FleetStatus, History,
   Institution, NotificationItem, Overview, ProductType, Recovery, Runs, ServerCard, ServicesHistory,
 } from './types';
 
@@ -7,6 +7,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public body?: unknown,
   ) {
     super(message);
   }
@@ -42,8 +43,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
+    let body: { error?: string } | undefined;
     try {
-      const body = (await res.json()) as { error?: string };
+      body = (await res.json()) as { error?: string };
       if (body.error) {
         message = body.error;
       }
@@ -53,7 +55,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (res.status === 401 && path !== LOGIN_PATH) {
       onSessionExpired?.();
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, body);
   }
   if (res.status === 204) {
     return undefined as T;
@@ -164,3 +166,11 @@ export function setAlertChannel(channel: AlertChannelName, enabled: boolean): Pr
 export function testAlertChannel(channel: AlertChannelName): Promise<AlertTestResult> {
   return request(`/api/v1/admin/alert-channels/${channel}/test`, { method: 'POST' });
 }
+
+const groups = '/api/v1/admin/alert-groups';
+const group = (id: string): string => `${groups}/${encodeURIComponent(id)}`;
+export const listAlertGroups = (): Promise<AlertGroups> => timed(groups);
+export const createAlertGroup = (input: AlertGroupInput): Promise<AlertGroups> => send(groups, 'POST', input);
+export const updateAlertGroup = (id: string, input: AlertGroupInput): Promise<AlertGroups> => send(group(id), 'PUT', input);
+export const deleteAlertGroup = (id: string): Promise<AlertGroups> => send(group(id), 'DELETE');
+export const testAlertGroup = (id: string): Promise<AlertTestResult> => send(`${group(id)}/test`, 'POST');

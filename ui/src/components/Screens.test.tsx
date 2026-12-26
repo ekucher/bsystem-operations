@@ -105,9 +105,10 @@ describe('екрани 1.1', () => {
     role = 'viewer';
     open('#/alerts');
     expect(await screen.findByText('Повідомлень ще не було.')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Канали' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Загальні канали' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Додати сервер/ })).not.toBeInTheDocument();
-    expect(requested.some((u) => u.includes('alert-channels'))).toBe(false);
+    expect(screen.queryByRole('link', { name: 'Налаштувати сповіщення' })).not.toBeInTheDocument();
+    expect(requested.some((u) => u.includes('alert-channels') || u.includes('alert-groups'))).toBe(false);
   });
 
   it('розклад: останній запуск — найновіший, хоч би в якому порядку прийшли', async () => {

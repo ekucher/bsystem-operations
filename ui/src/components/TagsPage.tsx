@@ -13,7 +13,7 @@ type Tag = Overview['tags'][number];
 type Confirm = { kind: 'delete'; tag: Tag } | { kind: 'merge'; tag: Tag; into: Tag };
 const institutions = (n: number): string => plural(n, 'заклад', 'заклади', 'закладів');
 
-function TagLine({ tag, ask }: { tag: Tag; ask: (c: Confirm) => void }) {
+function TagLine({ tag, ask, inUse }: { tag: Tag; ask: (c: Confirm) => void; inUse: string[] | null }) {
   const { overview, offline, refresh, notify } = useStore();
   const [name, setName] = useState(tag.name);
   const [into, setInto] = useState('');
@@ -54,6 +54,12 @@ function TagLine({ tag, ask }: { tag: Tag; ask: (c: Confirm) => void }) {
         <button type="button" className="btn btn-danger" disabled={offline} onClick={() => ask({ kind: 'delete', tag })}>Видалити</button>
       </form>
       {error && <p role="alert" className="error">{error}</p>}
+      {inUse && (
+        <p role="alert" className="error">
+          Тег не видалено: за ним відбирають сервери {inUse.length === 1 ? 'для групи' : 'для груп'} {inUse.map((n) => `«${n}»`).join(', ')}.
+          Спершу приберіть його там: <a href="#/settings/alerts">Налаштування сповіщень</a>.
+        </p>
+      )}
     </li>
   );
 }
@@ -61,17 +67,20 @@ function TagLine({ tag, ask }: { tag: Tag; ask: (c: Confirm) => void }) {
 export default function TagsPage() {
   const { overview, admin, offline, refresh, notify } = useStore();
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [inUse, setInUse] = useState<{ id: string; groups: string[] } | null>(null);
   if (!overview) return null;
   if (!admin) return <div className="empty"><h1>Теги</h1><p>Тегами керує адміністратор.</p></div>;
   const run = async () => {
     const c = confirm!;
     setConfirm(null);
+    setInUse(null);
     try {
       if (c.kind === 'delete') await deleteTag(c.tag.id);
       else await mergeTag(c.tag.id, c.into.id);
       notify(c.kind === 'delete' ? 'Тег видалено' : 'Теги об’єднано');
-    } catch {
-      notify('Не вдалося: монітор не відповідає.');
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.message === 'tag_in_use') setInUse({ id: c.tag.id, groups: (failure.body as { groups?: string[] }).groups ?? [] });
+      else notify('Не вдалося: монітор не відповідає.');
     }
     await refresh();
   };
@@ -82,7 +91,7 @@ export default function TagsPage() {
         <div className="empty"><p>Тегів ще немає. Додайте перший на сторінці сервера.</p></div>
       ) : (
         <ul className="panel flush tag-lines">
-          {overview.tags.map((t) => <TagLine key={`${t.id}-${t.name}`} tag={t} ask={setConfirm} />)}
+          {overview.tags.map((t) => <TagLine key={`${t.id}-${t.name}`} tag={t} ask={setConfirm} inUse={inUse?.id === t.id ? inUse.groups : null} />)}
         </ul>
       )}
       {confirm && (

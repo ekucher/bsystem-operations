@@ -6,6 +6,7 @@ import { useStore } from '../store';
 import { useLoad } from '../useLoad';
 import type { Theme } from '../useTheme';
 import { ALWAYS_SHOWN, arrange, hiddenColumns, inState, type View } from '../view';
+import AlertSettings from './AlertSettings';
 import LoadState from './Load';
 import Modal from './Modal';
 
@@ -91,7 +92,9 @@ function Columns({ save }: { save: (patch: Partial<View>) => void }) {
   );
 }
 
-export default function SettingsPage({ username, theme, onTheme }: { username: string; theme: Theme | null; onTheme: (theme: Theme | null) => boolean }) {
+type Props = { username: string; theme: Theme | null; onTheme: (theme: Theme | null) => boolean };
+
+function ViewSettings({ username, theme, onTheme }: Props) {
   const { view, setView, resetView, notify } = useStore();
   const [asking, setAsking] = useState(false);
   const told = (saved: boolean, text = 'Збережено') => notify(saved ? text : 'Браузер не зберіг налаштування');
@@ -103,8 +106,7 @@ export default function SettingsPage({ username, theme, onTheme }: { username: s
   };
 
   return (
-    <section className="settings">
-      <h1>Налаштування</h1>
+    <>
       <p>Зміни діють одразу й зберігаються лише в цьому браузері, для входу <b>{username}</b>.</p>
 
       <div className="panel">
@@ -146,6 +148,36 @@ export default function SettingsPage({ username, theme, onTheme }: { username: s
           <p>Вигляд і тема стануть такими, як на самому початку. Тема спільна для всіх входів у цьому браузері.</p>
           <div className="buttons"><button type="button" className="btn btn-primary" onClick={reset}>Так, повернути</button></div>
         </Modal>
+      )}
+    </>
+  );
+}
+
+const SECTIONS = [
+  ['view', '#/settings', 'Вигляд', 'лише у вас, у цьому браузері'],
+  ['alerts', '#/settings/alerts', 'Сповіщення', 'спільні для всіх'],
+] as const;
+
+export default function SettingsPage({ section, ...props }: Props & { section: 'view' | 'alerts' }) {
+  const { admin } = useStore();
+  return (
+    <section className="settings">
+      <h1>Налаштування</h1>
+      {admin && (
+        <nav className="server-tabs settings-tabs" aria-label="Розділи налаштувань">
+          {SECTIONS.map(([key, href, title, hint]) => (
+            <a key={key} href={href} aria-current={key === section ? 'page' : undefined}>
+              <b>{title}</b>{' '}
+              <span>{hint}</span>
+            </a>
+          ))}
+        </nav>
+      )}
+      {section === 'view' ? <ViewSettings {...props} /> : admin ? <AlertSettings /> : (
+        <>
+          <p>Сповіщення налаштовує адміністратор.</p>
+          <p className="buttons"><a href="#/alerts">Журнал доставки</a><a href="#/settings">Мій вигляд</a></p>
+        </>
       )}
     </section>
   );

@@ -36,6 +36,7 @@ beforeEach(() => {
       calls.push([init.method, url, init.body ? JSON.parse(String(init.body)) : undefined]);
     }
     if (url.endsWith('/auth/me')) return json({ username: 'u', role });
+    if (url.includes('/alert-groups')) return json({ groups: [], available: { telegram: true, webhooks: [] }, uncoveredServerIds: [] });
     if (url.endsWith('/test')) return json(testResult);
     if (url.includes('/alert-channels')) {
       if (init?.method === 'PUT') telegramOn = (JSON.parse(String(init.body)) as { enabled: boolean }).enabled;
@@ -50,13 +51,14 @@ afterEach(() => vi.unstubAllGlobals());
 async function openPage() {
   render(<App />);
   await userEvent.click((await screen.findAllByRole('link', { name: 'Сповіщення' }))[0]);
+  await userEvent.click(await screen.findByRole('link', { name: 'Налаштувати сповіщення' }));
   return within(await screen.findByRole('group', { name: 'Telegram' }));
 }
 
 it('вимикає канал і попереджає, що активних не лишилося', async () => {
   const row = await openPage();
   await userEvent.click(row.getByRole('checkbox'));
-  expect(await screen.findByText(/Жодного каналу не ввімкнено/)).toBeInTheDocument();
+  expect(await screen.findByText(/Сповіщення нікуди не надсилаються/)).toBeInTheDocument();
   expect(calls).toEqual([['PUT', '/api/v1/admin/alert-channels/telegram', { enabled: false }]]);
 });
 

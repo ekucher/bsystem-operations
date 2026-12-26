@@ -146,6 +146,39 @@ export interface AlertTestResult {
   status?: number | null;
 }
 
+// Групи сповіщень колег: /api/v1/admin/alert-groups.
+export type AlertMessenger = 'telegram' | 'discord' | 'slack' | 'teams';
+export type AlertLevel = 'errors' | 'warnings' | 'all';
+
+export interface AlertGroupInput {
+  name: string;
+  enabled: boolean;
+  messenger: AlertMessenger;
+  // chat_id або назва вебхука з .env, ніколи не URL.
+  address: string;
+  level: AlertLevel;
+  connection: boolean;
+  // null — усі сервери.
+  tagIds: string[] | null;
+}
+
+export interface AlertGroup extends AlertGroupInput {
+  id: string;
+  configured: boolean;
+  sharedChannel: string | null;
+  serverCount: number;
+  updatedAt: string;
+  updatedBy: string;
+  lastSuccessAt: string | null;
+  lastFailure: AlertChannelState['lastFailure'];
+}
+
+export interface AlertGroups {
+  groups: AlertGroup[];
+  available: { telegram: boolean; webhooks: { messenger: Exclude<AlertMessenger, 'telegram'>; name: string }[] };
+  uncoveredServerIds: string[];
+}
+
 // ===== Монітор 1.1 (docs/monitor-1.1-api.md, api/src/monitorViews.ts) =====
 
 export type Group = 'action' | 'review' | 'ok' | 'revoked';
@@ -482,5 +515,5 @@ export interface NotificationItem {
   test: boolean;
   receivedAt: string;
   status: 'pending' | 'delivered' | 'partial' | 'failed' | 'stored';
-  deliveries: { channel: string; status: 'pending' | 'delivered' | 'failed' | 'skipped'; reason: string | null }[];
+  deliveries: { channel: string; groupName: string | null; status: 'pending' | 'delivered' | 'failed' | 'skipped'; reason: string | null }[];
 }
