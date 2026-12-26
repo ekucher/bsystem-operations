@@ -11,7 +11,9 @@ export default function Modal({ title, onClose, children }: { title: string; onC
     dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => {
       dialog.close();
+      // Кнопка, що відкрила вікно, могла зникнути разом зі своїм рядком.
       if (opener?.isConnected) opener.focus();
+      else document.getElementById('content')?.focus();
     };
   }, []);
   return (

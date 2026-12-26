@@ -4,7 +4,7 @@ import NightBar, { NIGHT_TEXT } from './NightBar';
 
 type Night = { night: string; state: NightState };
 
-function summaryOfNights(nights: Night[]): string {
+export function summaryOfNights(nights: Night[]): string {
   const count = new Map<string, number>();
   for (const n of nights) count.set(NIGHT_TEXT[n.state], (count.get(NIGHT_TEXT[n.state]) ?? 0) + 1);
   return `Ночей: ${nights.length}. ${[...count].map(([k, v]) => `${k} — ${v}`).join(', ')}`;

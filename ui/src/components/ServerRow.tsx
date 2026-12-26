@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { acceptParts, approveServer, getServerRuns } from '../api';
+import { acceptParts, approveServer, getCard } from '../api';
 import { activeAck, nameOf, shownReasons } from '../fleet';
 import { age, stamp, time } from '../fmt';
 import { IconChevronRight, IconCritical, IconServer, IconSuccess, IconWarning } from '../icons';
 import { lastCopyRun, nightsOfServer } from '../progress';
 import { useStore } from '../store';
-import type { MonitorServer, Run, ServerRuns, Severity } from '../types';
+import type { MonitorServer, Run, ServerCard, Severity } from '../types';
 import { ROWS_QUERY } from '../useFleet';
 import { ProductMark, ReasonIcon } from './marks';
 import NightMatrix from './NightMatrix';
@@ -61,12 +61,12 @@ function RunSection({ title, run, none }: { title: string; run: Run | null; none
 
 // Етапи тягнуться з картки сервера лише коли рядок розгорнули.
 function RowDetail({ server }: { server: MonitorServer }) {
-  const [data, setData] = useState<ServerRuns | null>(null);
+  const [data, setData] = useState<ServerCard | null>(null);
   const [error, setError] = useState(false);
   const stamps = `${server.latestByCategory.backup?.occurredAt} ${server.latestByCategory.maintenance?.occurredAt}`;
   useEffect(() => {
     let stale = false;
-    getServerRuns(server.id).then(
+    getCard(server.id).then(
       (value) => { if (!stale) { setData(value); setError(false); } },
       () => { if (!stale) setError(true); },
     );
@@ -123,6 +123,16 @@ function useAction() {
   return { busy, run };
 }
 
+export function AcceptParts({ server, onDone }: { server: MonitorServer; onDone?: () => void }) {
+  const { offline } = useStore();
+  const { busy, run } = useAction();
+  return (
+    <button type="button" className="link" disabled={offline || busy} onClick={() => void run(() => acceptParts(server.id), `Записано як норму: ${server.hostname}`, 'Не вдалося зберегти.').then(onDone)}>
+      Так і має бути
+    </button>
+  );
+}
+
 // Рядок (широкий екран) і картка (телефон) — одна розмітка, різна сітка в CSS.
 export default function ServerRow({ server, latest }: { server: MonitorServer; latest: string | null }) {
   const { admin, offline, nights } = useStore();
@@ -170,7 +180,7 @@ export default function ServerRow({ server, latest }: { server: MonitorServer; l
     <li className={`row row-${group}`}>
       <ProductMark server={server} />
       <div className="row-id">
-        <span className="row-title">{link}{server.since === 'new' && <span className="new-mark">нова</span>}</span>
+        <span className={server.since === 'new' ? 'row-title has-new' : 'row-title'}>{link}{server.since === 'new' && <span className="new-mark">нова</span>}</span>
         <span className="muted">
           {server.hostname} · {server.institution_code} · {server.product_type === 'LIMS' ? 'LIMS' : 'VetOffice'}
           {old && <> <span className="old-mark" title={`Стара версія ${server.bravo_version}`}><span className="visually-hidden">стара версія </span><span aria-hidden="true">стара </span>{server.bravo_version}</span></>}
@@ -182,7 +192,7 @@ export default function ServerRow({ server, latest }: { server: MonitorServer; l
           <li key={a.key} className={a.level}>
             <ReasonIcon reason={a} />
             <span>{a.text}
-              {a.key === 'parts:less' && admin && <> <button type="button" className="link" disabled={offline || busy} onClick={() => void run(() => acceptParts(server.id), `Записано як норму: ${server.hostname}`, 'Не вдалося зберегти.')}>Так і має бути</button></>}
+              {a.key === 'parts:less' && admin && <> <AcceptParts server={server} /></>}
             </span>
           </li>
         ))}

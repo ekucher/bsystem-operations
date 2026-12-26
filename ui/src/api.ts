@@ -1,4 +1,7 @@
-import type { AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, FleetNights, Overview, ServerDetail, ServerRuns } from './types';
+import type {
+  AlertChannelName, AlertChannelState, AlertTestResult, AuthUser, ContactInput, EnrollmentCode, EventPage, FleetNights, History,
+  Institution, NotificationItem, Overview, ProductType, Recovery, Runs, ServerCard, ServicesHistory,
+} from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -89,9 +92,33 @@ export function getFleetNights(query: string): Promise<FleetNights> {
   return timed(`/api/v1/admin/fleet/nights${query ? `?${query}` : ''}`);
 }
 
-export function getServerRuns(id: string): Promise<ServerRuns> {
-  return timed(`/api/v1/admin/servers/${encodeURIComponent(id)}`);
-}
+const server = (id: string): string => `/api/v1/admin/servers/${encodeURIComponent(id)}`;
+const institution = (code: string): string => `/api/v1/admin/institutions/${encodeURIComponent(code)}`;
+const tag = (id: string): string => `/api/v1/admin/tags/${encodeURIComponent(id)}`;
+const send = <T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<T> =>
+  request<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const getCard = (id: string): Promise<ServerCard> => timed(server(id));
+export const getServices = (id: string, query: string): Promise<ServicesHistory> => timed(`${server(id)}/services?${query}`);
+export const getRuns = (id: string, query: string): Promise<Runs> => timed(`${server(id)}/runs?${query}`);
+export const getHistory = (id: string): Promise<History> => timed(`${server(id)}/history`);
+export const addNote = (id: string, text: string): Promise<unknown> => send(`${server(id)}/notes`, 'POST', { text });
+export const getServerEvents = (id: string, query: string): Promise<EventPage> => timed(`${server(id)}/events?${query}`);
+export const getFleetEvents = (query: string): Promise<EventPage> => timed(`/api/v1/admin/events?${query}`);
+export const getRecovery = (id: string): Promise<Recovery> => timed(`${server(id)}/recovery`);
+export const getInstitution = (code: string): Promise<Institution> => timed(institution(code));
+export const saveContact = (code: string, contact: ContactInput): Promise<unknown> => send(institution(code), 'PUT', { contact });
+export const saveTags = (code: string, names: string[]): Promise<unknown> => send(`${institution(code)}/tags`, 'PUT', { names });
+export const updateTag = (id: string, change: { name?: string; color?: number }): Promise<unknown> => send(tag(id), 'PUT', change);
+export const deleteTag = (id: string): Promise<void> => send(tag(id), 'DELETE');
+export const mergeTag = (id: string, into: string): Promise<unknown> => send(`${tag(id)}/merge`, 'POST', { into });
+export const listCodes = (): Promise<{ codes: EnrollmentCode[] }> => timed('/api/v1/admin/enrollment-codes');
+export const createCode = (
+  body: { serverId: string } | { institutionName: string; institutionCode: string; productType: ProductType },
+): Promise<{ code: string; connectionString: string | null; enrollmentCode: EnrollmentCode }> => send('/api/v1/admin/enrollment-codes', 'POST', body);
+export const revokeCode = (id: string): Promise<unknown> => send(`/api/v1/admin/enrollment-codes/${encodeURIComponent(id)}/revoke`, 'POST');
+export const getNotifications = (query: string): Promise<{ notifications: NotificationItem[]; nextBefore: number | null }> =>
+  timed(`/api/v1/admin/notifications?${query}`);
 
 export interface TakeBody {
   kind: 'work' | 'planned';
@@ -110,10 +137,6 @@ export function releaseServer(id: string): Promise<void> {
 
 export function acceptParts(id: string): Promise<void> {
   return request(`/api/v1/admin/servers/${encodeURIComponent(id)}/parts-accepted`, { method: 'POST' });
-}
-
-export function getServer(id: string): Promise<ServerDetail> {
-  return request(`/api/v1/admin/servers/${id}`);
 }
 
 export function approveServer(id: string): Promise<{ status: string }> {

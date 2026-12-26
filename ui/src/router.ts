@@ -1,15 +1,24 @@
 import { useEffect, useState } from 'react';
 
 // Маршрути живуть в адресі після «#»: посилання можна надіслати, «Назад» працює.
+export const TABS = ['state', 'services', 'schedule', 'about', 'history'] as const;
+export type TabId = (typeof TABS)[number];
+
 export type Route =
   | { name: 'overview' }
-  | { name: 'server'; id: string }
-  | { name: 'alerts' };
+  | { name: 'server'; id: string; tab: TabId }
+  | { name: 'recovery'; id: string }
+  | { name: 'org'; code: string }
+  | { name: 'add'; serverId: string | null }
+  | { name: 'events' | 'alerts' | 'tags' | 'upgrade' | 'wall' };
 
 export function parseRoute(hash: string): Route {
-  const [, first = '', second = ''] = hash.split('?')[0].split('/');
-  if (first === 'server' && second) return { name: 'server', id: decode(second) };
-  if (first === 'alerts') return { name: 'alerts' };
+  const [, first = '', second = '', third = ''] = hash.split('?')[0].split('/');
+  if (first === 'server' && second && third === 'recovery') return { name: 'recovery', id: decode(second) };
+  if (first === 'server' && second) return { name: 'server', id: decode(second), tab: TABS.find((t) => t === third) ?? 'state' };
+  if (first === 'org' && second) return { name: 'org', code: decode(second) };
+  if (first === 'add') return { name: 'add', serverId: second ? decode(second) : null };
+  if (first === 'events' || first === 'alerts' || first === 'tags' || first === 'upgrade' || first === 'wall') return { name: first };
   return { name: 'overview' };
 }
 

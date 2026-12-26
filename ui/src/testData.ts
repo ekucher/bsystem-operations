@@ -1,5 +1,5 @@
 // Вигадані відповіді API 1.1 для тестів.
-import type { FleetNights, MonitorServer, Overview, StageKey } from './types';
+import type { FleetNights, MonitorServer, Overview, ServerCard, StageKey } from './types';
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 
@@ -10,7 +10,7 @@ export function server(patch: Partial<MonitorServer> = {}): MonitorServer {
     last_backup_ok_at: ago(5), key_issue_until: null, connection: 'online', server_profile: null, isOnline: true, backupOverdue: false, services: null,
     latestByCategory: {}, attention: [], group: 'ok', since: null, acknowledgement: null,
     copies: { localOkAt: ago(5), fresh: true, sftp: { state: 'ok', at: ago(5) }, smb: { state: 'off', at: null }, localOnly: false, parts: null },
-    failedNightsInRow: 0, tags: [],
+    failedNightsInRow: 0, contact: null, tags: [],
     ...patch,
   };
 }
@@ -42,5 +42,21 @@ export function fleetNights(ids: string[], cells = 'O'): FleetNights {
   return {
     from: columns[0].from, to: '2026-12-25', latest: '2026-12-25', granularity: 'night', detailsFrom: '2026-09-27', stages, columns,
     servers: ids.map((id) => ({ serverId: id, cells, results: { backup: 'ok', offsite: 'ok', maintenance: 'ok', health: 'ok' } })),
+  };
+}
+
+export function card(s: MonitorServer, patch: Partial<ServerCard> = {}): ServerCard {
+  return {
+    server: s,
+    lastBackup: {
+      outcome: 'ok', startedAt: ago(6), finishedAt: ago(5), durationMs: 3_600_000, generationId: '20261225_230000', published: 3, enabled: 3,
+      sftp: 'ok', smb: 'off', reasons: [], stages: [{ name: 'Архівація MODEL', status: 'ok', details: null, durationMs: 60_000 }],
+    },
+    lastAttempt: null, lastMaintenance: null, lastMaintenanceOk: null, latestNight: '2026-12-25', backupOverdueHours: 30,
+    nights: [{
+      night: '2026-12-25', state: 'ok', startedAt: ago(6), finishedAt: ago(5), durationMs: 3_600_000, generationId: '20261225_230000',
+      published: 3, enabled: 3, attempts: 1, reason: null, sftp: 'ok', smb: 'off', maintenance: null, health: null,
+    }],
+    ...patch,
   };
 }

@@ -3,9 +3,10 @@ import { version } from '../package.json';
 import { logout, me, setSessionExpiredHandler } from './api';
 import LoginPage from './components/LoginPage';
 import NotificationsPage from './components/NotificationsPage';
+import OrgPage from './components/OrgPage';
 import { MonitorLine } from './components/Insights';
 import OverviewPage, { NO_FILTERS } from './components/OverviewPage';
-import ServerDetailPage from './components/ServerDetailPage';
+import ServerPage from './components/ServerPage';
 import TakeDialog from './components/TakeDialog';
 import UserMenu from './components/UserMenu';
 import { time } from './fmt';
@@ -138,7 +139,6 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
   const nav = (hash: string, label: string, icon: ReactNode, active: boolean) => (
     <a href={hash} aria-current={active ? 'page' : undefined}>{icon}{label}</a>
   );
-  const heartbeat = overview && { expectedMinutes: overview.heartbeatExpectedIntervalMinutes, missedThreshold: overview.heartbeatMissedThreshold };
 
   return (
     <StoreContext.Provider value={store}>
@@ -163,7 +163,7 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
           <UserMenu user={user} theme={theme} onToggleTheme={onToggleTheme} onLogout={onLogout} />
         </div>
       </header>
-      {offline && route.name === 'overview' && (
+      {offline && (
         <div className="banner" role="alert">
           <span><strong>{updatedAt ? `Дані на ${time(updatedAt)}.` : 'Даних ще не отримано.'}</strong> Монітор не відповідає, стан серверів міг змінитися. Дії вимкнено.</span>
           <button type="button" className="btn" onClick={() => void refresh()}>Спробувати ще раз</button>
@@ -174,7 +174,8 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
         {route.name === 'overview' && !overview && offline && <div className="empty"><h1>Дані не завантажено</h1><p>Монітор не відповідає.</p></div>}
         {route.name === 'overview' && <OverviewPage query={query} onQuery={setQuery} filters={filters} onFilters={setFilters} />}
         {route.name === 'alerts' && admin && <NotificationsPage onBack={() => go('#/')} />}
-        {route.name === 'server' && <ServerDetailPage key={route.id} user={user} serverId={route.id} onBack={() => go('#/')} heartbeatConfig={heartbeat} />}
+        {route.name === 'server' && <ServerPage key={route.id} id={route.id} tab={route.tab} />}
+        {route.name === 'org' && <OrgPage key={route.code} code={route.code} />}
         <MonitorLine version={version} />
       </main>
       {taken.length > 0 && <TakeDialog servers={taken} onClose={() => setTaken([])} />}

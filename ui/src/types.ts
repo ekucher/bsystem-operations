@@ -197,6 +197,7 @@ export interface MonitorServer extends ServerSummary {
   acknowledgement: Acknowledgement | null;
   copies: Copies;
   failedNightsInRow: number;
+  contact: Contact | null;
   tags: Tag[];
 }
 
@@ -265,9 +266,168 @@ export interface Run {
   stages: RunStage[] | null;
 }
 
-// Частина картки сервера, потрібна розгорнутому рядку огляду.
-export interface ServerRuns {
-  lastBackup: Run | null;
-  lastAttempt: Run | null;
-  lastMaintenance: Run | null;
+export interface Contact {
+  name: string;
+  role: string | null;
+  phone: string;
+  hours: string | null;
+  note: string | null;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export type ContactInput = Pick<Contact, 'name' | 'phone' | 'role' | 'hours' | 'note'>;
+
+export interface BackupRun extends Run {
+  outcome: NightOutcome;
+  generationId: string | null;
+  published: number | null;
+  enabled: number | null;
+  sftp: CopyState;
+  smb: CopyState;
+}
+
+export interface MaintenanceRun extends Run {
+  outcome: RunOutcome;
+}
+
+export interface NightCell {
+  night: string;
+  state: NightState;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  generationId: string | null;
+  published: number | null;
+  enabled: number | null;
+  attempts: number;
+  reason: string | null;
+  sftp: CopyState;
+  smb: CopyState;
+  maintenance: RunOutcome | null;
+  health: RunOutcome | null;
+}
+
+export interface ServerCard {
+  server: MonitorServer;
+  lastBackup: BackupRun | null;
+  lastAttempt: BackupRun | null;
+  lastMaintenance: MaintenanceRun | null;
+  lastMaintenanceOk: MaintenanceRun | null;
+  nights: NightCell[];
+  latestNight: string;
+  backupOverdueHours: number;
+}
+
+export interface MonitorEvent {
+  id: number;
+  serverId: string;
+  at: string;
+  kind: 'backup' | 'baza' | 'maintenance' | 'health' | 'other';
+  category: string;
+  severity: Severity;
+  message: string;
+  reasons: string[];
+  stages: RunStage[] | null;
+  details: Record<string, unknown>;
+}
+
+export interface EventPage {
+  events: MonitorEvent[];
+  next: string | null;
+}
+
+export type ServiceState = 'running' | 'stopped' | 'disabled' | 'unknown';
+
+export interface ServicesHistory {
+  from: string;
+  to: string;
+  services: {
+    name: string;
+    state: ServiceState;
+    startMode: string | null;
+    reportedAt: string;
+    since: string | null;
+    knownFrom: string;
+    spans: { from: string; to: string; state: ServiceState }[];
+  }[];
+  maintenance: { from: string; to: string }[];
+}
+
+export interface TaskRun {
+  eventId: number;
+  task: 'ARCHIV' | 'SyncBAZA' | 'MAINTENANCE' | 'HEALTH';
+  startedAt: string | null;
+  finishedAt: string;
+  durationMs: number | null;
+  result: RunOutcome | 'skipped';
+  text: string;
+}
+
+export interface Runs {
+  from: string;
+  to: string;
+  lastHeartbeatAt: string | null;
+  runs: TaskRun[];
+}
+
+export interface HistoryEntry {
+  at: string;
+  kind: 'problem_started' | 'problem_ended' | 'note' | 'action';
+  by: string | null;
+  text: string;
+}
+
+export interface History {
+  entries: HistoryEntry[];
+  pastCase: { from: string; to: string; nights: number; reason: string | null; note: string | null } | null;
+}
+
+export interface Institution {
+  code: string;
+  name: string | null;
+  contact: Contact | null;
+  tags: Tag[];
+  servers: MonitorServer[];
+}
+
+export interface Recovery {
+  server: { id: string; hostname: string; institutionCode: string; institutionName: string | null };
+  copies: {
+    generationId: string;
+    dataAt: string | null;
+    finishedAt: string;
+    published: number | null;
+    enabled: number | null;
+    sftp: CopyState;
+    smb: CopyState;
+  }[];
+  lastFailedRun: { finishedAt: string; outcome: NightOutcome; reason: string | null } | null;
+  baza: { component: string; localAt: string | null; sftpAt: string | null }[];
+  contact: Contact | null;
+}
+
+export interface EnrollmentCode {
+  id: string;
+  status: 'active' | 'used' | 'expired' | 'revoked';
+  institutionName: string;
+  institutionCode: string;
+  productType: ProductType;
+  serverId: string | null;
+  usedServerId: string | null;
+  expiresAt: string;
+}
+
+export interface NotificationItem {
+  id: number;
+  serverId: string;
+  institutionName: string | null;
+  institutionCode: string;
+  hostname: string;
+  title: string;
+  text: string;
+  test: boolean;
+  receivedAt: string;
+  status: 'pending' | 'delivered' | 'partial' | 'failed' | 'stored';
+  deliveries: { channel: string; status: 'pending' | 'delivered' | 'failed' | 'skipped'; reason: string | null }[];
 }

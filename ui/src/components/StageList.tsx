@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { RunStage } from '../types';
 import { IconCritical, IconPending, IconSkipped, IconSuccess, IconWarning } from '../icons';
 
@@ -18,9 +19,22 @@ export function duration(ms: number | null): string {
   return min >= 60 ? `${Math.floor(min / 60)} год ${min % 60} хв` : `${min} хв`;
 }
 
-export default function StageList({ stages }: { stages: RunStage[] }) {
+const PHONE = '(max-width: 767px)';
+export function usePhone(): boolean {
+  const [phone, setPhone] = useState(() => !!window.matchMedia?.(PHONE).matches);
+  useEffect(() => {
+    const query = window.matchMedia?.(PHONE);
+    if (!query) return;
+    const change = () => setPhone(query.matches);
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  return phone;
+}
+
+export default function StageList({ stages, columns }: { stages: RunStage[]; columns?: boolean }) {
   return (
-    <ol className="stages">
+    <ol className={columns ? 'stages stages-columns' : 'stages'}>
       {stages.map((s, i) => {
         const Icon = ICON[s.status];
         return (

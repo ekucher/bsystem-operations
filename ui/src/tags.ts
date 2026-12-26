@@ -29,3 +29,7 @@ export function writeTagFilter(hash: string, f: TagFilter): string {
   if (f.none) q.push('untagged=1');
   return q.length ? `${path}?${q.join('&')}` : path;
 }
+
+export const TAG_LIMIT = 24;
+export const TAGS_PER_INSTITUTION = 10;
+export const sameName = (a: string, b: string): boolean => a.trim().toLocaleLowerCase('uk') === b.trim().toLocaleLowerCase('uk');

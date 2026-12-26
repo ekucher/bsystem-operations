@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
-import { fleetNights, overview, server as monitored } from '../testData';
+import { card, fleetNights, overview, server as monitored } from '../testData';
 import type { ServerStatus, UserRole } from '../types';
 
 const AT = '2026-01-02T00:00:00.000Z';
@@ -28,7 +28,7 @@ function server(): ReturnType<typeof monitored> {
 async function openServer(): Promise<void> {
   render(<App />);
   await userEvent.click(await screen.findByRole('link', { name: 'Лабораторія «Тест»' }));
-  await screen.findByRole('heading', { name: /SRV-01/ });
+  await screen.findByRole('heading', { level: 1, name: 'Лабораторія «Тест»' });
 }
 
 beforeEach(() => {
@@ -50,7 +50,7 @@ beforeEach(() => {
     }
     return url.endsWith('/servers')
       ? json(overview([server()]))
-      : json({ server: server(), latestByCategory: {}, backupOverdueHours: 30, events: [] });
+      : json(card(server()));
   }));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -58,32 +58,32 @@ afterEach(() => vi.unstubAllGlobals());
 describe('дії адміністратора на сторінці сервера', () => {
   it('перевидача: без підтвердження нічого не надсилає, скасування повертає кнопки', async () => {
     await openServer();
-    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ…' }));
     expect(screen.getByText(/Поточний ключ перестане діяти одразу/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
     expect(posts).toEqual([]);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ…' }));
     await userEvent.click(screen.getByRole('button', { name: 'Так, перевидати' }));
     await waitFor(() => expect(posts).toEqual(['/api/v1/admin/servers/a/reissue']));
   });
 
   it('відкликання: після нього лишається тільки перевидача', async () => {
     await openServer();
-    await userEvent.click(screen.getByRole('button', { name: 'Відкликати' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Відкликати…' }));
     expect(screen.getByText(/Резервні копії на сервері створюватимуться й надалі/)).toBeInTheDocument();
     status = 'revoked';
     await userEvent.click(screen.getByRole('button', { name: 'Так, відкликати' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Відкликати' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Відкликати…' })).not.toBeInTheDocument());
     expect(posts).toEqual(['/api/v1/admin/servers/a/revoke']);
-    expect(await screen.findByRole('button', { name: 'Перевидати ключ' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Перевидати ключ…' })).toBeInTheDocument();
   });
 
   it('відмову API пояснює словами', async () => {
     status = 'revoked';
     reply = () => json({ error: 'enrollment_claim_missing' }, 409);
     await openServer();
-    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ…' }));
     await userEvent.click(screen.getByRole('button', { name: 'Так, перевидати' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Підключіть його заново');
   });
@@ -91,7 +91,7 @@ describe('дії адміністратора на сторінці сервер
   it('сервер, підключений за кодом: радить видати новий код', async () => {
     reply = () => json({ error: 'use_enrollment_code', status: 'approved' }, 409);
     await openServer();
-    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Перевидати ключ…' }));
     await userEvent.click(screen.getByRole('button', { name: 'Так, перевидати' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('видайте для нього новий код підключення');
   });
@@ -99,7 +99,7 @@ describe('дії адміністратора на сторінці сервер
   it('viewer кнопок не бачить', async () => {
     role = 'viewer';
     await openServer();
-    expect(screen.queryByRole('button', { name: 'Перевидати ключ' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Відкликати' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Перевидати ключ…' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Відкликати…' })).not.toBeInTheDocument();
   });
 });

@@ -1,16 +1,15 @@
-import { IconArchive, IconClock, IconCloudUp, IconDisk, IconFlask, IconFolder, IconGear, IconNoNetwork, IconPaw, IconPulse, IconWrench, TierIcon, type IconTier } from '../icons';
+import { IconArchive, IconClock, IconCloudUp, IconDisk, IconFlask, IconGear, IconNoNetwork, IconPaw, IconPulse, IconWarning, IconWrench, TierIcon, type IconTier } from '../icons';
 import type { AttentionReason, MonitorServer } from '../types';
 
+// Ключів не розбираємо: значок вибирає лише частина до двокрапки, невідома — загальний.
+const REASON_ICON: Record<string, typeof IconWarning> = {
+  pending: IconClock, offline: IconNoNetwork, 'first-signal': IconNoNetwork, key: IconClock,
+  backup: IconArchive, parts: IconArchive, offsite: IconCloudUp, service: IconGear,
+  maintenance: IconWrench, health: IconPulse, baza: IconDisk, stale: IconClock,
+};
+
 export function ReasonIcon({ reason }: { reason: AttentionReason }) {
-  const { key, text } = reason;
-  const Icon = key.startsWith('baza:') ? IconDisk
-    : key === 'offline' || key === 'first-signal' ? IconNoNetwork
-    : key.startsWith('health:') || key === 'stale:health' ? IconPulse
-    : key.startsWith('service:') ? IconGear
-    : key.startsWith('offsite:') ? (/мереж/i.test(text) ? IconFolder : IconCloudUp)
-    : key.startsWith('maintenance:') || key === 'stale:maintenance' ? IconWrench
-    : key === 'pending' || key === 'backup:overdue' || key.startsWith('key:') ? IconClock
-    : IconArchive;
+  const Icon = REASON_ICON[reason.key.split(':')[0]] ?? IconWarning;
   return <Icon />;
 }
 

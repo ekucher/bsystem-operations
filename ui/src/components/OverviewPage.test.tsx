@@ -55,8 +55,6 @@ describe('огляд 1.1', () => {
   it('«Взяти в роботу» надсилає ключі, які людина бачила', async () => {
     const fetch = install(overview([problem]));
     const user = userEvent.setup();
-    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-    HTMLDialogElement.prototype.close = function () { this.open = false; };
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Взяти в роботу' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Взяти в роботу' }));
