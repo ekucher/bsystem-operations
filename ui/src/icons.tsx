@@ -175,7 +175,7 @@ export const IconPulse = path('M3 12h4l2.5-6 5 12 2.5-6h4');
 export const IconCalendar = path('M4 6h16v14H4zM4 10h16M8 3v5M16 3v5');
 export const IconEye = path('M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM12 9.500a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z');
 export const IconDisk = path('M5 4h14l2 10v6H3v-6zM3 14h18M7 17h.01M11 17h.01');
-export const IconNoNetwork = path('M3 3l18 18M8.5 16a5 5 0 0 1 7 0M5 12.500a10 10 0 0 1 5-2.700M14 9.800a10 10 0 0 1 5 2.700M2 9a15 15 0 0 1 4-2.600M11 5.100A15 15 0 0 1 22 9M12 19.500h.01');
+export const IconNoNetwork = path('M3 3l18 18M6.500 4.900A9 9 0 0 1 19.100 17.500M17.500 19.100A9 9 0 0 1 4.900 6.500M3 12h9M16 12h5M9.200 5.200C9.900 3.800 10.900 3 12 3c2.200 0 4 4 4 9M12 21c-2.200 0-4-4-4-9');
 export const IconGear = path('M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2');
 // Папка на мережевому кабелі, як мережевий диск у Windows.
 export const IconNetFolder = path('M4 2.500h5.500l2 2.500H20v9H4zM12 14v4M2.500 20H10M14 20h7.500M12 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4z');
@@ -193,11 +193,11 @@ export const IconBaseRepair = path('M4 6c0-1.700 3.100-3 7-3s7 1.300 7 3-3.100 3
 export const IconRuler = path('M2 8h20v8H2zM6 8v3M10 8v4.500M14 8v3M18 8v4.500');
 export const IconNumber = path('M4 18V6l8 12V6M18 7a2.500 3 0 1 0 .01 0M15.500 17h5');
 export const IconLog = path('M6 3h8l5 5v13H6zM14 3v5h5M9 12h7M9 15h7M9 18h4');
-export const IconSignal = path('M2 9a15 15 0 0 1 20 0M5 12.500a10 10 0 0 1 14 0M8.500 16a5 5 0 0 1 7 0M12 19.500h.01');
+export const IconGlobe = path('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c-2.200 0-4 4-4 9s1.800 9 4 9 4-4 4-9-1.800-9-4-9z');
 export const IconTag = path('M3 11V4h7l11 11-6 6zM7.5 7.5h.01');
 
 // Іконки стовпців стану серверів. Стовпець, якого тут немає, лишається текстом.
 export const COLUMN_ICON: Partial<Record<string, ComponentType<SVGProps<SVGSVGElement>>>> = {
   backup: IconArchive, sftp: IconCloudUp, smb: IconNetFolder, baza: IconFiles, services: IconGear, disk: IconDisk,
-  repair: IconBaseRepair, fileSize: IconRuler, ids: IconNumber, logs: IconLog, connection: IconSignal,
+  repair: IconBaseRepair, fileSize: IconRuler, ids: IconNumber, logs: IconLog, connection: IconGlobe,
 };
