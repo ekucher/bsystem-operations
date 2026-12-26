@@ -91,6 +91,7 @@ describe('огляд 1.1', () => {
     expect(of(crit('offsite:sftp', 'x'), crit('maintenance:Розмір', 'x'))).toEqual(['maintenance', 'maintenance:Розмір', 'offsite:sftp', 0]);
     expect(of(crit('backup:overdue', 'x'), crit('service:BRAVO', 'x'), crit('health:x', 'x'))).toEqual(['service', 'service:BRAVO', 'backup:overdue', 1]);
     expect(of(offline, crit('backup:overdue', 'x'))).toEqual(['offline', 'offline', 0]);
+    expect(of(crit('health:33', 'x', 'Терміново! Нічого не перевстановлюйте.'), crit('maintenance:last', 'x', 'Терміново! Не запускайте.'))).toEqual(['urgent', 'health:33', 'maintenance:last', 0]);
     expect(of()).toEqual(['other', 0]);
   });
 

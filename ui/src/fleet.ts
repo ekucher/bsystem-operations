@@ -87,7 +87,7 @@ export function mainProblem(s: MonitorServer): { kind: Kind; reasons: AttentionR
   if (!list.length) return { kind: 'other', reasons: [], more: 0 };
   const kind = kindOf(list[0]);
   // «Інше» критичне — здебільшого перевірка стану, що повторює вже назване.
-  const second = list.find((a) => critical(a) && ![kind, 'other'].includes(kindOf(a)));
+  const second = list.slice(1).find((a) => critical(a) && (kindOf(a) === 'urgent' || ![kind, 'other'].includes(kindOf(a))));
   const reasons = second ? [list[0], second] : [list[0]];
   return { kind, reasons, more: list.length - reasons.length };
 }
