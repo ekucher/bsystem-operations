@@ -2,6 +2,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { mainProblem } from '../fleet';
 import { fleetNights, overview, server } from '../testData';
 import type { Overview } from '../types';
 
@@ -64,18 +65,55 @@ describe('огляд 1.1', () => {
     await vi.waitFor(() => expect(silent()).toBeInTheDocument());
     const sections = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.closest('section')!);
     expect(sections().map((s) => [within(s).getByRole('heading').textContent!.split(' · ')[0].trim(), within(s).getAllByRole('listitem').filter((li) => li.matches('.row')).length])).toEqual([
-      ["Немає зв'язку 1· сервер не надсилає даних: чи ввімкнений він і чи є там інтернет", 1], ['Проблема з резервною копією 1· свіжої повної копії немає або останній запуск не вдався', 1],
-      ['Зупинено службу 1· програма в закладі може не працювати', 1], ['Інші збої 1· відкрийте сервер, там написано, що робити', 1],
+      ["Немає зв'язку 1· сервер не надсилає даних: чи ввімкнений він і чи є там інтернет", 1], ['Зупинено службу 1· програма в закладі може не працювати', 1], ['Проблема з резервною копією 1· свіжої повної копії немає або останній запуск не вдався', 1],
+      ['Збій обслуговування 1· відкрийте сервер, там написано, що робити', 1],
     ]);
     // Прострочення мовчазного сервера — наслідок, окремим зауваженням не рахується.
     expect(within(sections()[0]).queryByText(/і ще/)).not.toBeInTheDocument();
-    expect(within(sections()[1]).getByText('і ще 1 зауваження')).toBeInTheDocument();
+    expect(within(sections()[2]).getByText('і ще 1 зауваження')).toBeInTheDocument();
     const tile = screen.getByRole('button', { name: /Потрібна дія/ });
     await user.click(screen.getByRole('button', { name: /Гаразд/ }));
     expect(silent()).toBeNull();
     await user.click(tile);
     expect(tile).toHaveAttribute('aria-pressed', 'true');
     expect(silent()).toBeInTheDocument();
+  });
+
+  it('термінове й ключ стоять вище за втрату зв’язку, друга серйозна причина — текстом', () => {
+    const crit = (key: string, text: string, action?: string) => ({ key, level: 'critical' as const, text, at: null, ...(action && { action }) });
+    const of = (...attention: ReturnType<typeof crit>[]) => {
+      const { kind, reasons, more } = mainProblem(server({ group: 'action', attention }));
+      return [kind, ...reasons.map(({ key }) => key), more];
+    };
+    const offline = crit('offline', 'x');
+    expect(of(offline, crit('key:expired', 'x'))).toEqual(['key', 'key:expired', 'offline', 0]);
+    expect(of(offline, crit('maintenance:last', 'x', 'Терміново! Ремонту повторно не запускайте.'))).toEqual(['urgent', 'maintenance:last', 'offline', 0]);
+    expect(of(crit('offsite:sftp', 'x'), crit('maintenance:Розмір', 'x'))).toEqual(['maintenance', 'maintenance:Розмір', 'offsite:sftp', 0]);
+    expect(of(crit('backup:overdue', 'x'), crit('service:BRAVO', 'x'), crit('health:x', 'x'))).toEqual(['service', 'service:BRAVO', 'backup:overdue', 1]);
+    expect(of(offline, crit('backup:overdue', 'x'))).toEqual(['offline', 'offline', 0]);
+    expect(of()).toEqual(['other', 0]);
+  });
+
+  it('ім’я сервера видно, коли назви закладу мало: очікує підтвердження або серверів кілька', async () => {
+    install(overview([
+      server({ id: 'p', status: 'pending', group: 'review', institution_code: '1', institution_name: 'Нова', hostname: 'SRV-NEW' }),
+      server({ id: 't1', institution_code: '2', institution_name: 'Двоє', hostname: 'SRV-A' }), server({ id: 't2', institution_code: '2', institution_name: 'Двоє', hostname: 'SRV-B' }),
+      server({ id: 's', institution_code: '3', institution_name: 'Один', hostname: 'SRV-ONE' }),
+    ]));
+    render(<App />);
+    expect(await screen.findByText('SRV-NEW')).toBeInTheDocument();
+    expect(screen.getByText('SRV-A')).toBeInTheDocument();
+    expect(screen.queryByText('SRV-ONE')).not.toBeInTheDocument();
+  });
+
+  it('спільна причина: плитка й список сходяться', async () => {
+    const data = overview([problem, good]);
+    data.summary.commonCauses = [{ title: 'Хмара не прийняла копію', serverIds: ['b'], groupedServerIds: ['b'], total: 2 }] as typeof data.summary.commonCauses;
+    install(data);
+    render(<App />);
+    expect(await screen.findByText(/^Ще 1 сервер з групи «Потрібна дія» — у картці спільної причини/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Потрібна дія/ })).toHaveTextContent('1Потрібна діянових з учора 1');
+    expect(document.querySelector('[data-row="b"]')).toBeNull();
   });
 
   it('viewer бачить, але кнопок зміни не має', async () => {

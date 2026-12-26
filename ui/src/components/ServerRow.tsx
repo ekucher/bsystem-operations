@@ -8,7 +8,7 @@ import { useStore } from '../store';
 import type { MonitorServer, Run, ServerCard, Severity } from '../types';
 import { ROWS_QUERY } from '../useFleet';
 import { ProductMark, ReasonIcon } from './marks';
-import NightMatrix from './NightMatrix';
+import NightMatrix, { summaryOfNights } from './NightMatrix';
 import { Stages } from './StageList';
 import { RowTags } from './Tags';
 
@@ -99,7 +99,7 @@ function RowDetail({ server, latest }: { server: MonitorServer; latest: string |
       <div className="row-facts">
         <span className="muted">{server.hostname} · {server.product_type === 'LIMS' ? 'LIMS' : 'VetOffice'}{server.bravo_version && ` · ${old ? 'стара версія ' : ''}${server.bravo_version}`}</span>
         <MaintenanceLine server={server} />
-        {strip.length > 0 && <span className="row-strip"><span className="muted">Останні {strip.length} ночей:</span> <NightMatrix nights={strip} height={20} /></span>}
+        {strip.length > 0 && <span className="row-strip"><span className="muted">Останні {strip.length} ночей:</span> <NightMatrix nights={strip} height={20} /> <span className="muted" aria-hidden="true">{summaryOfNights(strip).replace(/^[^.]*\. /, '')}</span></span>}
       </div>
       {error && <p className="error" role="alert">{data ? 'Не вдалося оновити кроки: показано попередні.' : 'Не вдалося отримати кроки.'}</p>}
       {!data && !error && <p className="muted" role="status">Завантажуємо кроки…</p>}
@@ -168,7 +168,8 @@ export function AcceptParts({ server, onDone }: { server: MonitorServer; onDone?
 }
 
 // Рядок (широкий екран) і картка (телефон) — одна розмітка, різна сітка в CSS.
-export default function ServerRow({ server, latest }: { server: MonitorServer; latest: string | null }) {
+// named — у закладу кілька серверів, самої назви мало.
+export default function ServerRow({ server, latest, named }: { server: MonitorServer; latest: string | null; named?: boolean }) {
   const { admin, offline } = useStore();
   const { busy, run } = useAction();
   const [open, setOpen] = useState(false);
@@ -184,7 +185,7 @@ export default function ServerRow({ server, latest }: { server: MonitorServer; l
       <IconChevronRight />
     </button>
   );
-  const facts = <span className="row-facts-line">{server.institution_name && <span className="muted num">{server.institution_code}</span>}<RowTags tags={server.tags} /></span>;
+  const facts = <span className="row-facts-line">{server.institution_name && <span className="muted num">{server.institution_code}</span>}{(named || server.status === 'pending') && <span className="muted">{server.hostname}</span>}<RowTags tags={server.tags} /></span>;
   const detail = open && <RowDetail server={server} latest={latest} />;
   if (group === 'ok') {
     return (
@@ -201,7 +202,7 @@ export default function ServerRow({ server, latest }: { server: MonitorServer; l
       </li>
     );
   }
-  const { reason, more } = mainProblem(server);
+  const { reasons, more } = mainProblem(server);
   return (
     <li className={`row row-${group}`}>
       <ProductMark server={server} />
@@ -210,14 +211,14 @@ export default function ServerRow({ server, latest }: { server: MonitorServer; l
         {facts}
       </div>
       <ul className="row-reasons">
-        {reason && (
-          <li className={reason.level}>
+        {reasons.map((reason) => (
+          <li key={reason.key} className={reason.level}>
             <ReasonIcon reason={reason} />
             <span>{reason.text}
               {reason.key === 'parts:less' && admin && <> <AcceptParts server={server} /></>}
             </span>
           </li>
-        )}
+        ))}
         {more > 0 && <li className="muted"><a href={href} onClick={remember(server.id)}>і ще {more} {form(more, 'зауваження', 'зауваження', 'зауважень')}</a></li>}
       </ul>
       <div className="row-copy">

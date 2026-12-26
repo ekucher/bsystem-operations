@@ -98,6 +98,9 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
         : [{ g, key: g, title: TITLES[g], note: NOTES[g], list }];
     })
     .filter((x) => x.list.length > 0);
+  const perInstitution = new Map<string, number>();
+  for (const s of overview.servers) perInstitution.set(s.institution_code, (perInstitution.get(s.institution_code) ?? 0) + 1);
+  const fresh = selected.filter((s) => s.group === 'action' && s.since === 'new').length;
   const inWork = selected.filter((s) => s.group === 'action' && activeAck(s)?.kind === 'work').length;
   const count = (g: Group) => (tagged ? selected.filter((s) => s.group === g).length : summary.groups[g]);
   const tabs = [
@@ -106,6 +109,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
     ['ok', 'Гаразд', count('ok')],
     ['all', 'Усі', selected.length],
   ] as const;
+  const news = [fresh > 0 && `нових з учора ${fresh}`, inWork > 0 && `у роботі ${inWork}`].filter(Boolean).join(' · ');
   const active = [filters.product, filters.profile, filters.version, filters.maint].filter((v) => v !== 'all').length + (tagged ? 1 : 0);
   const select = (label: string, key: 'product' | 'profile' | 'version' | 'maint' | 'sort', options: [string, string][]) => (
     <label className="select">
@@ -125,7 +129,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
           return (
             <button key={key} type="button" className={`tile tile-${key}${n ? '' : ' tile-zero'}`} aria-pressed={filters.tab === key} onClick={() => set({ tab: filters.tab === key ? 'all' : key })}>
               <TileIcon /><b className="num">{n}</b>
-              <span className="tile-text"><strong>{label}</strong><span>{key === 'action' && inWork > 0 ? `у роботі вже ${inWork}` : NOTES[key]}</span></span>
+              <span className="tile-text"><strong>{label}</strong>{key === 'action' && news ? <span className="tile-news">{news}</span> : <span>{NOTES[key]}</span>}</span>
             </button>
           );
         })}
@@ -174,6 +178,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
           <button type="button" className="btn" onClick={() => { onQuery(''); onFilters({ ...NO_FILTERS, institution: filters.institution, code: filters.code }); setTagFilter(NO_TAGS); }}>Скинути умови</button>
         </div>
       )}
+      {inCards > 0 && <p className="muted">Ще {inCards} {form(inCards, 'сервер', 'сервери', 'серверів')} з групи «Потрібна дія» — у картці спільної причини вище.</p>}
       {groups.map(({ g, key, title, note, list }) => {
         const collapsible = g === 'ok' && filters.tab === 'all' && !query && !filters.pick && !tagged && list.length > 12;
         const open = !collapsible || okOpen;
@@ -191,7 +196,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
             )}
             {open && (
               <ul className="rows">
-                {list.map((s) => <ServerRow key={s.id} server={s} latest={latestVersion} />)}
+                {list.map((s) => <ServerRow key={s.id} server={s} latest={latestVersion} named={perInstitution.get(s.institution_code)! > 1} />)}
               </ul>
             )}
           </section>

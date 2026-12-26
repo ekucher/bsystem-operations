@@ -57,24 +57,39 @@ export function shownReasons(s: MonitorServer): AttentionReason[] {
   return failedRun(s) ? all.filter((a) => a.key !== 'backup:overdue') : all;
 }
 
-// Огляд збирає сервери за тим, що з ними сталося. Немає зв'язку — перше: решта
-// тоді часто лише наслідок.
+// Огляд збирає сервери за тим, що з ними сталося. Порядок — і секцій, і вибору
+// головної причини: нижча часто лише наслідок вищої.
 export const KINDS = [
+  { key: 'urgent', title: 'Терміново', note: 'спершу ці: відкрийте сервер і зробіть, як там написано' },
+  { key: 'key', title: 'Сервер не може підключитися', note: 'він не забрав ключ: видайте новий' },
   { key: 'offline', title: "Немає зв'язку", note: 'сервер не надсилає даних: чи ввімкнений він і чи є там інтернет' },
-  { key: 'backup', title: 'Проблема з резервною копією', note: 'свіжої повної копії немає або останній запуск не вдався' },
   { key: 'service', title: 'Зупинено службу', note: 'програма в закладі може не працювати' },
-  { key: 'offsite', title: 'Копія не потрапила в Хмару чи на інший диск', note: 'на самому сервері вона є' },
+  { key: 'backup', title: 'Проблема з резервною копією', note: 'свіжої повної копії немає або останній запуск не вдався' },
+  { key: 'maintenance', title: 'Збій обслуговування', note: 'відкрийте сервер, там написано, що робити' },
+  { key: 'offsite', title: 'Копія не потрапила в Хмару чи на інший диск', note: 'перевірте місце, куди сервер передає копії' },
   { key: 'other', title: 'Інші збої', note: 'відкрийте сервер, там написано, що робити' },
 ] as const;
 export type Kind = (typeof KINDS)[number]['key'];
 
-export function mainProblem(s: MonitorServer): { kind: Kind; reason: AttentionReason | undefined; more: number } {
-  const all = shownReasons(s);
-  const reason = all.find((a) => critical(a) && a.key === 'offline') ?? all[0];
-  const prefix = reason?.key.split(':')[0];
-  // Вік копії рядок показує поруч: як окрему проблему її не рахуємо.
-  const more = all.filter((a) => a !== reason && !(reason?.key === 'offline' && ['backup:overdue', 'backup:first'].includes(a.key))).length;
-  return { kind: KINDS.find(({ key }) => key === (prefix === 'baza' ? 'offsite' : prefix))?.key ?? 'other', reason, more };
+function kindOf(reason: AttentionReason): Kind {
+  if (reason.action?.startsWith('Терміново')) return 'urgent';
+  const prefix = reason.key.split(':')[0];
+  return KINDS.find(({ key }) => key === (prefix === 'baza' ? 'offsite' : prefix))?.key ?? 'other';
+}
+
+// Головна причина, друга серйозна іншого виду й кількість решти.
+export function mainProblem(s: MonitorServer): { kind: Kind; reasons: AttentionReason[]; more: number } {
+  const rank = (a: AttentionReason): number => (critical(a) ? 0 : KINDS.length) + KINDS.findIndex(({ key }) => key === kindOf(a));
+  const all = shownReasons(s).sort((a, b) => rank(a) - rank(b));
+  // Вік копії рядок показує поруч: для мовчазного сервера він не окрема проблема.
+  const silent = all.some((a) => critical(a) && a.key === 'offline');
+  const list = all.filter((a) => !(silent && ['backup:overdue', 'backup:first'].includes(a.key)));
+  if (!list.length) return { kind: 'other', reasons: [], more: 0 };
+  const kind = kindOf(list[0]);
+  // «Інше» критичне — здебільшого перевірка стану, що повторює вже назване.
+  const second = list.find((a) => critical(a) && ![kind, 'other'].includes(kindOf(a)));
+  const reasons = second ? [list[0], second] : [list[0]];
+  return { kind, reasons, more: list.length - reasons.length };
 }
 
 const plain = (text: string): string => text.toLocaleLowerCase('uk').replace(/[’ʼ`]/g, "'");
