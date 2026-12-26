@@ -219,3 +219,57 @@ describe('стан серверів', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 });
+
+describe('стан серверів: налаштовані стовпці', () => {
+  const view = (patch: object) => localStorage.setItem('bsystem-ops-view:viewer', JSON.stringify(patch));
+  const heads = () => within(screen.getByRole('table')).getAllByRole('columnheader').slice(1, -1).map((th) => th.textContent);
+
+  it('порядок і приховування; стрілки ходять по тому, що лишилось', async () => {
+    view({ statusOrder: ['repair', 'backup'], statusHidden: ['sftp'], statusSort: 'name' });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('table');
+    expect(heads()).toEqual(['Ремонт бази', 'Резервна копія']);
+    expect(screen.getByRole('combobox', { name: 'Сортування' })).toHaveValue('name');
+    expect(screen.getByRole('table')).toHaveStyle({ '--n': '2' });
+    expect(screen.queryByRole('button', { name: /^Хмара/ })).not.toBeInTheDocument();
+    const row = screen.getAllByRole('row')[1];
+    const first = within(row).getByRole('button', { name: /^Ремонт бази/ });
+    expect(first).toHaveAttribute('tabindex', '0');
+    first.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(within(row).getByRole('button', { name: /^Резервна копія/ })).toHaveFocus();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Сортування' }), 'state');
+    await user.type(screen.getByRole('searchbox', { name: 'Код' }), '1111');
+    await user.click(screen.getByRole('button', { name: 'Скинути умови' }));
+    expect(screen.getByRole('combobox', { name: 'Сортування' })).toHaveValue('name');
+  });
+
+  it('збій у прихованому стовпці повертає його, навіть коли сервер відібрано геть', async () => {
+    view({ statusHidden: ['repair'] });
+    status.servers[2].cells.repair = cell('error');
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+      await screen.findByRole('table');
+      await user.type(screen.getByRole('searchbox', { name: 'Код' }), '90000001');
+      expect(heads()).toEqual(['Резервна копія', 'Хмара', 'Ремонт бази']);
+      expect(screen.getByText(/Стовпець «Ремонт бази» прибрано в налаштуваннях, але в ньому збій \(серверів: 1\)/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Показати' })).not.toBeInTheDocument();
+    } finally {
+      status.servers[2].cells.repair = cell('ok');
+    }
+  });
+
+  it('попередження в прихованому стовпці: про нього сказано, «Показати» відкриває', async () => {
+    view({ statusHidden: ['repair'] });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('table');
+    expect(heads()).toEqual(['Резервна копія', 'Хмара']);
+    expect(screen.getByText('У прихованих стовпцях є попередження: «Ремонт бази» (серверів: 1).')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Показати' }));
+    expect(heads()).toEqual(['Резервна копія', 'Хмара', 'Ремонт бази']);
+    expect(screen.queryByText(/У прихованих стовпцях/)).not.toBeInTheDocument();
+  });
+});

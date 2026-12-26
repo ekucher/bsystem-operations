@@ -620,6 +620,21 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
 .contact p + p { margin-top: 4px; }
 .contact .buttons { margin-top: 8px; }
 
+/* Налаштування: одна колонка. */
+.settings { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
+.settings .panel { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.settings .panel > h2 { margin-bottom: 0; }
+.settings .select { width: 100%; max-width: 360px; }
+.settings-columns { align-self: stretch; }
+.settings-columns li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 0; border-top: 1px solid var(--border); }
+.settings-columns .choice { flex: 1 1 200px; }
+.settings-columns .choice > span { flex: 1; }
+.settings-columns .icon { color: var(--accent); }
+.settings-columns li > .bad, .settings-columns li > .warn { order: 1; flex-basis: 100%; font-size: 13px; }
+.settings-move { display: flex; gap: 4px; margin-left: auto; }
+.settings-move .btn { min-width: 44px; }
+.settings-move .btn[aria-disabled='true'] { opacity: 0.45; cursor: default; }
+
 /* Вхід */
 .login { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 64px 16px; }
 .login-card { display: flex; flex-direction: column; width: min(360px, 100%); padding: 24px; }
@@ -656,12 +671,15 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   /* Під таблицею ще підвал: коли сторінку прокручено до кінця, шапка таблиці
      має лишатися під шапкою сторінки, а не за нею. */
   .status-scroll { scroll-margin-top: 64px; scroll-padding: 48px 8px 8px 250px; max-height: max(240px, calc(100dvh - 180px)); overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
-  .status-table { width: max(100%, 850px); border: 0; }
+  .status-table { width: max(100%, calc(344px + var(--n) * 46px)); border: 0; }
   .status-table thead th { top: 0; }
 }
+/* П'ятий пункт із текстом стискав би пошук: до 1439px лишається значок. */
+@media (max-width: 1439px) { .top nav .nav-settings span { display: none; } }
 /* Чотири пункти меню: тісніша шапка, щоб полю пошуку лишалося місце. */
 @media (max-width: 1279px) {
   .top nav .icon, .brand-more, .add-btn span { display: none; }
+  .top nav .nav-settings .icon { display: inline-block; width: 20px; height: 20px; }
   .top nav a { padding: 0 6px; }
   .top-inner { gap: 10px; padding-inline: 16px; }
 }
@@ -702,7 +720,7 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .search { display: none; order: 9; flex-basis: 100%; max-width: none; }
   .searching .search { display: flex; }
   .search-toggle { margin-left: auto; }
-  .btn, .tab, .top-btn, input:not([type='checkbox'], [type='radio']), select { min-height: 44px; }
+  .btn, .tab, .top-btn, .settings .choice, input:not([type='checkbox'], [type='radio']), select { min-height: 44px; }
   .mockbar select { min-height: 28px; }
   .page { padding: 16px 16px 40px; }
   .banner { padding-inline: 16px; }
@@ -715,7 +733,7 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .status-hint { display: none !important; }
   .status-table th, .status-table td { height: 44px; }
   .status-scroll { scroll-padding-left: 158px; }
-  .status-table { width: 734px; }
+  .status-table { width: calc(250px + var(--n) * 44px); }
   .status-table thead th:first-child { width: 150px; }
   .status-table th:first-child { padding: 0 4px 0 8px; }
   .status-name { gap: 2px; }

@@ -131,6 +131,44 @@ describe('App', () => {
     });
   });
 
+  const signIn = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(await screen.findByLabelText('Ім’я'), 'admin');
+    await user.type(screen.getByLabelText('Пароль'), 'test-password');
+    await user.click(screen.getByRole('button', { name: 'Увійти' }));
+  };
+  const startOnStatus = () => localStorage.setItem('bsystem-ops-view:admin', JSON.stringify({ startPage: 'status' }));
+
+  it('перший екран з налаштувань — без «#», і знову після виходу та входу', async () => {
+    startOnStatus();
+    state.loggedIn = true;
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Стан серверів' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/status');
+    await user.click(screen.getByRole('button', { name: 'Вийти' }));
+    await screen.findByLabelText('Ім’я');
+    expect(window.location.hash).toBe('');
+    await signIn(user);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Стан серверів' })).toBeInTheDocument();
+  });
+
+  it('пряме посилання й «#/» переважають перший екран', async () => {
+    startOnStatus();
+    state.loggedIn = true;
+    window.location.hash = '#/';
+    render(<App />);
+    await screen.findByRole('link', { name: 'Лабораторія «Тест»' });
+    expect(window.location.hash).toBe('#/');
+    expect(screen.queryByRole('heading', { name: 'Стан серверів' })).not.toBeInTheDocument();
+  });
+
+  it('зіпсовані налаштування не заважають: відкривається огляд', async () => {
+    localStorage.setItem('bsystem-ops-view:admin', '{не json');
+    state.loggedIn = true;
+    render(<App />);
+    expect(await screen.findByRole('link', { name: 'Лабораторія «Тест»' })).toBeInTheDocument();
+  });
+
   it('returns to the login page with a session-expired notice on a 401 during a background refresh (F3)', async () => {
     const user = userEvent.setup();
     let calls = 0;

@@ -10,7 +10,7 @@ export type Route =
   | { name: 'recovery'; id: string }
   | { name: 'org'; code: string }
   | { name: 'add'; serverId: string | null }
-  | { name: 'status' | 'events' | 'alerts' | 'tags' | 'upgrade' | 'wall' };
+  | { name: 'status' | 'events' | 'alerts' | 'tags' | 'upgrade' | 'wall' | 'settings' };
 
 export function parseRoute(hash: string): Route {
   const [, first = '', second = '', third = ''] = hash.split('?')[0].split('/');
@@ -18,7 +18,7 @@ export function parseRoute(hash: string): Route {
   if (first === 'server' && second) return { name: 'server', id: decode(second), tab: TABS.find((t) => t === third) ?? 'state' };
   if (first === 'org' && second) return { name: 'org', code: decode(second) };
   if (first === 'add') return { name: 'add', serverId: second ? decode(second) : null };
-  if (first === 'status' || first === 'events' || first === 'alerts' || first === 'tags' || first === 'upgrade' || first === 'wall') return { name: first };
+  if (first === 'status' || first === 'events' || first === 'alerts' || first === 'tags' || first === 'upgrade' || first === 'wall' || first === 'settings') return { name: first };
   return { name: 'overview' };
 }
 

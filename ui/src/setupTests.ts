@@ -9,6 +9,7 @@ import { cleanup } from '@testing-library/react';
 // the same file, producing duplicate-element query failures.
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   window.location.hash = '';
 });
 

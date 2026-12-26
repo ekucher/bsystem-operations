@@ -20,7 +20,7 @@ import ServerRow, { forgetOpened, lastOpened } from './ServerRow';
 import { TagFilterMenu, TagSelection } from './Tags';
 
 export interface Filters { tab: Group | 'all'; product: string; profile: string; version: string; maint: string; sort: string; pick: Pick | null; institution: string; code: string }
-export const NO_FILTERS: Filters = { tab: 'all', product: 'all', profile: 'all', version: 'all', maint: 'all', sort: 'urgency', pick: null, institution: '', code: '' };
+export const NO_FILTERS: Filters = { tab: 'all', product: 'all', profile: 'all', version: 'all', maint: 'all', sort: '', pick: null, institution: '', code: '' };
 
 const ICONS = { action: IconCritical, review: IconEye, ok: IconSuccess, revoked: IconSkipped, all: IconList };
 const TITLES: Record<Group, string> = { action: 'Потрібна дія', review: 'Переглянути', ok: 'Гаразд', revoked: 'Відкликані' };
@@ -33,11 +33,13 @@ const maintenanceFailed = (s: MonitorServer): boolean => ['ERROR', 'CRITICAL'].i
 const maintenanceStale = (s: MonitorServer): boolean => s.attention.some((a) => a.key === 'stale:maintenance');
 
 export default function OverviewPage({ query, onQuery, filters, onFilters }: { query: string; onQuery: (q: string) => void; filters: Filters; onFilters: (f: Filters) => void }) {
-  const { overview, nights, failed, offline, admin, tagFilter, setTagFilter, period, setPeriod } = useStore();
+  const { overview, nights, failed, offline, admin, tagFilter, setTagFilter, period, setPeriod, view } = useStore();
+  // Порожнє — порядок із налаштувань.
+  const sort = filters.sort || view.overviewSort;
   const [okOpen, setOkOpen] = useState(false);
   const [panel, setPanel] = useState(() => [filters.product, filters.profile, filters.version, filters.maint].some((v) => v !== 'all'));
   // Обраний період чи ніч діють лише в статистиці: її тоді видно одразу.
-  const [stats, setStats] = useState(period.kind !== 'night' || !!filters.pick);
+  const [stats, setStats] = useState(view.overviewStats || period.kind !== 'night' || !!filters.pick);
   const loaded = !!overview;
 
   // Повернення з картки: фокус на той самий рядок.
@@ -81,9 +83,9 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
     (filters.maint === 'all' || (filters.maint === 'error' ? maintenanceFailed(s) : maintenanceStale(s))) &&
     (filters.version === 'all' || (s.bravo_version !== null && s.bravo_version !== latestVersion)),
   );
-  const order = (a: MonitorServer, b: MonitorServer) => filters.sort === 'name'
+  const order = (a: MonitorServer, b: MonitorServer) => sort === 'name'
     ? nameOf(a).localeCompare(nameOf(b), 'uk', { numeric: true })
-    : filters.sort === 'code' ? a.institution_code.localeCompare(b.institution_code) : byUrgency(a, b);
+    : sort === 'code' ? a.institution_code.localeCompare(b.institution_code) : byUrgency(a, b);
   // Спільна причина збирає рядки лише в звичайному перегляді, без пошуку й відбору.
   const causes = summary.silent ? [] : summary.commonCauses.filter((c) => shown.some((s) => c.serverIds.includes(s.id)));
   const grouping = causes.length > 0 && !query && !filters.pick && (filters.tab === 'all' || filters.tab === 'action');
@@ -93,7 +95,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
     .filter((g) => filters.tab === 'all' || filters.tab === g)
     .flatMap((g): Section[] => {
       const list = shown.filter((s) => s.group === g && !(g === 'action' && grouped.has(s.id))).sort(order);
-      return g === 'action'
+      return g === 'action' && view.overviewGroups
         ? KINDS.map(({ key, title, note }) => ({ g, key: `${g}-${key}`, title, note, list: list.filter((s) => mainProblem(s).kind === key) }))
         : [{ g, key: g, title: TITLES[g], note: NOTES[g], list }];
     })
@@ -114,7 +116,7 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
   const select = (label: string, key: 'product' | 'profile' | 'version' | 'maint' | 'sort', options: [string, string][]) => (
     <label className="select">
       <span>{label}</span>
-      <select value={filters[key]} onChange={(e) => set({ [key]: e.target.value })}>
+      <select value={key === 'sort' ? sort : filters[key]} onChange={(e) => set({ [key]: e.target.value })}>
         {options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
       </select>
     </label>
@@ -180,7 +182,8 @@ export default function OverviewPage({ query, onQuery, filters, onFilters }: { q
       )}
       {inCards > 0 && <p className="muted">Ще {inCards} {form(inCards, 'сервер', 'сервери', 'серверів')} з групи «Потрібна дія» — у картці спільної причини вище.</p>}
       {groups.map(({ g, key, title, note, list }) => {
-        const collapsible = g === 'ok' && filters.tab === 'all' && !query && !filters.pick && !tagged && list.length > 12;
+        const collapsible = g === 'ok' && filters.tab === 'all' && !query && !filters.pick && !tagged &&
+          (view.overviewOk === 'collapsed' || (view.overviewOk === 'auto' && list.length > 12));
         const open = !collapsible || okOpen;
         const GroupIcon = g === 'action' ? null : ICONS[g];
         return (

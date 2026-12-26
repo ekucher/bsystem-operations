@@ -1,0 +1,151 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { getFleetStatus } from '../api';
+import { form } from '../fmt';
+import { COLUMN_ICON } from '../icons';
+import { useStore } from '../store';
+import { useLoad } from '../useLoad';
+import type { Theme } from '../useTheme';
+import { arrange, hiddenColumns, inState, type View } from '../view';
+import LoadState from './Load';
+import Modal from './Modal';
+
+const servers = (n: number) => `${n} ${form(n, 'сервер', 'сервери', 'серверів')}`;
+
+function Select<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
+  return (
+    <label className="select">
+      <span>{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function Columns({ save }: { save: (patch: Partial<View>) => void }) {
+  const { view, overview, notify } = useStore();
+  const load = useLoad(getFleetStatus, 'status');
+  const [moved, setMoved] = useState('');
+  const pressed = useRef<HTMLButtonElement | null>(null);
+  // Перестановка переносить рядок у DOM, а браузер при цьому знімає фокус.
+  useLayoutEffect(() => {
+    pressed.current?.focus();
+    pressed.current = null;
+  }, [view.statusOrder]);
+
+  if (!load.data) {
+    if (!load.error) return <p className="muted" role="status">Завантажуємо стовпці…</p>;
+    return (
+      <p className="picked" role="alert">
+        <span>Не вдалося отримати список стовпців.</span>
+        <button type="button" className="btn" onClick={load.reload}>Спробувати ще раз</button>
+      </p>
+    );
+  }
+
+  const known = new Set(overview?.servers.map((s) => s.id));
+  const rows = load.data.servers.filter((row) => !overview || known.has(row.serverId));
+  const columns = arrange(load.data.columns, view.statusOrder);
+  const hidden = hiddenColumns(columns, view.statusHidden);
+  const toggle = (key: string, show: boolean) => {
+    if (!show && columns.filter((c) => !hidden.has(c.key)).length === 1) return notify('Хоча б один стовпець має лишитися.');
+    save({ statusHidden: show ? view.statusHidden.filter((k) => k !== key) : [...view.statusHidden, key] });
+  };
+  const move = (from: number, step: number, button: HTMLButtonElement) => {
+    const to = from + step;
+    if (to < 0 || to >= columns.length) return;
+    const order = columns.map((c) => c.key);
+    [order[from], order[to]] = [order[to], order[from]];
+    pressed.current = button;
+    setMoved(`${columns[from].title}: місце ${to + 1} з ${columns.length}`);
+    save({ statusOrder: order });
+  };
+
+  return (
+    <>
+      <LoadState load={load} />
+      <ul className="settings-columns">
+        {columns.map(({ key, title }, i) => {
+          const Icon = COLUMN_ICON[key];
+          const errors = inState(rows, key, 'error');
+          const warnings = inState(rows, key, 'warning');
+          return (
+            <li key={key}>
+              <label className="choice">
+                {Icon && <Icon className="icon" />}
+                <span>{title}</span>
+                <input type="checkbox" checked={!hidden.has(key)} onChange={(e) => toggle(key, e.target.checked)} />
+              </label>
+              {errors > 0 ? <span className="bad">Зараз тут збій: {servers(errors)}</span> : warnings > 0 && <span className="warn">Зараз тут попередження: {servers(warnings)}</span>}
+              <span className="settings-move">
+                <button type="button" className="btn" aria-label={`Вище: ${title}`} aria-disabled={i === 0} onClick={(e) => move(i, -1, e.currentTarget)}>↑</button>
+                <button type="button" className="btn" aria-label={`Нижче: ${title}`} aria-disabled={i === columns.length - 1} onClick={(e) => move(i, 1, e.currentTarget)}>↓</button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="visually-hidden" aria-live="polite">{moved}</p>
+    </>
+  );
+}
+
+export default function SettingsPage({ username, theme, onTheme }: { username: string; theme: Theme | null; onTheme: (theme: Theme | null) => boolean }) {
+  const { view, setView, resetView, notify } = useStore();
+  const [asking, setAsking] = useState(false);
+  const told = (saved: boolean, text = 'Збережено') => notify(saved ? text : 'Браузер не зберіг налаштування');
+  const save = (patch: Partial<View>) => told(setView(patch));
+  const reset = () => {
+    setAsking(false);
+    const view = resetView();
+    told(onTheme(null) && view, 'Повернуто типові налаштування');
+  };
+
+  return (
+    <section className="settings">
+      <h1>Налаштування</h1>
+      <p>Зміни діють одразу й зберігаються лише в цьому браузері, для входу <b>{username}</b>.</p>
+
+      <div className="panel">
+        <h2>Загальне</h2>
+        <Select label="Перший екран — що відкривається після входу" value={view.startPage} onChange={(startPage) => save({ startPage })}
+          options={[['overview', 'Огляд'], ['status', 'Стан серверів']]} />
+        <Select label="Тема" value={theme ?? 'system'} onChange={(v) => told(onTheme(v === 'system' ? null : v))}
+          options={[['system', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']]} />
+      </div>
+
+      <div className="panel">
+        <h2>Огляд</h2>
+        <label className="choice">
+          <input type="checkbox" checked={view.overviewGroups} onChange={(e) => save({ overviewGroups: e.target.checked })} />
+          Ділити «Потрібна дія» за видом проблеми
+        </label>
+        <p className="muted">вимкнено: один спільний список</p>
+        <Select label="Сервери «Гаразд»" value={view.overviewOk} onChange={(overviewOk) => save({ overviewOk })}
+          options={[['auto', 'Згортати, коли їх понад 12'], ['collapsed', 'Завжди згорнуті'], ['open', 'Завжди відкриті']]} />
+        <label className="choice">
+          <input type="checkbox" checked={view.overviewStats} onChange={(e) => save({ overviewStats: e.target.checked })} />
+          Одразу показувати статистику за ночі
+        </label>
+        <Select label="Порядок серверів" value={view.overviewSort} onChange={(overviewSort) => save({ overviewSort })}
+          options={[['urgency', 'Спершу термінові'], ['name', 'За назвою'], ['code', 'За кодом']]} />
+      </div>
+
+      <div className="panel">
+        <h2>Стан серверів</h2>
+        <Select label="Порядок серверів" value={view.statusSort} onChange={(statusSort) => save({ statusSort })}
+          options={[['state', 'Спершу збої'], ['name', 'За назвою']]} />
+        <h3>Стовпці — які показувати й у якому порядку</h3>
+        <Columns save={save} />
+      </div>
+
+      <div><button type="button" className="btn" onClick={() => setAsking(true)}>Повернути типові</button></div>
+      {asking && (
+        <Modal title="Повернути типові налаштування?" onClose={() => setAsking(false)}>
+          <p>Вигляд і тема стануть такими, як на самому початку. Тема спільна для всіх входів у цьому браузері.</p>
+          <div className="buttons"><button type="button" className="btn btn-primary" onClick={reset}>Так, повернути</button></div>
+        </Modal>
+      )}
+    </section>
+  );
+}

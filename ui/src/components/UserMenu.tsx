@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { IconBell, IconList, IconLogout, IconMenu, IconMonitor, IconMoon, IconPlus, IconRefresh, IconStatus, IconSun, IconTag, IconUser } from '../icons';
+import { IconBell, IconGear, IconList, IconLogout, IconMenu, IconMonitor, IconMoon, IconPlus, IconRefresh, IconStatus, IconSun, IconTag, IconUser } from '../icons';
 import type { AuthUser } from '../types';
 import type { Theme } from '../useTheme';
 import ThemeToggle from './ThemeToggle';
@@ -29,6 +29,7 @@ export default function UserMenu({ user, theme, onToggleTheme, onLogout }: { use
           {user.role === 'admin' && <a href="#/tags"><IconTag />Керувати тегами</a>}
           <a href="#/upgrade"><IconRefresh />Оновлення версій</a>
           <a href="#/wall"><IconMonitor />Настінний екран</a>
+          <a href="#/settings"><IconGear />Налаштування</a>
           <button type="button" className="only-phone" onClick={onToggleTheme}>{theme === 'dark' ? <IconSun /> : <IconMoon />}{theme === 'dark' ? 'Світла тема' : 'Темна тема'}</button>
           <button type="button" onClick={onLogout}><IconLogout />Вийти</button>
         </div>

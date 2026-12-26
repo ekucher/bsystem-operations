@@ -1,12 +1,13 @@
-import { memo, useState, type ComponentType, type KeyboardEvent } from 'react';
+import { memo, useMemo, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { getFleetStatus } from '../api';
 import { matches, matchesInstitution, nameOf } from '../fleet';
 import { age, stamp } from '../fmt';
-import { IconArchive, IconBaseRepair, IconCloudUp, IconDisk, IconFiles, IconFolder, IconGear, IconLog, IconNumber, IconRuler, IconServer, IconSignal, IconTag } from '../icons';
+import { COLUMN_ICON, IconServer, IconTag } from '../icons';
 import { useStore } from '../store';
 import { matchesTags, NO_TAGS } from '../tags';
 import type { FleetStatus, MonitorServer, ServerStatusRow, StatusCell, StatusState } from '../types';
 import { useLoad } from '../useLoad';
+import { arrange, hiddenColumns, inState } from '../view';
 import { Advice, TechDetails } from './Advice';
 import HeadIcon from './HeadIcon';
 import LoadState from './Load';
@@ -23,12 +24,6 @@ const RANK: Record<StatusState, number> = { error: 0, warning: 1, none: 2, ok: 2
 const Dot = ({ state }: { state: StatusState }) => (
   <span className={`dot dot-${state}`} aria-hidden="true">{GLYPH[state] && <svg viewBox="0 0 12 12"><path d={GLYPH[state]} /></svg>}</span>
 );
-
-// Стовпець, якого тут немає, лишається текстом.
-const COLUMN_ICON: Partial<Record<string, ComponentType>> = {
-  backup: IconArchive, sftp: IconCloudUp, smb: IconFolder, baza: IconFiles, services: IconGear, disk: IconDisk,
-  repair: IconBaseRepair, fileSize: IconRuler, ids: IconNumber, logs: IconLog, connection: IconSignal,
-};
 
 const OTHER = { key: 'other', title: 'Інше' };
 type Column = Pick<FleetStatus['columns'][number], 'key' | 'title'>;
@@ -110,9 +105,13 @@ function onArrows(e: KeyboardEvent<HTMLTableElement>) {
 }
 
 export default function StatusPage({ query, onQuery, filters, onFilters }: { query: string; onQuery: (q: string) => void; filters: Filters; onFilters: (f: Filters) => void }) {
-  const { overview, admin, offline, tagFilter, setTagFilter } = useStore();
+  const { overview, admin, offline, tagFilter, setTagFilter, view } = useStore();
   const load = useLoad(getFleetStatus, 'status');
-  const [byName, setByName] = useState(false);
+  // null — порядок із налаштувань.
+  const [chosen, setByName] = useState<boolean | null>(null);
+  const byName = chosen ?? view.statusSort === 'name';
+  // «Показати» приховані стовпці з попередженнями — до виходу з екрана.
+  const [reveal, setReveal] = useState(false);
   const [open, setOpen] = useState<{ serverId: string; key: string } | null>(null);
   const [tagging, setTagging] = useState<MonitorServer | null>(null);
   const [onOpen] = useState(() => (serverId: string, key: string) => setOpen({ serverId, key }));
@@ -128,6 +127,16 @@ export default function StatusPage({ query, onQuery, filters, onFilters }: { que
   const shown = rows
     .filter(({ server: s }) => matchesTags(s, tagFilter) && matches(s, query) && matchesInstitution(s, filters.institution, filters.code) && (filters.product === 'all' || s.product_type === filters.product))
     .sort((a, b) => (byName ? 0 : RANK[a.row.state] - RANK[b.row.state]) || nameOf(a.server).localeCompare(nameOf(b.server), 'uk', { numeric: true }) || a.server.hostname.localeCompare(b.server.hostname));
+  // Приховування не ховає збій: рахуємо за всіма серверами, а не за відбором.
+  const all = arrange(load.data?.columns ?? [], view.statusOrder);
+  const hidden = hiddenColumns(all, view.statusHidden);
+  const everyRow = rows.map(({ row }) => row);
+  const troubled = all.filter((c) => hidden.has(c.key)).map((c) => ({ ...c, errors: inState(everyRow, c.key, 'error'), warnings: inState(everyRow, c.key, 'warning') }));
+  const failing = troubled.filter((c) => c.errors > 0);
+  const warned = reveal ? [] : troubled.filter((c) => !c.errors && c.warnings > 0);
+  const visible = all.filter((c) => !hidden.has(c.key) || troubled.some((t) => t.key === c.key && (t.errors > 0 || (reveal && t.warnings > 0))));
+  // Row має memo: список стовпців змінюється лише разом зі своїм складом.
+  const columns = useMemo(() => visible, [load.data?.columns, visible.map((c) => c.key).join('\n')]);
   const count = (state: StatusState) => shown.filter(({ row }) => row.state === state).length;
   const picked = open && rows.find(({ row }) => row.serverId === open.serverId);
   const cell = picked && cellOf(picked.row, open.key);
@@ -172,23 +181,32 @@ export default function StatusPage({ query, onQuery, filters, onFilters }: { que
       </div>
       <TagSelection outside={0} />
       <LoadState load={load} />
+      {failing.map((c) => (
+        <p key={c.key} className="picked" role="status"><span>Стовпець «{c.title}» прибрано в налаштуваннях, але в ньому збій (серверів: {c.errors}). Показуємо, доки збій триває.</span></p>
+      ))}
+      {warned.length > 0 && (
+        <p className="picked" role="status">
+          <span>У прихованих стовпцях є попередження: {warned.map((c) => `«${c.title}» (серверів: ${c.warnings})`).join(', ')}.</span>
+          <button type="button" className="btn" onClick={() => setReveal(true)}>Показати</button>
+        </p>
+      )}
       {load.data && overview && (shown.length === 0 ? (
         <div className="empty">
           <p>{rows.length === 0 ? 'Серверів ще немає.' : 'За цими умовами серверів немає.'}</p>
-          {rows.length > 0 && <button type="button" className="btn" onClick={() => { onQuery(''); onFilters({ ...filters, product: 'all', institution: '', code: '' }); setTagFilter(NO_TAGS); }}>Скинути умови</button>}
+          {rows.length > 0 && <button type="button" className="btn" onClick={() => { onQuery(''); onFilters({ ...filters, product: 'all', institution: '', code: '' }); setTagFilter(NO_TAGS); setByName(null); }}>Скинути умови</button>}
         </div>
       ) : (
         <div className="status-scroll">
-          <table className="status-table" onKeyDown={onArrows}>
+          <table className="status-table" style={{ '--n': columns.length } as CSSProperties} onKeyDown={onArrows}>
             <caption className="visually-hidden">Останній результат кожного етапу. Між кружечками ходять стрілки, Enter відкриває пояснення.</caption>
             <thead>
-              <tr><th scope="col">Сервер</th>{load.data.columns.map(({ key, title, hint }, i) => {
+              <tr><th scope="col">Сервер</th>{columns.map(({ key, title, hint }, i) => {
                 const Icon = COLUMN_ICON[key];
                 return <th key={key} scope="col">{Icon ? <HeadIcon Icon={Icon} title={title} hint={hint} tabIndex={i === 0 ? 0 : -1} /> : title}</th>;
               })}<th scope="col">Останній зв’язок</th></tr>
             </thead>
             <tbody>
-              {shown.map(({ row, server }) => <Row key={row.serverId} row={row} server={server} columns={load.data!.columns} several={total.get(server.institution_code)! > 1} onOpen={onOpen} onTags={admin && !offline ? setTagging : undefined} />)}
+              {shown.map(({ row, server }) => <Row key={row.serverId} row={row} server={server} columns={columns} several={total.get(server.institution_code)! > 1} onOpen={onOpen} onTags={admin && !offline ? setTagging : undefined} />)}
             </tbody>
           </table>
         </div>

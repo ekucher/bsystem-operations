@@ -220,3 +220,59 @@ describe('огляд 1.1', () => {
     expect(screen.getByText('обслуговування: невідомо.')).toBeInTheDocument();
   });
 });
+
+describe('огляд за налаштуваннями', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const view = (patch: object) => localStorage.setItem('bsystem-ops-view:admin', JSON.stringify(patch));
+  const rowIds = () => [...document.querySelectorAll('[data-row]')].map((row) => row.getAttribute('data-row'));
+
+  it('порядок із налаштувань лишається після «Скинути умови»; статистика відкрита одразу', async () => {
+    view({ overviewSort: 'code', overviewStats: true });
+    install(overview([server({ id: 'x', institution_code: '2', institution_name: 'А' }), server({ id: 'y', institution_code: '1', institution_name: 'Я' })]));
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('link', { name: 'Я' });
+    expect(rowIds()).toEqual(['y', 'x']);
+    expect(screen.getByRole('button', { name: 'Статистика за ночі' })).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('button', { name: 'Фільтри' }));
+    const sort = screen.getByRole('combobox', { name: 'Сортування' });
+    expect(sort).toHaveValue('code');
+    await user.selectOptions(sort, 'name');
+    expect(rowIds()).toEqual(['x', 'y']);
+    await user.click(screen.getByRole('button', { name: /Переглянути/ }));
+    await user.click(screen.getByRole('button', { name: 'Скинути умови' }));
+    expect(sort).toHaveValue('code');
+    expect(rowIds()).toEqual(['y', 'x']);
+  });
+
+  it('без поділу за видом — один список, жоден сервер не зникає', async () => {
+    view({ overviewGroups: false });
+    const bad = (id: string, key: string) => server({ id, institution_name: id, group: 'action', attention: [{ key, level: 'critical', text: id, at: null }] });
+    install(overview([bad('s1', 'offline'), bad('s2', 'service:BRAVO'), bad('s3', 'offsite:sftp')]));
+    render(<App />);
+    expect(await screen.findByRole('heading', { level: 2, name: /^Потрібна дія 3· щось не працює/ })).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1);
+    expect(rowIds().sort()).toEqual(['s1', 's2', 's3']);
+  });
+
+  it('«Гаразд»: завжди згорнуті', async () => {
+    view({ overviewOk: 'collapsed' });
+    install(overview([good]));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Показати 1 сервер' }));
+    expect(rowIds()).toEqual(['a']);
+  });
+
+  it('«Гаразд»: завжди відкриті, навіть понад 12; типово — згорнуті', async () => {
+    const many = overview(Array.from({ length: 13 }, (_, i) => server({ id: `s${i}`, institution_code: String(i) })));
+    install(many);
+    const { unmount } = render(<App />);
+    expect(await screen.findByRole('button', { name: 'Показати 13 серверів' })).toBeInTheDocument();
+    unmount();
+    view({ overviewOk: 'open' });
+    render(<App />);
+    await vi.waitFor(() => expect(rowIds()).toHaveLength(13));
+    expect(screen.queryByRole('button', { name: /^Показати 13/ })).not.toBeInTheDocument();
+  });
+});

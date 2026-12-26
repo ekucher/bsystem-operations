@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type { Period } from './period';
 import type { TagFilter } from './tags';
 import type { FleetNights, MonitorServer, Overview } from './types';
+import type { View } from './view';
 
 export interface Store {
   overview: Overview | null;
@@ -18,6 +19,10 @@ export interface Store {
   setPeriod: (p: Period) => void;
   openTake: (...servers: MonitorServer[]) => void;
   notify: (text: string) => void;
+  view: View;
+  // false — браузер не зберіг: вигляд діє лише до закриття вкладки.
+  setView: (patch: Partial<View>) => boolean;
+  resetView: () => boolean;
 }
 export const StoreContext = createContext<Store | null>(null);
 export function useStore(): Store {

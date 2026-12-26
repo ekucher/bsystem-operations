@@ -193,3 +193,9 @@ export const IconNumber = path('M4 18V6l8 12V6M18 7a2.500 3 0 1 0 .01 0M15.500 1
 export const IconLog = path('M6 3h8l5 5v13H6zM14 3v5h5M9 12h7M9 15h7M9 18h4');
 export const IconSignal = path('M2 9a15 15 0 0 1 20 0M5 12.500a10 10 0 0 1 14 0M8.500 16a5 5 0 0 1 7 0M12 19.500h.01');
 export const IconTag = path('M3 11V4h7l11 11-6 6zM7.5 7.5h.01');
+
+// Іконки стовпців стану серверів. Стовпець, якого тут немає, лишається текстом.
+export const COLUMN_ICON: Partial<Record<string, ComponentType<SVGProps<SVGSVGElement>>>> = {
+  backup: IconArchive, sftp: IconCloudUp, smb: IconFolder, baza: IconFiles, services: IconGear, disk: IconDisk,
+  repair: IconBaseRepair, fileSize: IconRuler, ids: IconNumber, logs: IconLog, connection: IconSignal,
+};

@@ -10,6 +10,7 @@ import { MonitorLine } from './components/Insights';
 import OverviewPage, { NO_FILTERS } from './components/OverviewPage';
 import RecoveryPage from './components/RecoveryPage';
 import ServerPage from './components/ServerPage';
+import SettingsPage from './components/SettingsPage';
 import StatusPage from './components/StatusPage';
 import TagsPage from './components/TagsPage';
 import TakeDialog from './components/TakeDialog';
@@ -18,7 +19,7 @@ import UserMenu from './components/UserMenu';
 import WallScreen from './components/WallScreen';
 import { getNotifications } from './api';
 import { time } from './fmt';
-import { IconBell, IconList, IconOverview, IconPlus, IconRack, IconSearch, IconStatus } from './icons';
+import { IconBell, IconGear, IconList, IconOverview, IconPlus, IconRack, IconSearch, IconStatus } from './icons';
 import { NIGHT, readPeriod, writePeriod, type Period } from './period';
 import { go, useRoute } from './router';
 import { StoreContext, type Store } from './store';
@@ -26,11 +27,12 @@ import { isTagFilter, NO_TAGS, readTagFilter, writeTagFilter, type TagFilter } f
 import type { AuthUser, MonitorServer } from './types';
 import { useFleet } from './useFleet';
 import { useTheme, type Theme } from './useTheme';
+import { clearView, readView, saveView, viewKey, type View } from './view';
 
 export default function App() {
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
-  const { theme, toggleTheme } = useTheme();
+  const { theme, choice, toggleTheme, setTheme } = useTheme();
   const signedIn = useRef(false);
   signedIn.current = !!user;
 
@@ -57,8 +59,9 @@ export default function App() {
     return <LoginPage onLoggedIn={(u) => { setNotice(null); setUser(u); }} theme={theme} onToggleTheme={toggleTheme} notice={notice} />;
   }
   // Невдалий вихід не видаємо за вихід: сесія на сервері лишається чинною.
-  const onLogout = () => logout().then(() => { setUser(null); go('#/'); });
-  return <Shell user={user} theme={theme} onToggleTheme={toggleTheme} onLogout={onLogout} />;
+  // Адресу очищено: після нового входу відкриється перший екран з налаштувань.
+  const onLogout = () => logout().then(() => { window.history.replaceState(null, '', window.location.pathname + window.location.search); setUser(null); });
+  return <Shell user={user} theme={theme} themeChoice={choice} onTheme={setTheme} onToggleTheme={toggleTheme} onLogout={onLogout} />;
 }
 
 // Відбір за тегами й період живуть в адресі огляду: посилання можна надіслати.
@@ -100,13 +103,42 @@ function useAddressState() {
   return { period, setPeriod, tagFilter, setTagFilter };
 }
 
-function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme: Theme; onToggleTheme: () => void; onLogout: () => Promise<void> }) {
+function Shell({ user, theme, themeChoice, onTheme, onToggleTheme, onLogout }: { user: AuthUser; theme: Theme; themeChoice: Theme | null; onTheme: (theme: Theme | null) => boolean; onToggleTheme: () => void; onLogout: () => Promise<void> }) {
+  // Перший екран — лише коли адресу відкрито без «#»; стоїть до useRoute, щоб не блимав огляд.
+  const [view, setViewState] = useState(() => {
+    const initial = readView(user.username);
+    if (!window.location.hash && initial.startPage === 'status') window.history.replaceState(null, '', '#/status');
+    return initial;
+  });
   const route = useRoute();
   const admin = user.role === 'admin';
   const { period, setPeriod, tagFilter, setTagFilter } = useAddressState();
   const { overview, nights, failed, updatedAt, offline, refresh } = useFleet(period);
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState(NO_FILTERS);
+  // Налаштування, змінене в іншій вкладці.
+  useEffect(() => {
+    const sync = (e: StorageEvent) => {
+      if (e.key === viewKey(user.username) || e.key === null) setViewState(readView(user.username));
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [user.username]);
+  // Новий порядок за замовчуванням знімає тимчасовий вибір на огляді.
+  const applyView = (patch: Partial<View>) => {
+    setViewState(readView(user.username));
+    if ('overviewSort' in patch) setFilters((f) => ({ ...f, sort: '' }));
+  };
+  const setView = (patch: Partial<View>) => {
+    const saved = saveView(user.username, patch);
+    applyView(patch);
+    return saved;
+  };
+  const resetView = () => {
+    const saved = clearView(user.username);
+    applyView({ overviewSort: 'urgency' });
+    return saved;
+  };
   const [searchOpen, setSearchOpen] = useState(false);
   const [taken, setTaken] = useState<MonitorServer[]>([]);
   const [toast, setToast] = useState('');
@@ -150,6 +182,7 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
     overview, nights, failed, updatedAt, offline, admin, refresh, tagFilter, setTagFilter, period, setPeriod,
     openTake: (...list) => setTaken(list),
     notify: setToast,
+    view, setView, resetView,
   };
   const nav = (hash: string, label: string, icon: ReactNode, active: boolean, badge?: number) => (
     <a href={hash} aria-current={active ? 'page' : undefined}>
@@ -178,6 +211,7 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
             {nav('#/status', 'Стан серверів', <IconStatus />, route.name === 'status')}
             {nav('#/events', 'Події', <IconList />, route.name === 'events')}
             {nav('#/alerts', 'Сповіщення', <IconBell />, route.name === 'alerts', undelivered)}
+            <a className="nav-settings" href="#/settings" aria-label="Налаштування" title="Налаштування" aria-current={route.name === 'settings' ? 'page' : undefined}><IconGear /><span>Налаштування</span></a>
           </nav>
           <div className="search">
             <IconSearch />
@@ -208,6 +242,7 @@ function Shell({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme
         {route.name === 'alerts' && <AlertsPage />}
         {route.name === 'add' && <AddServerPage key={route.serverId ?? ''} serverId={route.serverId} />}
         {route.name === 'tags' && <TagsPage />}
+        {route.name === 'settings' && <SettingsPage username={user.username} theme={themeChoice} onTheme={onTheme} />}
         {route.name === 'upgrade' && <UpgradePage />}
         {route.name === 'recovery' && <RecoveryPage key={route.id} id={route.id} />}
         {route.name === 'server' && <ServerPage key={route.id} id={route.id} tab={route.tab} />}

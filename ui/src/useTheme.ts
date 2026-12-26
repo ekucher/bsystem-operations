@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 
 export type Theme = 'light' | 'dark';
 
@@ -20,7 +20,8 @@ function readStoredTheme(): Theme | null {
 // Явний вибір оператора (localStorage) переважає системну тему; якщо
 // оператор ще не перемикав тему вручну, стежимо за prefers-color-scheme
 // живою підпискою, а не одноразовим читанням при монтуванні.
-export function useTheme(): { theme: Theme; toggleTheme: () => void } {
+// choice — явний вибір; null — як у системі. setTheme повертає false, коли браузер не записав.
+export function useTheme(): { theme: Theme; choice: Theme | null; toggleTheme: () => void; setTheme: (next: Theme | null) => boolean } {
   const [override, setOverride] = useState<Theme | null>(() => readStoredTheme());
   const [systemDark, setSystemDark] = useState<boolean>(() => systemPrefersDark());
 
@@ -34,9 +35,18 @@ export function useTheme(): { theme: Theme; toggleTheme: () => void } {
     return () => mq.removeEventListener('change', handler);
   }, []);
 
+  // Вибір в іншій вкладці діє й тут.
+  useEffect(() => {
+    const sync = (e: StorageEvent): void => {
+      if (e.key === STORAGE_KEY || e.key === null) setOverride(readStoredTheme());
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+
   const theme: Theme = override ?? (systemDark ? 'dark' : 'light');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
@@ -53,5 +63,16 @@ export function useTheme(): { theme: Theme; toggleTheme: () => void } {
     });
   }, [systemDark]);
 
-  return { theme, toggleTheme };
+  const setTheme = useCallback((next: Theme | null): boolean => {
+    setOverride(next);
+    try {
+      if (next) localStorage.setItem(STORAGE_KEY, next);
+      else localStorage.removeItem(STORAGE_KEY);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  return { theme, choice: override, toggleTheme, setTheme };
 }
