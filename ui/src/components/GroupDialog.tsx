@@ -17,7 +17,7 @@ export const groupInput = ({ name, enabled, messenger, address, level, connectio
 type Field = 'name' | 'address' | 'tags' | 'form';
 type Errors = Partial<Record<Field, string>>;
 
-export default function GroupDialog({ group, data, onSaved, onClose }: { group: AlertGroup | null; data: AlertGroups; onSaved: (next: AlertGroups) => void; onClose: () => void }) {
+export default function GroupDialog({ group, data, onSaved, onStale, onClose }: { group: AlertGroup | null; data: AlertGroups; onSaved: (next: AlertGroups) => void; onStale: () => void; onClose: () => void }) {
   const { overview, offline, refresh } = useStore();
   const [initial] = useState(() => ({
     name: group?.name ?? '',
@@ -76,8 +76,10 @@ export default function GroupDialog({ group, data, onSaved, onClose }: { group: 
       .catch((failure: unknown) => {
         setBusy(false);
         const code = failure instanceof ApiError ? failure.message : '';
-        if (code === 'changed') setErrors({ form: 'Цю групу щойно змінив хтось інший. Закрийте вікно й відкрийте його ще раз, щоб побачити нові значення.' });
-        else if (code === 'name_taken') setErrors({ name: 'Група з такою назвою вже є.' });
+        if (code === 'changed') {
+          setErrors({ form: 'Цю групу щойно змінив хтось інший. Закрийте вікно й відкрийте його ще раз, щоб побачити нові значення.' });
+          onStale();
+        } else if (code === 'name_taken') setErrors({ name: 'Група з такою назвою вже є.' });
         else if (code === 'address_taken') {
           const other = data.groups.find((g) => g.id !== group?.id && g.messenger === messenger && g.address === address);
           const what = v.kind === 'telegram' ? 'Цей чат' : 'Цей канал';

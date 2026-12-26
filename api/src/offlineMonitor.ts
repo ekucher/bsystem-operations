@@ -196,8 +196,9 @@ async function runChannel(
         return 'next';
       }
       repository.assertWritable();
-      // Пауза після 429 тримала б смугу: групи дочекаються наступного тику.
-      const retryRateLimited = !isGroupDestination(channel);
+      // Пауза після 429 тримала б спільну смугу Telegram: групи дочекаються
+      // наступного тику. Вебхук нікого, крім себе, не затримує.
+      const retryRateLimited = messenger !== 'telegram' || !isGroupDestination(channel);
       if (kind === 'recovered') {
         await monitor.attempt(channel, targets, formatRecoveryMessage(server, messenger, marks.get(server.id)!), retryRateLimited);
         repository.clearOfflineAlert(channel, server.id);

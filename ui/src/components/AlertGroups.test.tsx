@@ -288,8 +288,10 @@ describe('групи колег', () => {
     expect(await screen.findByRole('group', { name: 'Чужа назва' })).toBeInTheDocument();
     expect(name).toHaveValue('Моя назва');
     reply = { status: 409, body: { error: 'changed' } };
+    data = { ...data, groups: [group({ name: 'Ще новіша', updatedAt: '2026-12-26T12:00:00.000Z' })] };
     await user.click(dialog.getByRole('button', { name: 'Зберегти' }));
     expect(await dialog.findByText(/Цю групу щойно змінив хтось інший/)).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Ще новіша' })).toBeInTheDocument();
     expect(name).toHaveValue('Моя назва');
     expect(calls[0][2]).toMatchObject({ name: 'Моя назва', updatedAt: '2026-12-26T10:00:00.000Z' });
   });

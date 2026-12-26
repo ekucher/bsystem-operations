@@ -527,6 +527,25 @@ describe('одна смуга Telegram', () => {
     expect(connection().slice(5).sort()).toEqual(['-2 A офлайн', '-2 B офлайн']);
   });
 
+  it('вебхук групи просить зачекати секунду: за той самий тик доходять усі', async () => {
+    const ctx = await setup({});
+    ctx.group({ messenger: 'discord', address: 'Інженери' });
+    const names = Array.from({ length: 13 }, (_, i) => `S${i + 10}`);
+    names.forEach((name) => ctx.server(name, name.slice(1)));
+    const delivered: string[] = [];
+    let calls = 0;
+    fetchMock.mockImplementation(async (_url, init) => {
+      if ((calls += 1) % 6 === 0) return reply(429, { 'Retry-After': '1' });
+      delivered.push(/· (\S+):/.exec(JSON.parse(init.body).content)![1]);
+      return reply(204);
+    });
+    const tick = ctx.check();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await tick;
+    expect(calls).toBe(15);
+    expect(delivered.sort()).toEqual(names);
+  });
+
   it('сервер озвався, поки група чекала черги: хибного «офлайн» немає', async () => {
     const ctx = await setup();
     ctx.group();

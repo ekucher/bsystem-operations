@@ -176,7 +176,7 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
         </div>
       )}
       {editing && data && (
-        <GroupDialog group={editing.group} data={data} onSaved={(next) => saved(editing, next)} onClose={() => setEditing(null)} />
+        <GroupDialog group={editing.group} data={data} onSaved={(next) => saved(editing, next)} onStale={load.reload} onClose={() => setEditing(null)} />
       )}
       {removing && (
         <Modal title={`Видалити групу «${removing.name}»?`} onClose={() => setRemoving(null)}>
