@@ -209,11 +209,8 @@ button.tag { cursor: pointer; }
 
 /* Ідеї: з учора, спільна причина, монітор */
 .row:not(.row-quiet) { padding-top: 10px; padding-bottom: 10px; }
-.row-title { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.old-mark { white-space: nowrap; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; }
 .since { margin-top: 2px; }
 .link:disabled { opacity: 0.55; cursor: not-allowed; }
-.new-mark { flex: none; padding: 0 6px; border: 1px solid var(--text); border-radius: 4px; font-size: 11px; line-height: 16px; font-weight: 700; }
 .insight { display: flex; gap: 12px; margin-top: 12px; padding: 12px 16px; background: var(--surface); border: 2px solid var(--warning-mark); border-radius: 8px; }
 .insight > .icon { width: 22px; height: 22px; color: var(--warning-text); }
 .insight-text { flex: 1; min-width: 0; }
@@ -353,7 +350,6 @@ button.tag { cursor: pointer; }
 .row-reasons .critical { font-weight: 600; }
 .row-reasons .warning { color: var(--warning-text); }
 .row-copy { grid-area: copy; display: flex; flex-direction: column; font-size: 13px; line-height: 18px; }
-.copy-label { display: none; }
 .row-actions { grid-area: actions; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .row-quiet { padding-block: 6px; min-height: 48px; }
 .row-quiet .row-host { grid-area: reasons; }
@@ -749,7 +745,8 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .older li { grid-template-columns: minmax(0, 1fr); }
   .row-host:empty { display: none; }
   .tiles { grid-template-columns: 1fr 1fr; }
-  .tile { padding: 10px 12px; gap: 0 8px; }
+  .tile { grid-template-columns: auto minmax(0, 1fr); padding: 8px 10px; gap: 0 8px; }
+  .tile .icon, .tile-text > span { display: none; }
   .events > li > details > summary, .panel.flush .events > li > details > summary { grid-template-columns: 92px 30px minmax(0, 1fr); }
   .event-kind { grid-column: 3; }
   .event-server { grid-column: 3; grid-row: 1; white-space: normal; }
@@ -779,9 +776,6 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
 .tabpanel .table-scroll { max-height: none; }
 
 /* «нова» стоїть одразу після назви, навіть довгої. */
-.row-title.has-new { display: block; }
-.has-new .row-name { display: inline; }
-.has-new .new-mark { display: inline-block; margin-left: 6px; }
 
 /* Тексти від серверів: шлях без пробілів переноситься, а не розпирає сторінку. */
 .row-reasons span, .status > div, .status li, .dialog-reasons li, .run-card li, .run-card p, .stage-name, .night-detail p, .night-table td:last-child,

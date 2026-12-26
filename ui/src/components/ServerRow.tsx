@@ -46,7 +46,7 @@ function CopyLine({ server }: { server: MonitorServer }) {
     <>
       <span className="run-line">
         <StateIcon {...copy} />
-        <span>{good ? <>Копія <span className="num">{stamp(good)} · {age(good)}</span></> : 'Копії ще не було'}</span>
+        <span>{good ? <>Остання копія <span className="num" title={stamp(good)}>{age(good)} тому</span></> : 'Копії ще не було'}</span>
       </span>
       {lastRunFailed(server) && <span className="run-note">{rerunFailed(server) ? RERUN_TEXT : 'Останній запуск копії не вдався'}</span>}
     </>
@@ -206,7 +206,7 @@ export default function ServerRow({ server, latest }: { server: MonitorServer; l
     <li className={`row row-${group}`}>
       <ProductMark server={server} />
       <div className="row-id">
-        <span className={server.since === 'new' ? 'row-title has-new' : 'row-title'}>{link}{server.since === 'new' && <span className="new-mark">нова проблема</span>}</span>
+        {link}
         {facts}
       </div>
       <ul className="row-reasons">
