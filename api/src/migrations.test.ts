@@ -85,6 +85,7 @@ const LATEST_TABLES = [
   'notification_deliveries',
   'notifications',
   'offline_alerts',
+  'server_passports',
   'servers',
   'sessions',
   'stream_nights',
@@ -537,7 +538,7 @@ describe('міграція 21', () => {
     runMigrations(db, MIGRATIONS.filter((m) => m.version <= 20));
     db.exec("INSERT INTO users (id, username, password_hash, role, created_at) VALUES ('u1', 'admin', 'x', 'admin', '2026-01-01T00:00:00.000Z')");
     const before = db.prepare('SELECT * FROM users').get() as object;
-    runMigrations(db);
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 21));
     expect(db.prepare('SELECT * FROM users').get()).toEqual({ ...before, settings: '{}' });
     expect(new OperationsRepository(db).getUserSettings('u1')).toEqual({});
   });

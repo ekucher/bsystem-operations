@@ -15,6 +15,7 @@ export const dayMonth = (iso: string | number): string => {
   const d = kyiv(iso);
   return `${d.day}.${d.month}`;
 };
+export const date = (iso: string | number): string => `${dayMonth(iso)}.${year(iso)}`;
 export const stamp = (iso: string | number): string => `${dayMonth(iso)}, ${time(iso)}`;
 
 // Ніч — дата за Києвом мінус 12 годин, як в API.
@@ -47,6 +48,12 @@ export function age(iso: string, now = Date.now()): string {
 
 // «Файл бази…» після двокрапки — «файл бази…»; SFTP, BRAVO і Windows лишаються.
 export const lowerFirst = (text: string): string => text.replace(/^[А-ЯІЇЄҐ](?=[а-яіїєґ'’ ])/, (letter) => letter.toLowerCase());
+
+export function size(bytes: number): string {
+  const gb = bytes / 1024 ** 3;
+  const [value, unit] = gb >= 1000 ? [gb / 1024, 'ТБ'] : gb >= 1 ? [gb, 'ГБ'] : [bytes / 1024 ** 2, 'МБ'];
+  return `${value.toLocaleString('uk-UA', { maximumFractionDigits: value < 10 ? 1 : 0 })} ${unit}`;
+}
 
 export function form(n: number, one: string, few: string, many: string): string {
   const a = n % 10;

@@ -660,6 +660,20 @@ export const MIGRATIONS: Migration[] = [
       db.exec("ALTER TABLE users ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'");
     },
   },
+  {
+    version: 22,
+    description: 'Паспорти серверів',
+    up: (db) => {
+      // data — перевірений JSON (passport.ts), лише останній.
+      db.exec(`
+        CREATE TABLE server_passports (
+          server_id TEXT PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE,
+          received_at TEXT NOT NULL,
+          data TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

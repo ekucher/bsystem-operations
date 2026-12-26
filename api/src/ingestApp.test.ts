@@ -44,13 +44,14 @@ function routes(app: Express): string[] {
 }
 
 describe('що видно на порту закладів', () => {
-  it('рівно шість маршрутів', () => {
+  it('рівно сім маршрутів', () => {
     expect(routes(setup().ingest).sort()).toEqual([
       'GET /notifications/:notificationId',
       'GET /ready',
       'POST /events',
       'POST /heartbeat',
       'POST /notifications',
+      'POST /passport',
       'POST /register',
     ]);
   });

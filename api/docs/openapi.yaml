@@ -466,6 +466,79 @@ components:
           description: >
             Підтверджені сервери, про зникнення яких не дізнається ніхто: немає
             ні ввімкненого спільного каналу тривог, ні робочої групи з connection.
+    Passport:
+      type: object
+      required: [schemaVersion]
+      properties:
+        schemaVersion: { type: integer, minimum: 1 }
+        occurredAt: { type: string, format: date-time }
+        os:
+          type: object
+          properties:
+            name: { type: string, example: Microsoft Windows Server 2022 Standard }
+            version: { type: string, example: 10.0.20348 }
+            build: { type: string, example: '20348.2849' }
+            displayVersion: { type: string, example: 21H2 }
+            edition: { type: string, example: ServerStandard }
+            server: { type: boolean }
+            architecture: { type: string, example: 64-bit }
+            installedAt: { type: string, format: date-time }
+        lastBootAt: { type: string, format: date-time }
+        utcOffsetMinutes: { type: integer, example: 120 }
+        powershell: { type: string, example: 5.1.20348.2849 }
+        domainJoined: { type: boolean }
+        hardware:
+          type: object
+          properties:
+            manufacturer: { type: string }
+            model: { type: string }
+            virtual: { type: boolean }
+            cpu:
+              type: object
+              properties:
+                name: { type: string }
+                sockets: { type: integer }
+                cores: { type: integer }
+                threads: { type: integer }
+            memoryTotalBytes: { type: integer }
+            memoryFreeBytes: { type: integer }
+        volumes:
+          type: array
+          maxItems: 26
+          items:
+            type: object
+            required: [name, totalBytes, freeBytes]
+            properties:
+              name: { type: string, example: 'C:' }
+              fileSystem: { type: string, example: NTFS }
+              totalBytes: { type: integer }
+              freeBytes: { type: integer }
+              roles: { type: array, items: { type: string, enum: [system, data, copies] } }
+        disks:
+          type: array
+          maxItems: 32
+          items:
+            type: object
+            properties:
+              model: { type: string }
+              mediaType: { type: string, enum: [SSD, HDD] }
+              sizeBytes: { type: integer }
+              health: { type: string, enum: [healthy, warning, unhealthy] }
+              predictFailure: { type: boolean }
+        smartPredictFailure: { type: boolean, description: "SMART попереджає про збій, але якого саме диска, невідомо" }
+        updates:
+          type: object
+          properties:
+            lastInstalledAt: { type: string, format: date-time }
+            pendingReboot: { type: boolean }
+        events30d:
+          type: object
+          description: Кількість подій журналу Windows за 30 діб
+          properties:
+            unexpectedShutdowns: { type: integer }
+            blueScreens: { type: integer }
+            diskErrors: { type: integer }
+        ipv4: { type: array, maxItems: 16, description: Лише внутрішні адреси, items: { type: string } }
     AlertDeliveryFailure:
       type: string
       description: >
@@ -2248,3 +2321,30 @@ paths:
           description: Лише порт для закладів, понад 600 heartbeat за 10 хв або забагато невдалих автентифікацій з адреси
         '413':
           description: Лише порт для закладів, тіло понад 4 КБ
+
+  /passport:
+    post:
+      summary: Відомості про машину, на якій встановлено BRAVO
+      description: >
+        Зберігається лише останній паспорт. Усі поля, крім schemaVersion,
+        необов'язкові; хибне чи невідоме поле відкидається, решта лишається.
+        Видно тільки в картці сервера (GET /admin/servers/{serverId}, passport).
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Passport'
+      responses:
+        '202':
+          description: Прийнято
+        '400':
+          description: Не об'єкт або немає schemaVersion
+        '401':
+          description: Невірний/відкликаний API-ключ
+        '413':
+          description: Лише порт для закладів, тіло понад 16 КБ
+        '429':
+          description: Лише порт для закладів, забагато запитів

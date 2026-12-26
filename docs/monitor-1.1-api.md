@@ -193,7 +193,7 @@
 - `stages: null` — подробиць уже немає (подію видалено). Стан етапу `unknown` — слово, якого монітор не знає.
 - В етапі `name` і `details` — слова Toolkit; на екран ідуть `title`, `note` (пояснення кроку, що вдався або пропущений), `meaning` і `action` (для кроку зі збоєм, зауваженням або пропущеного через обрив).
 - `nights` — останні 30 ночей (див. нижче). `events` — 100 останніх подій у вигляді 1.0; далі `GET /admin/servers/{id}/events?before=<eventsNext>`.
-- `passport` поки завжди `null`: диски, Windows, IP, конфігурація, план розкладу й межі бази надійдуть із новим BRAVO-Toolkit.
+- `passport` — відомості про машину (`POST /passport`, схема `Passport` в openapi.yaml) з `receivedAt` і `windowsSupportEnd` (`YYYY-MM-DD` або `null`). `null`, доки сервер їх не надіслав: потрібен BRAVO-Toolkit, новіший за 5.3.0. У загальному списку серверів його немає.
 
 ### `GET /admin/servers/{id}/nights?days=30`
 

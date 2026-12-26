@@ -375,8 +375,31 @@ export interface NightCell {
   health: RunOutcome | null;
 }
 
+export interface Passport {
+  receivedAt: string;
+  windowsSupportEnd: string | null;
+  os?: { name?: string; version?: string; build?: string; displayVersion?: string; edition?: string; server?: boolean; architecture?: string; installedAt?: string };
+  lastBootAt?: string;
+  utcOffsetMinutes?: number;
+  powershell?: string;
+  domainJoined?: boolean;
+  hardware?: {
+    manufacturer?: string; model?: string; virtual?: boolean;
+    cpu?: { name?: string; sockets?: number; cores?: number; threads?: number };
+    memoryTotalBytes?: number; memoryFreeBytes?: number;
+  };
+  volumes?: { name: string; fileSystem?: string; totalBytes: number; freeBytes: number; roles?: ('system' | 'data' | 'copies')[] }[];
+  disks?: { model?: string; mediaType?: 'SSD' | 'HDD'; sizeBytes?: number; health?: 'healthy' | 'warning' | 'unhealthy'; predictFailure?: boolean }[];
+  smartPredictFailure?: boolean;
+  updates?: { lastInstalledAt?: string; pendingReboot?: boolean };
+  events30d?: { unexpectedShutdowns?: number; blueScreens?: number; diskErrors?: number };
+  ipv4?: string[];
+}
+
 export interface ServerCard {
   server: MonitorServer;
+  // null — сервер ще не надсилав.
+  passport?: Passport | null;
   lastBackup: BackupRun | null;
   lastAttempt: BackupRun | null;
   lastMaintenance: MaintenanceRun | null;

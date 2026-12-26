@@ -1,6 +1,7 @@
 import { age, stamp } from '../fmt';
 import { IconDisk, IconServer } from '../icons';
 import type { MonitorServer, ServerCard } from '../types';
+import PassportPanels from './PassportPanels';
 import { Places } from './RunCards';
 
 export function Facts({ server }: { server: MonitorServer }) {
@@ -21,7 +22,7 @@ export function Facts({ server }: { server: MonitorServer }) {
 
 export default function About({ card }: { card: ServerCard }) {
   return (
-    <div className="tab-grid">
+    <div className="about">
       <section className="panel">
         <h2><IconServer /> Сервер</h2>
         <Facts server={card.server} />
@@ -30,6 +31,7 @@ export default function About({ card }: { card: ServerCard }) {
         <h2><IconDisk /> Куди копіюється</h2>
         <Places card={card} />
       </section>
+      <PassportPanels passport={card.passport} />
     </div>
   );
 }

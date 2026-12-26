@@ -18,6 +18,8 @@ import { createEnrollmentCodesRouter } from './routes/enrollmentCodes.js';
 import { createEnrollRouter } from './routes/enroll.js';
 import { createEventsRouter } from './routes/events.js';
 import { createHeartbeatRouter } from './routes/heartbeat.js';
+import { createPassportRouter } from './routes/passport.js';
+import { PassportStore } from './passport.js';
 import { createAdminNotificationsRouter, createNotificationsRouter } from './routes/notifications.js';
 import { createMonitorRouter } from './routes/monitor.js';
 import { createRegisterRouter } from './routes/register.js';
@@ -72,6 +74,7 @@ export function createApp(
   app.use('/api/v1', createAdminNotificationsRouter(repository, notifications));
   app.use('/api/v1', createEventsRouter(repository));
   app.use('/api/v1', createHeartbeatRouter(repository));
+  app.use('/api/v1', createPassportRouter(repository, new PassportStore(db)));
 
   app.use(handleErrors);
 

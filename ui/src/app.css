@@ -454,6 +454,14 @@ button.row-more:hover { background: var(--surface-2); }
 .ip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ip code { user-select: all; font-family: Consolas, monospace; }
 .meter { display: grid; grid-template-columns: minmax(calc(110px * var(--fs)), calc(180px * var(--fs))) minmax(60px, 1fr); gap: 2px 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border); font-size: calc(13px * var(--fs)); }
+/* Картки різної висоти: колонки без порожніх місць. */
+.about { columns: calc(400px * var(--fs)); column-gap: 12px; }
+.about > .panel { break-inside: avoid; margin: 0 0 12px; }
+.volumes .meter { grid-template-columns: 32px minmax(60px, 1fr); }
+.facts dd .icon, .disks .icon { margin-right: 6px; }
+.facts .warn, .disks .warn { color: var(--warning-text); font-weight: 600; }
+.facts .bad, .disks .bad { color: var(--critical-text); font-weight: 600; }
+.disks li, .addresses li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; padding: 6px 0; border-top: 1px solid var(--border); font-size: calc(13px * var(--fs)); }
 .meter-bar { height: 10px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
 .meter-bar i { display: block; height: 100%; background: var(--accent); }
 .meter-warning .meter-bar i { background: repeating-linear-gradient(45deg, var(--warning-mark) 0 4px, transparent 4px 6px); }

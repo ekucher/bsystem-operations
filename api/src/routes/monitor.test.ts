@@ -72,7 +72,7 @@ describe('огляд', () => {
     backup(id, '20260113_230000', '2026-01-13T22:00:00.000Z', [...LOCAL, SFTP_BAD]);
     const { servers: [server], summary } = await overview();
     expect(server).toMatchObject({
-      group: 'action', since: 'new', passport: null, failedNightsInRow: 0,
+      group: 'action', since: 'new', failedNightsInRow: 0,
       copies: {
         fresh: true, localOkAt: '2026-01-13T22:00:00.000Z', localOnly: false,
         sftp: { state: 'failed', at: '2026-01-12T22:00:00.000Z' }, smb: { state: 'off', at: null }, parts: { published: 3, enabled: 3 },

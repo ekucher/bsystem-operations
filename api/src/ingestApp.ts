@@ -11,6 +11,8 @@ import { NotificationStore } from './notificationStore.js';
 import type { OperationsRepository } from './repository.js';
 import { createEventsRouter } from './routes/events.js';
 import { createHeartbeatRouter } from './routes/heartbeat.js';
+import { createPassportRouter } from './routes/passport.js';
+import { PassportStore } from './passport.js';
 import { createNotificationsRouter } from './routes/notifications.js';
 import { createRegisterRouter } from './routes/register.js';
 
@@ -62,6 +64,7 @@ export function createIngestApp(
     createEventsRouter(repository, [...eventGuards, storedBytes, express.json({ limit: '1mb' }), storedBytes]),
   );
   app.use('/api/v1', createHeartbeatRouter(repository, [...eventGuards, express.json({ limit: '4kb' })]));
+  app.use('/api/v1', createPassportRouter(repository, new PassportStore(db), [...eventGuards, express.json({ limit: '16kb' })]));
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ error: 'not_found' });

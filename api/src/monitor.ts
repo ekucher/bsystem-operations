@@ -30,6 +30,7 @@ import type {
 } from './monitorViews.js';
 import { NightStore, type BackupNightRow, type CopyTotals } from './nightStore.js';
 import { isCompleteCopy, isFailedCopy, isQuietHealth, isSkippedRun, streamOutcome, summarizeBackup, type BackupRun } from './nightSummary.js';
+import { PassportStore } from './passport.js';
 import { toPublicServer, type OperationsRepository, type PublicServer, type ServerRow } from './repository.js';
 import { NIGHTS_LIMIT, type AcknowledgementRequest, type EventPageQuery, type FleetEventsQuery, type PeriodQuery } from './schemas.js';
 import { periodRange, ServerActivity, summarizeMaintenance, type TimeRange } from './serverActivity.js';
@@ -79,8 +80,6 @@ export interface MonitoredServer extends PublicServer {
   lastHealth: HealthSummary | null;
   contact: ContactView | null;
   tags: TagView[];
-  // Диски, Windows, IP, конфігурація, розклад: BRAVO-Toolkit їх ще не надсилає.
-  passport: null;
 }
 
 // Прострочення після вже відомого збою — його наслідок, а не нова проблема.
@@ -107,6 +106,7 @@ export class Monitor {
   readonly institutions: InstitutionStore;
   readonly cases: CaseStore;
   readonly activity: ServerActivity;
+  private readonly passports: PassportStore;
 
   constructor(
     private readonly repository: OperationsRepository,
@@ -117,6 +117,7 @@ export class Monitor {
     this.institutions = new InstitutionStore(db, repository);
     this.cases = new CaseStore(db, repository);
     this.activity = new ServerActivity(db);
+    this.passports = new PassportStore(db);
     repository.onReport = (serverId, now) => this.closeResolved(serverId, now);
   }
 
@@ -344,7 +345,6 @@ export class Monitor {
         lastHealth,
         contact: contacts.get(server.institution_code) ?? null,
         tags: tags.get(server.institution_code) ?? [],
-        passport: null,
       };
     });
   }
@@ -386,7 +386,7 @@ export class Monitor {
       ...this.activity.lastRuns(server.id, this.allNights(server.id, now)),
       nights,
       latestNight: latest,
-      passport: null,
+      passport: this.passports.get(server.id),
       events,
       eventsNext,
     };
