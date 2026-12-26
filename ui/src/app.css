@@ -525,8 +525,10 @@ button.row-more:hover { background: var(--surface-2); }
 .period { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
 .period-options { display: flex; flex-wrap: wrap; gap: 4px; }
 .period-options .tab { min-height: 30px; padding: 0 10px; font-size: calc(13px * var(--fs)); }
-.period-range { display: flex; flex-wrap: wrap; gap: 8px; font-size: calc(13px * var(--fs)); }
-.period-range input { min-height: 30px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0 6px; }
+.period-range { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: calc(13px * var(--fs)); }
+.period-range label { display: flex; align-items: center; gap: 6px; }
+/* В один ряд із кнопками: та сама висота й рамка. */
+.period-range input { width: auto; min-height: 30px; padding: 0 6px; border: 2px solid var(--border-strong); font: inherit; color: var(--text); }
 .period-bar + * { margin-top: 8px; }
 .now { display: inline-block; vertical-align: middle; font-size: calc(13px * var(--fs)); line-height: calc(20px * var(--fs)); font-weight: 600; padding: 0 8px; border: 1px solid var(--border); border-radius: 10px; color: var(--text-muted); }
 .only-here { display: inline-flex; gap: 6px; align-items: center; margin-right: 8px; padding: 0 8px; border: 1px solid var(--border); border-radius: 10px; }
