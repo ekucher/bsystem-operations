@@ -298,6 +298,8 @@ button.tag { cursor: pointer; }
 .status-table tbody .dot-btn { scroll-margin-top: 106px; }
 .status-table tbody th { font-weight: 400; }
 .status-name { display: flex; align-items: center; gap: 8px; }
+.status-who { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.status-code { flex: none; font-size: 12px; }
 .status-name a { overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }
 .status-name a:hover { text-decoration: underline; }
 .status-name .dot-btn { flex: none; }
@@ -696,7 +698,9 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .status-table thead th:first-child { width: 150px; }
   .status-table th:first-child { padding: 0 4px 0 8px; }
   .status-name { gap: 2px; }
-  .status-name a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 12px; line-height: 14px; white-space: normal; }
+  .status-who { flex-direction: column; align-items: flex-start; gap: 0; }
+  .status-code { font-size: 11px; line-height: 13px; }
+  .status-name a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 14px; white-space: normal; }
   .status-name > .muted { display: none; }
   .dot-btn { width: 44px; height: 44px; }
   .status-name .dot-btn { width: 28px; }

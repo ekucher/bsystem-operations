@@ -50,6 +50,7 @@ afterEach(() => {
 });
 
 const names = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getByRole('link').textContent);
+const codes = () => screen.getAllByRole('row').slice(1).map((row) => row.querySelector('.status-code')?.textContent);
 const count = (text: RegExp) => within(screen.getByRole('list', { name: 'Кількість серверів за станом' })).getByText(text);
 
 describe('стан серверів', () => {
@@ -63,6 +64,7 @@ describe('стан серверів', () => {
     }
     expect(heads.map((th) => th.querySelector('svg') !== null)).toEqual([false, true, true, true, false]);
     expect(names()).toEqual(['Лікарня «Ясен»', 'Клініка «Нива»', 'Клініка «Обрій»', 'Лікарня «Абрикос»']);
+    expect(codes()).toEqual(['90000003', '90000002', '90000001', '90000004']);
     expect(count(/^Збій/)).toHaveTextContent('Збій: 1');
     expect(count(/^Попередження/)).toHaveTextContent('Попередження: 1');
     expect(count(/^Гаразд/)).toHaveTextContent('Гаразд: 1');
