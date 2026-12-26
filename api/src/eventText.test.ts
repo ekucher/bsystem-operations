@@ -204,6 +204,20 @@ describe('рядок події', () => {
     expect(eventTitle('baza', 'ok', { message: 'm', details: { syncBaza: true } })).toBe('Синхронізацію BAZA виконано');
   });
 
+  it('місце на диску: диск, вільно й потрібно; старі версії — що відомо', () => {
+    const cause = (details: string | null) => failure('Перевірка вільного місця', details, 'FAIL');
+    const one = cause('недостатньо місця: D: вільно 5,00 ГБ із 1\u00a0200,00 ГБ, потрібно 20,00 ГБ');
+    expect(one).toMatchObject({ text: 'Замало місця на диску D: вільно 5,00 ГБ із 1\u00a0200,00 ГБ', meaning: 'BRAVO потрібно щонайменше 20,00 ГБ.' });
+    expect(cause('мало місця: C: вільно 18,00 ГБ із 200,00 ГБ, потрібно 20,00 ГБ; D: вільно 1,00 ГБ із 50,00 ГБ, потрібно 5,00 ГБ; E: не перевірено'))
+      .toMatchObject({ text: 'Замало місця на диску C: вільно 18,00 ГБ із 200,00 ГБ; D: вільно 1,00 ГБ із 50,00 ГБ', meaning: 'BRAVO потрібно щонайменше C: 20,00 ГБ, D: 5,00 ГБ.' });
+    expect(cause('місце не перевірено: D: не перевірено').text).toBe('Місце не перевірено: D:');
+    expect(cause('місце не перевірено').text).toBe('Місце не перевірено');
+    // Копіювання 5.3.0: шлях і код причини; обслуговування — без подробиць.
+    expect(cause('Недостатньо вільного місця або не вдалося перевірити локальні диски: D:\\LIMS\\ARC: EstimatedRequirementNotMet').text).toBe('Замало місця на диску D:');
+    for (const unknown of [null, 'недостатньо місця']) expect(cause(unknown)).toMatchObject({ text: 'Замало місця на диску', meaning: expect.stringContaining('сервер не передав') });
+    expect(one.code).toBe(cause(null).code);
+  });
+
   it('завеликий файл бази названо; без пояснення від старої версії — загальний текст', () => {
     const cause = (details?: string) => failure('Перевірка розмірів .md', details, 'FAIL');
     const one = cause('DB\\KZPpat.md: 1,64 ГБ; межа: 1,50 ГБ');

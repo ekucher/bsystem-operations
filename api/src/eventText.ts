@@ -55,11 +55,34 @@ interface Step extends Words {
   warns?: true;
 }
 
-const LOW_SPACE: Words = {
-  text: 'Замало місця на диску',
-  meaning: 'Для роботи BRAVO місця може не вистачити.',
-  action: 'Звільніть місце, але не видаляйте копії.',
-};
+// Toolkit після 5.3.0: «недостатньо місця: D: вільно 5,00 ГБ із 200,00 ГБ,
+// потрібно 20,00 ГБ; E: не перевірено». Копіювання до 5.3.0 включно називає
+// шлях із кодом причини, обслуговування — нічого.
+const DISK_TITLE = 'Місце на диску';
+function diskWords(details: string): Words {
+  if (/^місце не перевірено/.test(details)) {
+    const drives = [...details.matchAll(/([A-Z]:|мережева папка) не перевірено/g)].map((found) => found[1]);
+    return {
+      text: `Місце не перевірено${drives.length > 0 ? `: ${drives.join(', ')}` : ''}`,
+      meaning: 'BRAVO не змогла дізнатися, скільки вільного місця.',
+      action: 'Перевірте, чи диск або папка доступні на сервері.',
+    };
+  }
+  const low = [...details.matchAll(/([A-Z]:|мережева папка) вільно ([\d\s.,]+ГБ) із ([\d\s.,]+ГБ), потрібно ([\d\s.,]+ГБ)/g)];
+  if (low.length > 0) {
+    return {
+      text: `Замало місця на диску ${low.map(([, drive, free, total]) => `${drive} вільно ${free} із ${total}`).join('; ')}`,
+      meaning: `BRAVO потрібно щонайменше ${low.map(([, drive, , , need]) => (low.length > 1 ? `${drive} ${need}` : need)).join(', ')}.`,
+      action: 'Звільніть місце, але не видаляйте копії.',
+    };
+  }
+  const named = [...new Set([...details.matchAll(/(?<![\p{L}\d])([A-Z]:)\\/gu)].map((found) => found[1]))];
+  return {
+    text: `Замало місця на диску${named.length > 0 ? ` ${named.join(', ')}` : ''}`,
+    meaning: `Для роботи BRAVO місця може не вистачити. ${named.length > 0 ? 'Скільки' : 'На якому диску і скільки'} бракує, сервер не передав.`,
+    action: 'Подивіться вільне місце на дисках сервера й звільніть його, але не видаляйте копії.',
+  };
+}
 const NETWORK_COPY: Step = {
   title: 'Копія в мережевій папці',
   text: 'Збій копії в мережевій папці',
@@ -83,7 +106,6 @@ const NOT_URGENT = 'Не терміново: перегляньте журнал
 
 const STEPS = new Map<string, Step>([
   // Копія
-  ['Перевірка вільного місця', { title: 'Місце на диску', ...LOW_SPACE, warns: true }],
   ['Перевірка середовища', { title: 'Готовність сервера', text: 'Є зауваження до готовності сервера', action: ASK_ADMIN, warns: true }],
   [
     'Перевірка складу джерел',
@@ -330,6 +352,8 @@ function stepOf({ name, status, details }: StageFacts, exitCode: unknown): Step 
   switch (name) {
     case 'Середовище й цілісність інструментів':
       return environmentStep(details ?? '');
+    case 'Перевірка вільного місця':
+      return { title: DISK_TITLE, ...diskWords(details ?? ''), warns: true };
     case 'Контроль діапазонів ID':
       return rangeStep(details ?? '');
     case 'Перевірка розмірів .md':
@@ -621,7 +645,7 @@ export function problemCauses(payload: unknown): ProblemCause[] {
   }
   if (Array.isArray(details.problems)) {
     for (const problem of details.problems.slice(0, MAX_ITEMS).map(text).filter(Boolean)) {
-      add({ code: 'problems', ...LOW_SPACE, tech: problem });
+      add({ code: 'problems', ...diskWords(problem), tech: problem });
     }
   }
   if (isRecord(details.components)) {
@@ -751,7 +775,7 @@ export const STATUS_COLUMNS: { key: StatusColumn; title: string; hint: string }[
   { key: 'smb', title: 'Мережева папка', hint: 'чи передано копію в мережеву папку' },
   { key: 'baza', title: 'Копія BAZA', hint: 'чи скопійовано файли BAZA на сервері й у хмару' },
   { key: 'services', title: STEPS.get('Керовані служби')!.title, hint: 'чи працюють служби, які не вимкнено навмисно' },
-  { key: 'disk', title: STEPS.get('Перевірка вільного місця')!.title, hint: 'чи досить його для копій і роботи BRAVO' },
+  { key: 'disk', title: DISK_TITLE, hint: 'чи досить його для копій і роботи BRAVO' },
   { key: 'repair', title: 'Ремонт бази', hint: 'чи відремонтовано базу за останні 7 днів' },
   { key: 'fileSize', title: FILE_SIZE_TITLE, hint: 'чи не перевищують вони дозволеної межі' },
   { key: 'ids', title: 'Запас номерів', hint: 'чи вистачає вільних номерів для нових записів' },
