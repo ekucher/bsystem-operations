@@ -1,5 +1,5 @@
 // Групи сповіщень колег: хто, про які сервери і де отримує повідомлення. У базі —
-// лише chat_id або назва вебхука; токен бота й адреси вебхуків живуть у .env.
+// лише chat_id або назва каналу; токени й адреси вебхуків живуть у .env.
 import { randomUUID } from 'node:crypto';
 import {
   DESTINATIONS,
@@ -56,7 +56,7 @@ export function groupTarget(
     return bot && { botToken: bot.botToken, chatId: address };
   }
   const webhook = config.alertGroupWebhooks?.find((hook) => hook.messenger === messenger && hook.name === address);
-  return webhook && { url: webhook.url };
+  return webhook && ('authToken' in webhook ? { authToken: webhook.authToken } : { url: webhook.url });
 }
 
 // Адреси з .env та всі налаштовані групи, зокрема вимкнені.
@@ -85,8 +85,11 @@ export function coverage(repository: OperationsRepository, group: AlertGroup): (
 
 function addressKey(channel: Destination, targets: AlertTargets): string | undefined {
   const target = targets[channel];
-  if (target === undefined || 'authToken' in target) {
+  if (target === undefined) {
     return undefined;
+  }
+  if ('authToken' in target) {
+    return `viber ${target.authToken}`;
   }
   const address = 'chatId' in target ? target.chatId : URL.canParse(target.url) ? new URL(target.url).href : target.url;
   return `${messengerOf(channel)} ${address}`;

@@ -147,7 +147,7 @@ export interface AlertTestResult {
 }
 
 // Групи сповіщень колег: /api/v1/admin/alert-groups.
-export type AlertMessenger = 'telegram' | 'discord' | 'slack' | 'teams';
+export type AlertMessenger = 'telegram' | 'discord' | 'slack' | 'teams' | 'viber';
 export type AlertLevel = 'errors' | 'warnings' | 'all';
 
 export interface AlertGroupInput {

@@ -1,19 +1,17 @@
 import { useState } from 'react';
 import { setAlertChannel, testAlertChannel, listAlertChannels } from '../api';
 import { stamp } from '../fmt';
-import { IconBell, IconChat, IconSend } from '../icons';
 import { useStore } from '../store';
 import type { AlertChannelName, AlertChannelState, AlertTestResult, DeliveryFailure } from '../types';
 import type { Alerting } from '../useAlerting';
 import LoadState from './Load';
+import MessengerIcon from './MessengerIcon';
 
 export const NAMES: Record<string, string> = { discord: 'Discord', telegram: 'Telegram', slack: 'Slack', teams: 'Microsoft Teams', viber: 'Viber' };
 export const nameOfChannel = (channel: string): string => {
   const [kind, ...route] = channel.split('-');
   return NAMES[kind] ? `${NAMES[kind]}${route.length ? ` (${route.join('-')})` : ''}` : channel;
 };
-const CHANNEL_ICON: Record<string, typeof IconBell> = { discord: IconChat, telegram: IconSend };
-export const channelIcon = (channel: string): typeof IconBell => CHANNEL_ICON[channel] ?? IconBell;
 
 const REJECTED_HINTS: Partial<Record<AlertChannelName, string>> = {
   telegram: 'Перевірте токен, ідентифікатор чату й чи додано туди бота.',
@@ -22,7 +20,7 @@ const REJECTED_HINTS: Partial<Record<AlertChannelName, string>> = {
 // Для Viber код — це код помилки Viber, а не HTTP.
 const VIBER_HINTS: Record<number, string> = {
   2: ' Перевірте токен каналу у .env.',
-  10: ' Канал ще не зареєстровано: виконайте команду viber-setup з інструкції.',
+  10: ' Канал Viber ще не зареєстровано: це робить той, хто обслуговує монітор, командою viber-setup.',
 };
 
 function failureText(channel: AlertChannelName, reason: DeliveryFailure | undefined, status: number | null | undefined): string {
@@ -96,7 +94,6 @@ export default function Channels({ state, onChanged }: { state: Alerting['channe
         <div className="panel flush">
           <ul className="channels">
             {channels.map((c) => {
-              const Icon = channelIcon(c.channel);
               return (
                 <li key={c.channel} role="group" aria-label={NAMES[c.channel]}>
                   <label className="channel-name">
@@ -113,7 +110,7 @@ export default function Channels({ state, onChanged }: { state: Alerting['channe
                         });
                       }}
                     />
-                    <strong><Icon />{NAMES[c.channel]}</strong>
+                    <strong><MessengerIcon channel={c.channel} />{NAMES[c.channel]}</strong>
                   </label>
                   <span className="muted">
                     {!c.configured

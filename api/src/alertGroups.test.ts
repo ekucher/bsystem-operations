@@ -546,6 +546,34 @@ describe('одна смуга Telegram', () => {
     expect(delivered.sort()).toEqual(names);
   });
 
+  it('Viber: група пише своїм токеном; спільний канал із тим самим токеном — один раз; незареєстрований — одна спроба', async () => {
+    const ctx = await setup({ viber: { authToken: 'shared-viber-token-01' } });
+    ctx.config.alertGroupWebhooks.push(
+      { messenger: 'viber', name: 'Свій', authToken: 'group-viber-token-001' },
+      { messenger: 'viber', name: 'Той-самий', authToken: 'shared-viber-token-01' },
+      { messenger: 'viber', name: 'Новий', authToken: 'fresh-viber-token-001' },
+    );
+    ctx.group({ messenger: 'viber', address: 'Свій' });
+    ctx.group({ name: 'Дубль', messenger: 'viber', address: 'Той-самий' });
+    ctx.group({ name: 'Новий', messenger: 'viber', address: 'Новий' });
+    ['A', 'B'].forEach((name, i) => ctx.server(name, `0${i}`));
+    const calls: string[] = [];
+    fetchMock.mockImplementation(async (url, init) => {
+      const { auth_token: token } = JSON.parse(init.body);
+      calls.push(`${url.split('/').at(-1)} ${token}`);
+      const status = token.startsWith('fresh') ? 10 : 0;
+      return new Response(JSON.stringify({ status, members: [{ id: 'x', role: 'superadmin' }] }), { status: 200 });
+    });
+    await ctx.check();
+    const count = (what: string) => calls.filter((call) => call === what).length;
+    expect([count('post group-viber-token-001'), count('post shared-viber-token-01'), count('get_account_info fresh-viber-token-001')]).toEqual([2, 2, 1]);
+    const fresh = ctx.repository.listAlertGroups().find(({ name }) => name === 'Новий')!;
+    expect(ctx.monitor.delivery(fresh.destination).lastFailure).toMatchObject({ reason: 'rejected', status: 10 });
+    const logged = JSON.stringify(vi.mocked(console.error).mock.calls.flat().map(String));
+    expect(logged).toContain('code 10');
+    expect(logged).not.toMatch(/viber-token/);
+  });
+
   it('сервер озвався, поки група чекала черги: хибного «офлайн» немає', async () => {
     const ctx = await setup();
     ctx.group();

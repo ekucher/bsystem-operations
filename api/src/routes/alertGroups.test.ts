@@ -106,7 +106,7 @@ describe('групи сповіщень: створення й зміни', () =
     ['нуль попереду', { address: '-0100' }],
     ['задовгий chat_id', { address: `-${'1'.repeat(20)}` }],
     ['адреса замість назви', { messenger: 'discord', address: `https://discord.test/${SECRET}` }],
-    ['Viber', { messenger: 'viber' }],
+    ['невідомий месенджер', { messenger: 'signal' }],
     ['порожній перелік тегів', { tagIds: [] }],
     ['понад 50 тегів', { tagIds: Array(51).fill('44444444-4444-4444-8444-444444444444') }],
     ['задовга назва', { name: 'я'.repeat(61) }],

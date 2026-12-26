@@ -257,7 +257,9 @@ describe('групи колег', () => {
 
   it('журнал: назва групи, видалена група й загальний канал', async () => {
     open('#/alerts');
-    expect(await screen.findByText('Група «Інженери»: доставлено · Видалена група: доставлено · Discord (general): доставлено')).toBeInTheDocument();
+    for (const text of ['Група «Інженери»: доставлено', 'Видалена група: доставлено', 'Discord (general): доставлено']) {
+      expect((await screen.findByText(text)).parentElement!.querySelector('.messenger')).toBeInTheDocument();
+    }
   });
 
   it('журнал: нічого не ввімкнено — посилання на налаштування', async () => {

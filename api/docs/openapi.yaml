@@ -386,13 +386,13 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 60, example: Інженери }
         enabled: { type: boolean }
-        messenger: { type: string, enum: [telegram, discord, slack, teams] }
+        messenger: { type: string, enum: [telegram, discord, slack, teams, viber] }
         address:
           type: string
           description: >
             Для telegram — від'ємний chat_id групи чи каналу; для решти — назва
-            вебхука з ALERT_GROUP_WEBHOOKS. Самої адреси вебхука API не приймає
-            й не показує.
+            каналу з ALERT_GROUP_WEBHOOKS. Самої адреси вебхука чи токена API не
+            приймає й не показує.
           example: '-1001234567890'
         level:
           type: string
@@ -458,7 +458,7 @@ components:
                 type: object
                 required: [messenger, name]
                 properties:
-                  messenger: { type: string, enum: [discord, slack, teams] }
+                  messenger: { type: string, enum: [discord, slack, teams, viber] }
                   name: { type: string }
         uncoveredServerIds:
           type: array

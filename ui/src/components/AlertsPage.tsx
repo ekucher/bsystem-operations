@@ -8,6 +8,7 @@ import { SILENT_TEXT, useAlerting } from '../useAlerting';
 import { useLoad } from '../useLoad';
 import { nameOfChannel } from './Channels';
 import LoadState from './Load';
+import MessengerIcon from './MessengerIcon';
 
 const STATE: Record<NotificationItem['status'], { text: string; cls: string; Icon: typeof IconSuccess }> = {
   pending: { text: 'Очікує', cls: 'wait', Icon: IconPending },
@@ -25,8 +26,16 @@ const DELIVERY = { pending: 'очікує', delivered: 'доставлено', f
 // Ідентифікатор із «:» без назви — група, якої вже немає.
 const target = (d: NotificationItem['deliveries'][number]): string =>
   d.groupName != null ? `Група «${d.groupName}»` : d.channel.includes(':') ? 'Видалена група' : nameOfChannel(d.channel);
-const note = (item: NotificationItem): string =>
-  item.deliveries.length === 0 ? 'канал не задано' : item.deliveries.map((d) => `${target(d)}: ${DELIVERY[d.status]}${d.reason ? ` (${REASON[d.reason] ?? d.reason})` : ''}`).join(' · ');
+function Targets({ item }: { item: NotificationItem }) {
+  if (item.deliveries.length === 0) return <span className="muted">канал не задано</span>;
+  return (
+    <ul className="delivery-targets muted">
+      {item.deliveries.map((d) => (
+        <li key={d.channel}><MessengerIcon channel={d.channel} /><span>{target(d)}: {DELIVERY[d.status]}{d.reason && ` (${REASON[d.reason] ?? d.reason})`}</span></li>
+      ))}
+    </ul>
+  );
+}
 
 const FILTERS = [['all', 'Усі'], ['failed', 'Не доставлено'], ['partial', 'Не всюди'], ['pending', 'Очікують']] as const;
 
@@ -57,7 +66,7 @@ function Deliveries() {
                 </div>
                 <div className={`delivery-state ${cls}`}>
                   <span><Icon /> {text}</span>
-                  <span className="muted">{note(d)}</span>
+                  <Targets item={d} />
                 </div>
               </li>
             );

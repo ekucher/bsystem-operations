@@ -7,14 +7,15 @@
 // loudly at startup (see loadConfig()/index.ts), not silently become NaN
 // or a nonsensical negative duration three layers deep in some route.
 import { z } from 'zod';
-import { WEBHOOK_MESSENGERS, type AlertTargets } from './alertChannels.js';
+import { NAMED_MESSENGERS, WEBHOOK_MESSENGERS, type AlertTargets } from './alertChannels.js';
 import { WEBHOOK_NAME } from './schemas.js';
 
-export interface AlertGroupWebhook {
-  messenger: (typeof WEBHOOK_MESSENGERS)[number];
-  name: string;
-  url: string;
-}
+// Канал для груп колег, заданий під назвою.
+export type AlertGroupWebhook =
+  | { messenger: (typeof WEBHOOK_MESSENGERS)[number]; name: string; url: string }
+  | { messenger: 'viber'; name: string; authToken: string };
+
+const VIBER_TOKEN = /^[A-Za-z0-9-]{20,}$/;
 
 export interface AppConfig {
   port: number;
@@ -114,12 +115,12 @@ function optionalHttpsUrl() {
   return z.preprocess((value) => (typeof value === 'string' ? value.trim() || undefined : value), httpsUrl.optional());
 }
 
-// `discord:Інженери=https://… slack:Керівництво=https://…`. Помилка називає лише
-// номер запису: у самому записі — секретна адреса.
+// `discord:Інженери=https://… viber:Чергові=<токен>`. Помилка називає лише
+// номер запису: у самому записі — секретна адреса чи токен.
 function groupWebhooks() {
   const WEBHOOK = /^([a-z]+):([^=:]+)=(\S+)$/;
   const isMessenger = (value: string): value is AlertGroupWebhook['messenger'] =>
-    (WEBHOOK_MESSENGERS as readonly string[]).includes(value);
+    (NAMED_MESSENGERS as readonly string[]).includes(value);
   return z
     .string()
     .default('')
@@ -131,19 +132,20 @@ function groupWebhooks() {
         const problem = (message: string): void => {
           ctx.addIssue({ code: 'custom', message: `entry ${index + 1} ${message}` });
         };
-        const [, messenger = '', name = '', url = ''] = WEBHOOK.exec(entry) ?? [];
-        if (!isMessenger(messenger) || !WEBHOOK_NAME.test(name) || !httpsUrl.safeParse(url).success) {
-          problem('must be messenger:name=https://... (messenger is discord, slack or teams; name has up to 40 letters, digits, "_" or "-")');
+        const [, messenger = '', name = '', secret = ''] = WEBHOOK.exec(entry) ?? [];
+        const valid = messenger === 'viber' ? VIBER_TOKEN.test(secret) : httpsUrl.safeParse(secret).success;
+        if (!isMessenger(messenger) || !WEBHOOK_NAME.test(name) || !valid) {
+          problem('must be messenger:name=https://... (messenger is discord, slack or teams) or viber:name=<channel token>; name has up to 40 letters, digits, "_" or "-"');
           continue;
         }
-        for (const key of [`${messenger}:${name.toLocaleLowerCase('uk')}`, new URL(url).href]) {
+        for (const key of [`${messenger}:${name.toLocaleLowerCase('uk')}`, messenger === 'viber' ? secret : new URL(secret).href]) {
           const first = seen.get(key);
           if (first !== undefined) {
             problem(`repeats the name or the address of entry ${first}`);
           }
           seen.set(key, first ?? index + 1);
         }
-        webhooks.push({ messenger, name, url });
+        webhooks.push(messenger === 'viber' ? { messenger, name, authToken: secret } : { messenger, name, url: secret });
       }
       return webhooks;
     });
@@ -221,7 +223,7 @@ const envSchema = z.object({
   SLACK_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
   TEAMS_ALERTS_WEBHOOK_URL: optionalHttpsUrl(),
   TELEGRAM_BOT_TOKEN: optionalPattern(/^\d+:[A-Za-z0-9_-]{30,}$/, 'must look like 123456789:AA... (issued by @BotFather)'),
-  VIBER_AUTH_TOKEN: optionalPattern(/^[A-Za-z0-9-]{20,}$/, 'must be the token from the channel\'s Developer Tools'),
+  VIBER_AUTH_TOKEN: optionalPattern(VIBER_TOKEN, 'must be the token from the channel\'s Developer Tools'),
   TELEGRAM_CHAT_ID: optionalPattern(/^(-?\d+|@[A-Za-z][A-Za-z0-9_]{3,})$/, 'must be a numeric chat id or @channelname'),
   ALERT_GROUP_WEBHOOKS: groupWebhooks(),
   OFFLINE_CHECK_INTERVAL_MINUTES: positiveInt(5),

@@ -154,6 +154,21 @@ describe('ALERT_GROUP_WEBHOOKS', () => {
     ]);
   });
 
+  it('viber: замість адреси — токен каналу', () => {
+    const token = 'hidden-part-token-0001';
+    expect(load(`viber:Чергові=${token}`)).toEqual([{ messenger: 'viber', name: 'Чергові', authToken: token }]);
+    for (const second of ['viber:Б=https://discord.test/hidden-part', 'viber:Б=hidden-part', `viber:Б=${token}`]) {
+      let message = '';
+      try {
+        load(`viber:А=${token} ${second}`);
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toMatch(/ALERT_GROUP_WEBHOOKS: entry 2 /);
+      expect(message).not.toMatch(/hidden-part/);
+    }
+  });
+
   it.each([
     ['https://discord.test/hidden-part'],
     ['discord:Б=http://discord.test/hidden-part'],

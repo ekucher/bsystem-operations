@@ -74,7 +74,7 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--accent); width
 .skip { position: absolute; left: 8px; top: -100px; z-index: 30; padding: 8px 14px; }
 .skip:focus { top: 8px; }
 .top { position: sticky; top: 0; z-index: 10; background: var(--header-bg, #0a4f49); color: var(--header-text, #fff); }
-.top-inner { display: flex; align-items: center; gap: 16px; max-width: 1480px; margin: 0 auto; padding: 8px 24px; min-height: 56px; }
+.top-inner { display: flex; align-items: center; gap: 16px; max-width: 2400px; margin: 0 auto; padding: 8px 24px; min-height: 56px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; font-weight: 700; font-size: 17px; text-decoration: none; white-space: nowrap; }
 .brand:hover, .top nav a:hover { color: #fff; }
 .brand .icon { width: 22px; height: 22px; }
@@ -102,7 +102,7 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--accent); width
 .top .menu-list :focus-visible { outline-color: var(--focus); }
 
 .banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 24px; background: var(--warning-bg); color: var(--warning-text); border-bottom: 2px solid var(--warning-mark); }
-.page { max-width: 1480px; margin: 0 auto; padding: 16px 24px 48px; }
+.page { max-width: 2400px; margin: 0 auto; padding: 16px 24px 48px; }
 .page:focus { outline: none; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
 .panel.flush { padding: 0; }
@@ -594,6 +594,17 @@ h2 + .tabs { margin-bottom: 12px; }
 .delivery-state.good > span:first-child { color: var(--success-text); }
 .delivery-state.warn > span:first-child { color: var(--warning-text); }
 .delivery-state.bad > span:first-child { color: var(--critical-text); }
+.deliveries .delivery-targets li { display: flex; align-items: center; gap: 6px; padding: 1px 0; border: 0; }
+/* Значок месенджера: білий контур на кольорі марки, однаковий у всіх темах. */
+.messenger { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; color: #fff; }
+.messenger svg { width: 15px; height: 15px; }
+.muted .messenger { width: 18px; height: 18px; border-radius: 4px; }
+.muted .messenger svg { width: 11px; height: 11px; }
+.messenger-discord { background: #5865f2; }
+.messenger-telegram { background: #1c86bd; }
+.messenger-slack { background: #611f69; }
+.messenger-teams { background: #5b5fc7; }
+.messenger-viber { background: #7360f2; }
 .delivery-action { align-items: flex-end; }
 
 .add { max-width: 640px; margin: 0 auto; }
@@ -647,6 +658,11 @@ legend { padding: 0; font-weight: 600; font-size: 13px; }
   .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-grid.view { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
   .settings-grid .settings-head { min-height: 40px; margin-top: 0; }
+}
+/* Дуже широкий екран: три колонки. */
+@media (min-width: 1900px) {
+  .settings-grid.view { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr); }
+  .settings-grid.view > div:not(.panel) { display: contents; }
 }
 .settings .panel { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .settings .panel > h2 { margin-bottom: 0; }

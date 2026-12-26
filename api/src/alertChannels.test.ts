@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlertDeliveryError, sendAlert, type AlertChannel, type AlertTargets } from './alertChannels.js';
-import { setupViber } from './cli/viber-setup.js';
+import { setupViber, viberToken } from './cli/viber-setup.js';
 import { MIGRATIONS, runMigrations } from './migrations.js';
 import { runOfflineCheck } from './offlineMonitor.js';
 import { buildTestApp, createTestUser } from './testUtils.js';
@@ -99,6 +99,8 @@ describe('sendAlert', () => {
     expect(await setupViber('https://site.test/v', token)).toContain('сертифікатом');
     expect(await setupViber('http://site.test/v', token)).toContain('https://');
     expect(await setupViber('https://site.test/v', undefined)).toContain('VIBER_AUTH_TOKEN');
+    const config = { alertTargets: TARGETS, alertGroupWebhooks: [{ messenger: 'viber' as const, name: 'Київ', authToken: 'group-token' }] };
+    expect([viberToken(config), viberToken(config, 'Київ'.normalize('NFD')), viberToken(config, 'Інша')]).toEqual([token, 'group-token', undefined]);
   });
 
   it('обрізає текст до межі Telegram', async () => {

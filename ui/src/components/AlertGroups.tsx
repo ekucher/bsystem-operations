@@ -5,9 +5,10 @@ import { IconWarning } from '../icons';
 import { useStore } from '../store';
 import type { AlertGroup, AlertGroups as Data } from '../types';
 import type { Alerting } from '../useAlerting';
-import { channelIcon, DeliveryStatus, NAMES, testText } from './Channels';
+import { DeliveryStatus, NAMES, testText } from './Channels';
 import GroupDialog, { CONNECTION_WARNING, groupInput, LEVELS, NO_SERVERS_WITH_TAGS } from './GroupDialog';
 import LoadState from './Load';
+import MessengerIcon from './MessengerIcon';
 import Modal from './Modal';
 
 const NO_MESSENGER = 'Щоб створити групу, спершу треба підключити месенджер. Зверніться до того, хто обслуговує монітор: потрібні значення у файлі .env.';
@@ -108,7 +109,6 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
         <div className="panel flush">
           <ul className="channels groups" ref={list}>
             {data.groups.map((g) => {
-              const Icon = channelIcon(g.messenger);
               return (
                 <li key={g.id} role="group" aria-label={g.name}>
                   <label className="choice channel-name">
@@ -132,7 +132,7 @@ export default function AlertGroups({ state }: { state: Alerting['groups'] }) {
                         });
                       }}
                     />
-                    <strong><Icon />{g.name}</strong>
+                    <strong><MessengerIcon channel={g.messenger} />{g.name}</strong>
                   </label>
                   <div className="buttons">
                     {g.configured && (

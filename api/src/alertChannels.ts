@@ -13,11 +13,13 @@ export type StaticDestination = (typeof DESTINATIONS)[number];
 
 // Адресати груп колег (alertGroups.ts): '<месенджер>:<uuid>'.
 export const WEBHOOK_MESSENGERS = ['discord', 'slack', 'teams'] as const;
-export const GROUP_MESSENGERS = ['telegram', ...WEBHOOK_MESSENGERS] as const;
+// Канали, які для груп задають у .env під назвою: вебхук або токен Viber.
+export const NAMED_MESSENGERS = [...WEBHOOK_MESSENGERS, 'viber'] as const;
+export const GROUP_MESSENGERS = ['telegram', ...NAMED_MESSENGERS] as const;
 export type GroupMessenger = (typeof GROUP_MESSENGERS)[number];
 export type GroupDestination = `${GroupMessenger}:${string}`;
 export type Destination = StaticDestination | GroupDestination;
-export type GroupTarget = { url: string } | { botToken: string; chatId: string };
+export type GroupTarget = { url: string } | { botToken: string; chatId: string } | { authToken: string };
 
 export interface AlertTargets {
   discord?: { url: string };
@@ -54,7 +56,7 @@ export class AlertDeliveryError extends Error {
     // Не прийнято саму адресу, а не це повідомлення: решта теж не дійде.
     public readonly wrongAddress = false,
   ) {
-    super(`${channel}: ${reason}${status === undefined ? '' : ` (${channel === 'viber' ? 'code' : 'HTTP'} ${status})`}`);
+    super(`${channel}: ${reason}${status === undefined ? '' : ` (${messengerOf(channel) === 'viber' ? 'code' : 'HTTP'} ${status})`}`);
     this.name = 'AlertDeliveryError';
   }
 }
@@ -232,14 +234,17 @@ function isWrongAddress(res: Reply): boolean {
 }
 
 const VIBER_TOO_MANY_REQUESTS = 12;
+// Хибний токен; канал не зареєстровано командою viber-setup.
+const VIBER_WRONG_CHANNEL = [2, 10];
 
 // Viber Channels Post API: результат — у полі status тіла, 0 = успіх.
 export async function callViber(
   method: 'set_webhook' | 'get_account_info' | 'post',
   authToken: string,
   params: object = {},
+  channel: Destination = 'viber',
 ): Promise<Record<string, unknown>> {
-  const res = await post('viber', `https://chatapi.viber.com/pa/${method}`, { auth_token: authToken, ...params });
+  const res = await post(channel, `https://chatapi.viber.com/pa/${method}`, { auth_token: authToken, ...params });
   let body: Record<string, unknown> | null = null;
   try {
     body = JSON.parse(res.text) as Record<string, unknown> | null;
@@ -247,28 +252,30 @@ export async function callViber(
     // Не JSON — нижче це відмова.
   }
   if (!res.ok || typeof body?.status !== 'number') {
-    throw new AlertDeliveryError('viber', 'bad_response');
+    throw new AlertDeliveryError(channel, 'bad_response');
   }
   if (body.status !== 0) {
     throw new AlertDeliveryError(
-      'viber',
+      channel,
       body.status === VIBER_TOO_MANY_REQUESTS ? 'rate_limited' : 'rejected',
       body.status,
+      undefined,
+      VIBER_WRONG_CHANNEL.includes(body.status),
     );
   }
   return body;
 }
 
-async function sendViber(authToken: string, text: string): Promise<void> {
+async function sendViber(channel: Destination, authToken: string, text: string): Promise<void> {
   // Писати в канал API дозволяє лише від імені суперадміністратора.
-  const { members } = await callViber('get_account_info', authToken);
+  const { members } = await callViber('get_account_info', authToken, {}, channel);
   const sender = (Array.isArray(members) ? (members as Array<{ id?: unknown; role?: unknown } | null>) : []).find(
     (member) => member?.role === 'superadmin' && typeof member.id === 'string',
   );
   if (!sender) {
-    throw new AlertDeliveryError('viber', 'no_superadmin');
+    throw new AlertDeliveryError(channel, 'no_superadmin');
   }
-  await callViber('post', authToken, { from: sender.id, type: 'text', text });
+  await callViber('post', authToken, { from: sender.id, type: 'text', text }, channel);
 }
 
 export async function sendAlert(
@@ -279,8 +286,8 @@ export async function sendAlert(
   retryRateLimited = true,
 ): Promise<void> {
   const text = truncate(message, MAX_LENGTH[messengerOf(channel)]);
-  if (channel === 'viber') {
-    await sendViber(targets.viber!.authToken, text);
+  if (messengerOf(channel) === 'viber') {
+    await sendViber(channel, (targets[channel] as { authToken: string }).authToken, text);
     return;
   }
   const { url, body } = buildRequest(channel, targets, text);

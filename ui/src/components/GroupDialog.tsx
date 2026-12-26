@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, createAlertGroup, updateAlertGroup } from '../api';
 import { plural } from '../fmt';
 import { useStore } from '../store';
 import type { AlertGroup, AlertGroupInput, AlertGroups, AlertLevel } from '../types';
 import { NAMES } from './Channels';
+import MessengerIcon from './MessengerIcon';
 import Modal from './Modal';
 import { TagChip } from './Tags';
 
@@ -98,7 +99,7 @@ export default function GroupDialog({ group, data, onSaved, onStale, onClose }: 
 
   const invalid = (field: Field) => (errors[field] ? { 'aria-invalid': true, 'aria-describedby': `${id}-${field}` } : {});
   const error = (field: Field) => errors[field] && <p className="error" role="alert" id={`${id}-${field}`}>{errors[field]}</p>;
-  const radio = <T extends string>(name: string, value: T, current: T, label: string, pick: () => void) => (
+  const radio = <T extends string>(name: string, value: T, current: T, label: ReactNode, pick: () => void) => (
     <label className="choice">
       <input type="radio" name={`${id}-${name}`} value={value} checked={current === value} onChange={pick} />
       {label}
@@ -117,8 +118,8 @@ export default function GroupDialog({ group, data, onSaved, onStale, onClose }: 
 
         <fieldset>
           <legend>Куди надсилати</legend>
-          {radio('kind', 'telegram', v.kind, 'Telegram-чат', () => change({ kind: 'telegram' }))}
-          {radio('kind', 'webhook', v.kind, 'Готовий канал', () => change({ kind: 'webhook' }))}
+          {radio('kind', 'telegram', v.kind, <><MessengerIcon channel="telegram" />Telegram-чат</>, () => change({ kind: 'telegram' }))}
+          {radio('kind', 'webhook', v.kind, <>Готовий канал{['discord', 'viber', 'slack', 'teams'].map((m) => <MessengerIcon key={m} channel={m} />)}</>, () => change({ kind: 'webhook' }))}
         </fieldset>
         {nothing && <p className="picked">Жоден месенджер не налаштований. Зверніться до того, хто обслуговує монітор: потрібні значення у файлі .env.</p>}
         {v.kind === 'telegram' ? (
