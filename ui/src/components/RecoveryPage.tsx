@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ApiError, getRecovery } from '../api';
 import { age, lowerFirst, stamp, time } from '../fmt';
-import { IconChevronLeft, IconCloudUp, IconCopy, IconFolder, IconServer } from '../icons';
+import { IconChevronLeft, IconCloudUp, IconCopy, IconNetFolder, IconServer } from '../icons';
 import { useStore } from '../store';
 import type { Recovery } from '../types';
 import { useLoad } from '../useLoad';
@@ -56,7 +56,7 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
             <ul className="places">
               <Place Type={IconServer} label="На сервері" at={latest.finishedAt} state="ok" staleHours={30} headAt={latest.finishedAt} />
               <Place Type={IconCloudUp} label="Хмара" at={sent(latest.sftp) ? latest.finishedAt : null} state={latest.sftp} staleHours={30} headAt={latest.finishedAt} />
-              <Place Type={IconFolder} label="Мережева папка" at={sent(latest.smb) ? latest.finishedAt : null} state={latest.smb} staleHours={30} headAt={latest.finishedAt} />
+              <Place Type={IconNetFolder} label="Мережева папка" at={sent(latest.smb) ? latest.finishedAt : null} state={latest.smb} staleHours={30} headAt={latest.finishedAt} />
             </ul>
             <p className="muted">За звітом сервера. Чи файл досі є, монітор не знає: перевірте кроком 1.</p>
             {data.baza.map((b) => (

@@ -177,7 +177,8 @@ export const IconEye = path('M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM12
 export const IconDisk = path('M5 4h14l2 10v6H3v-6zM3 14h18M7 17h.01M11 17h.01');
 export const IconNoNetwork = path('M3 3l18 18M8.5 16a5 5 0 0 1 7 0M5 12.500a10 10 0 0 1 5-2.700M14 9.800a10 10 0 0 1 5 2.700M2 9a15 15 0 0 1 4-2.600M11 5.100A15 15 0 0 1 22 9M12 19.500h.01');
 export const IconGear = path('M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2');
-export const IconFolder = path('M3 6h6l2 3h10v11H3z');
+// Папка на мережевому кабелі, як мережевий диск у Windows.
+export const IconNetFolder = path('M4 2.500h5.500l2 2.500H20v9H4zM12 14v4M2.500 20H10M14 20h7.500M12 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4z');
 export const IconChip = path('M7 7h10v10H7zM10 2v5M14 2v5M10 17v5M14 17v5M2 10h5M2 14h5M17 10h5M17 14h5');
 export const IconWindow = path('M3 4h18v16H3zM3 9h18M6 6.500h.01M9 6.500h.01');
 export const IconNetwork = path('M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4');
@@ -197,6 +198,6 @@ export const IconTag = path('M3 11V4h7l11 11-6 6zM7.5 7.5h.01');
 
 // Іконки стовпців стану серверів. Стовпець, якого тут немає, лишається текстом.
 export const COLUMN_ICON: Partial<Record<string, ComponentType<SVGProps<SVGSVGElement>>>> = {
-  backup: IconArchive, sftp: IconCloudUp, smb: IconFolder, baza: IconFiles, services: IconGear, disk: IconDisk,
+  backup: IconArchive, sftp: IconCloudUp, smb: IconNetFolder, baza: IconFiles, services: IconGear, disk: IconDisk,
   repair: IconBaseRepair, fileSize: IconRuler, ids: IconNumber, logs: IconLog, connection: IconSignal,
 };

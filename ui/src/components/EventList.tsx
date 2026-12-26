@@ -1,12 +1,12 @@
 import { plural, stamp } from '../fmt';
-import { IconArchive, IconCritical, IconFolder, IconList, IconPulse, IconWarning, IconWrench } from '../icons';
+import { IconArchive, IconCritical, IconFiles, IconList, IconPulse, IconWarning, IconWrench } from '../icons';
 import { detailLabel, formatDetailValue } from '../labels';
 import type { MonitorEvent } from '../types';
 import { TechDetails } from './Advice';
 import { isBadStage, Stages } from './StageList';
 
 const KIND: Record<MonitorEvent['kind'], [typeof IconList, string]> = {
-  backup: [IconArchive, 'Копія'], baza: [IconFolder, 'Синхронізація BAZA'], maintenance: [IconWrench, 'Обслуговування'], health: [IconPulse, 'Перевірка стану'], other: [IconList, 'Інше'],
+  backup: [IconArchive, 'Копія'], baza: [IconFiles, 'Синхронізація BAZA'], maintenance: [IconWrench, 'Обслуговування'], health: [IconPulse, 'Перевірка стану'], other: [IconList, 'Інше'],
 };
 const RESULT = { success: 'успішно', warning: 'є зауваження', critical: 'збій', skipped: 'не запускалося' };
 

@@ -1,5 +1,5 @@
 import { age, stamp, year } from '../fmt';
-import { IconArchive, IconClock, IconCloudUp, IconCritical, IconFolder, IconServer, IconSuccess, IconWrench } from '../icons';
+import { IconArchive, IconClock, IconCloudUp, IconCritical, IconNetFolder, IconServer, IconSuccess, IconWrench } from '../icons';
 import type { BackupRun, CopyState, MaintenanceRun, Run, ServerCard } from '../types';
 import { NIGHT_TEXT } from './NightBar';
 import { TechDetails } from './Advice';
@@ -42,7 +42,7 @@ export function Places({ card, ofLastCopy = false }: { card: ServerCard; ofLastC
     <ul className="places">
       <Place Type={IconServer} label="На сервері" at={copies.localOkAt} state="ok" staleHours={hours} headAt={headAt} />
       <Place Type={IconCloudUp} label="Хмара" at={copies.sftp.at} state={sftp} staleHours={hours} headAt={headAt} />
-      <Place Type={IconFolder} label="Мережева папка" at={copies.smb.at} state={smb} staleHours={hours} headAt={headAt} />
+      <Place Type={IconNetFolder} label="Мережева папка" at={copies.smb.at} state={smb} staleHours={hours} headAt={headAt} />
     </ul>
   );
 }
