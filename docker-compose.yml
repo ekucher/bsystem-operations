@@ -39,6 +39,7 @@ services:
       SLACK_ALERTS_WEBHOOK_URL: "${SLACK_ALERTS_WEBHOOK_URL:-}"
       TEAMS_ALERTS_WEBHOOK_URL: "${TEAMS_ALERTS_WEBHOOK_URL:-}"
       VIBER_AUTH_TOKEN: "${VIBER_AUTH_TOKEN:-}"
+      ALERT_GROUP_WEBHOOKS: "${ALERT_GROUP_WEBHOOKS:-}"
       OFFLINE_CHECK_INTERVAL_MINUTES: "${OFFLINE_CHECK_INTERVAL_MINUTES:-5}"
       # These are genuinely operator-tunable (api/src/config.ts has
       # non-security defaults for all of them) but were previously only

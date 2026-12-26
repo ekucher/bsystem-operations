@@ -620,6 +620,39 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 20,
+    description: 'Групи сповіщень колег',
+    up: (db) => {
+      // destination — те саме, що channel у offline_alerts, channel_slots і
+      // notification_deliveries. address — chat_id або назва вебхука з .env,
+      // ніколи не сама його адреса.
+      db.exec(`
+        CREATE TABLE alert_groups (
+          id TEXT PRIMARY KEY,
+          destination TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          name_key TEXT NOT NULL UNIQUE,
+          enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+          messenger TEXT NOT NULL,
+          address TEXT NOT NULL,
+          level TEXT NOT NULL,
+          connection INTEGER NOT NULL CHECK (connection IN (0, 1)),
+          all_servers INTEGER NOT NULL CHECK (all_servers IN (0, 1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          updated_by TEXT NOT NULL REFERENCES users(id),
+          UNIQUE (messenger, address)
+        );
+        CREATE TABLE alert_group_tags (
+          group_id TEXT NOT NULL REFERENCES alert_groups(id) ON DELETE CASCADE,
+          tag_id TEXT NOT NULL REFERENCES tags(id),
+          PRIMARY KEY (group_id, tag_id)
+        ) WITHOUT ROWID;
+        CREATE INDEX idx_alert_group_tags_tag ON alert_group_tags (tag_id);
+      `);
+    },
+  },
 ];
 
 // Runs every migration whose version is greater than the DB's current

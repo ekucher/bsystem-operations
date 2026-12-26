@@ -1,5 +1,5 @@
-import { AlertDeliveryError, DESTINATIONS, type Destination } from './alertChannels.js';
-import type { AppConfig } from './config.js';
+import { AlertDeliveryError, type AlertTargets, type Destination } from './alertChannels.js';
+import { allTargets, targetNames, type MessengerConfig } from './alertGroups.js';
 import type { MonitorState } from './monitorState.js';
 import { formatDigest, formatNotification } from './notificationMessage.js';
 import { GIVE_UP_MS, PACE_MS, type Failure, type Job, type NotificationStore } from './notificationStore.js';
@@ -27,13 +27,14 @@ export class NotificationWorker {
   private readonly failuresInRow = new Map<Destination, number>();
   private readonly holdUntilMs = new Map<Destination, number>();
   private readonly running = new Map<Destination, Promise<void>>();
+  private groupsHoldUntilMs = 0;
   private turn = 0;
   private timer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly store: NotificationStore,
     private readonly repository: OperationsRepository,
-    private readonly config: Pick<AppConfig, 'alertTargets'>,
+    private readonly config: MessengerConfig,
     private readonly monitor: MonitorState,
   ) {}
 
@@ -50,9 +51,8 @@ export class NotificationWorker {
   }
 
   tick(): void {
-    for (const channel of DESTINATIONS) {
+    for (const channel of targetNames(this.targets())) {
       if (
-        this.config.alertTargets[channel] === undefined ||
         this.running.has(channel) ||
         performance.now() < (this.holdUntilMs.get(channel) ?? 0)
       ) {
@@ -69,6 +69,21 @@ export class NotificationWorker {
     }
   }
 
+  // Групи читаються з бази щотику. Її збій не має зупинити ні процес, ні
+  // спільні канали.
+  private targets(): AlertTargets {
+    if (performance.now() >= this.groupsHoldUntilMs) {
+      try {
+        return allTargets(this.repository, this.config);
+      } catch (err) {
+        this.groupsHoldUntilMs = performance.now() + BROKEN_HOLD_MS;
+        // eslint-disable-next-line no-console
+        console.error(`notifications: groups not read, retrying in ${BROKEN_HOLD_MS / 1000}s`, err);
+      }
+    }
+    return this.config.alertTargets;
+  }
+
   // Щонайбільше одна відправка в канал.
   async step(channel: Destination): Promise<void> {
     if (!this.store.hasPending(channel)) {
@@ -79,6 +94,11 @@ export class NotificationWorker {
       return;
     }
     await this.monitor.exclusive(channel, async () => {
+      // Після очікування: групу могли видалити чи змінити.
+      const targets = allTargets(this.repository, this.config);
+      if (targets[channel] === undefined) {
+        return;
+      }
       const startedAt = new Date();
       const job = this.store.claim(channel, startedAt, (serverId) => this.servedAt.get(`${channel} ${serverId}`) ?? 0);
       if (job === null) {
@@ -90,7 +110,7 @@ export class NotificationWorker {
           ? formatNotification(job.content.message, channel, startedAt)
           : formatDigest(job.content.sender, job.content.items, channel);
       try {
-        await this.monitor.attempt(channel, this.config.alertTargets, text, false);
+        await this.monitor.attempt(channel, targets, text, false);
       } catch (err) {
         if (!(err instanceof AlertDeliveryError)) {
           throw err;

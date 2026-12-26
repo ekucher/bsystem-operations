@@ -142,6 +142,39 @@ describe('loadConfig — invalid input fails loudly', () => {
   });
 });
 
+describe('ALERT_GROUP_WEBHOOKS', () => {
+  const load = (value: string) => loadConfig(baseEnv({ ALERT_GROUP_WEBHOOKS: value })).alertGroupWebhooks;
+
+  it('порожньо — немає; записи через будь-які пробіли, «ї» з комбінованим знаком — та сама назва', () => {
+    expect([loadConfig(baseEnv()).alertGroupWebhooks, load(' ')]).toEqual([[], []]);
+    expect(load(` discord:${'Київ'.normalize('NFD')}=https://discord.test/a?x=1=2\n slack:Київ=https://slack.test/b  teams:duty_1-2=https://teams.test/c `)).toEqual([
+      { messenger: 'discord', name: 'Київ', url: 'https://discord.test/a?x=1=2' },
+      { messenger: 'slack', name: 'Київ', url: 'https://slack.test/b' },
+      { messenger: 'teams', name: 'duty_1-2', url: 'https://teams.test/c' },
+    ]);
+  });
+
+  it.each([
+    ['https://discord.test/hidden-part'],
+    ['discord:Б=http://discord.test/hidden-part'],
+    ['telegram:Б=https://discord.test/hidden-part'],
+    ['discord:Б.В=https://discord.test/hidden-part'],
+    [`discord:${'б'.repeat(41)}=https://discord.test/hidden-part`],
+    ['discord:а=https://discord.test/hidden-part'],
+    ['slack:Б=https://DISCORD.test/first'],
+  ])('помилка називає номер запису, а не його вміст: %s', (second) => {
+    let message = '';
+    try {
+      load(`discord:А=https://discord.test/first ${second}`);
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConfigError);
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(/ALERT_GROUP_WEBHOOKS: entry 2 /);
+    expect(message).not.toMatch(/hidden-part|discord\.test|first/i);
+  });
+});
+
 describe('повідомлення закладів і публічний вхід', () => {
   it('типово вхід вимкнено, канал general не задано, тексти живуть 30 днів', () => {
     expect(loadConfig(baseEnv())).toMatchObject({ ingestPort: undefined, publicUrl: undefined, notificationRetentionDays: 30 });

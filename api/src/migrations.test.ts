@@ -72,6 +72,8 @@ const LATEST_TABLES = [
   'acknowledgements',
   'admin_actions',
   'alert_channels',
+  'alert_group_tags',
+  'alert_groups',
   'backup_nights',
   'case_notes',
   'channel_slots',
@@ -457,7 +459,7 @@ describe('міграція 19', () => {
     const events = db.prepare('SELECT * FROM events').all();
 
     runMigrations(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(19);
+    expect(db.pragma('user_version', { simple: true })).toBe(MIGRATIONS[MIGRATIONS.length - 1].version);
     expect(db.prepare('SELECT server_id, night, attempts FROM night_recounts').all()).toEqual([
       { server_id: 's1', night: '2026-01-06', attempts: 0 },
       { server_id: 's1', night: '2026-01-07', attempts: 0 },
@@ -494,5 +496,37 @@ describe('міграція 19', () => {
     expect(new OperationsRepository(db).listHealthLogWarnings('s1', 52)).toEqual([4, 3]);
     const plan = db.prepare(`EXPLAIN QUERY PLAN ${prepare.mock.calls[0][0]}`).all('s1', 52) as { detail: string }[];
     expect(plan.map(({ detail }) => detail).join(' | ')).toMatch(/^SEARCH events USING INDEX idx_events_health_log \(server_id=\?\)$/);
+  });
+});
+
+describe('міграція 20', () => {
+  it('з версії 19 із даними: лише нові таблиці, решта без змін', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db, MIGRATIONS.filter((m) => m.version <= 19));
+    const AT = '2026-01-01T00:00:00.000Z';
+    db.exec(`
+      INSERT INTO users (id, username, password_hash, role, created_at) VALUES ('u1', 'admin', 'x', 'admin', '${AT}');
+      INSERT INTO servers (id, institution_code, product_type, hostname, status, created_at) VALUES ('s1', '90000001', 'LIMS', 'SRV-01', 'approved', '${AT}');
+      INSERT INTO tags (id, name, name_key, color, created_at, created_by) VALUES ('t1', 'Північ', 'північ', 0, '${AT}', 'u1');
+      INSERT INTO institution_tags (institution_code, tag_id) VALUES ('90000001', 't1');
+      INSERT INTO alert_channels (channel, enabled, updated_at, updated_by) VALUES ('discord', 0, '${AT}', 'u1');
+      INSERT INTO offline_alerts (server_id, channel, alerted_at) VALUES ('s1', 'telegram', '${AT}'), ('s1', 'monitor-check', '${AT}');
+      INSERT INTO channel_slots (channel, set_at, next_at) VALUES ('telegram', '${AT}', '${AT}');
+      INSERT INTO notifications (server_id, notification_id, route, severity, title, text, test, occurred_at, created_at)
+        VALUES ('s1', 'n1', 'alerts', 'ERROR', 't', 'x', 0, '${AT}', '${AT}');
+      INSERT INTO notification_deliveries (notification_id, server_id, channel, status) VALUES (1, 's1', 'telegram', 'pending');
+    `);
+    const tables = tableNames(db);
+    const dump = () => Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM ${table}`).all()]));
+    const before = dump();
+    runMigrations(db);
+    expect(db.pragma('user_version', { simple: true })).toBe(20);
+    expect(dump()).toEqual(before);
+    expect(tableNames(db).filter((table) => !tables.includes(table)).sort()).toEqual(['alert_group_tags', 'alert_groups']);
+    const repository = new OperationsRepository(db);
+    repository.removeAlertGroupLeftovers();
+    expect([repository.listAlertGroups(), repository.isAlertChannelEnabled('discord'), repository.isAlertChannelEnabled('telegram')]).toEqual([[], false, true]);
+    expect(dump()).toEqual(before);
   });
 });

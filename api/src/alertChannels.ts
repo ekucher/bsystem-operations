@@ -9,7 +9,15 @@ export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 // Канал звичайних повідомлень (general) окремо від тривог (alerts).
 export const GENERAL_CHANNELS = ['discord-general', 'slack-general'] as const;
 export const DESTINATIONS = [...ALERT_CHANNELS, ...GENERAL_CHANNELS] as const;
-export type Destination = (typeof DESTINATIONS)[number];
+export type StaticDestination = (typeof DESTINATIONS)[number];
+
+// Адресати груп колег (alertGroups.ts): '<месенджер>:<uuid>'.
+export const WEBHOOK_MESSENGERS = ['discord', 'slack', 'teams'] as const;
+export const GROUP_MESSENGERS = ['telegram', ...WEBHOOK_MESSENGERS] as const;
+export type GroupMessenger = (typeof GROUP_MESSENGERS)[number];
+export type GroupDestination = `${GroupMessenger}:${string}`;
+export type Destination = StaticDestination | GroupDestination;
+export type GroupTarget = { url: string } | { botToken: string; chatId: string };
 
 export interface AlertTargets {
   discord?: { url: string };
@@ -19,11 +27,16 @@ export interface AlertTargets {
   viber?: { authToken: string };
   'discord-general'?: { url: string };
   'slack-general'?: { url: string };
+  [group: GroupDestination]: GroupTarget | undefined;
 }
 
 // Месенджер визначає формат тіла, розмітку й межу довжини.
 export function messengerOf(channel: Destination): AlertChannel {
-  return channel.replace(/-general$/, '') as AlertChannel;
+  return channel.replace(/(?:-general|:.*)$/, '') as AlertChannel;
+}
+
+export function isGroupDestination(channel: Destination): channel is GroupDestination {
+  return channel.includes(':');
 }
 
 // no_superadmin і bad_response дає лише Viber: у каналі нема від чийого
@@ -44,7 +57,7 @@ export class AlertDeliveryError extends Error {
   }
 }
 
-export function isDestination(value: string): value is Destination {
+export function isDestination(value: string): value is StaticDestination {
   return (DESTINATIONS as readonly string[]).includes(value);
 }
 
@@ -110,12 +123,14 @@ function buildRequest(channel: Destination, targets: AlertTargets, text: string)
   switch (messengerOf(channel) as HttpChannel) {
     case 'discord':
       return { url: (targets[channel] as { url: string }).url, body: { content: text, allowed_mentions: { parse: [] } } };
-    case 'telegram':
+    case 'telegram': {
+      const { botToken, chatId } = targets[channel] as { botToken: string; chatId: string };
       return {
-        url: `https://api.telegram.org/bot${targets.telegram!.botToken}/sendMessage`,
+        url: `https://api.telegram.org/bot${botToken}/sendMessage`,
         // Без parse_mode: текст іде як є.
-        body: { chat_id: targets.telegram!.chatId, text, link_preview_options: { is_disabled: true } },
+        body: { chat_id: chatId, text, link_preview_options: { is_disabled: true } },
       };
+    }
     case 'slack':
       return {
         url: (targets[channel] as { url: string }).url,
@@ -124,7 +139,7 @@ function buildRequest(channel: Destination, targets: AlertTargets, text: string)
     case 'teams':
       // Формат, який приймає Teams Workflows («When a Teams webhook request is received»).
       return {
-        url: targets.teams!.url,
+        url: (targets[channel] as { url: string }).url,
         body: {
           type: 'message',
           attachments: [

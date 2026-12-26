@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GROUP_MESSENGERS } from './alertChannels.js';
 import { cleanLine, cleanText } from './notificationText.js';
 
 // One product per server (grilling Q: "На одному сервері може бути лише
@@ -264,6 +265,9 @@ export const AdminActionType = z.enum([
   'tag_update',
   'tag_merge',
   'tag_delete',
+  'alert_group_create',
+  'alert_group_update',
+  'alert_group_delete',
 ]);
 export type AdminActionType = z.infer<typeof AdminActionType>;
 
@@ -274,6 +278,30 @@ export const RevokeRequest = z.object({
 export type RevokeRequest = z.infer<typeof RevokeRequest>;
 
 export const AlertChannelUpdate = z.object({ enabled: z.boolean() });
+
+export const AlertLevel = z.enum(['errors', 'warnings', 'all']);
+export type AlertLevel = z.infer<typeof AlertLevel>;
+
+export const WEBHOOK_NAME = /^[\p{L}\p{N}_-]{1,40}$/u;
+
+export const AlertGroupInput = z
+  .object({
+    name: line(60),
+    enabled: z.boolean(),
+    messenger: z.enum(GROUP_MESSENGERS),
+    // chat_id лише від'ємний — групи й канали, не особисті чати; для решти —
+    // назва вебхука з .env.
+    address: z.string().max(200).transform((value) => value.normalize('NFC').trim()),
+    level: AlertLevel,
+    connection: z.boolean(),
+    tagIds: z.array(z.uuid().toLowerCase()).min(1).max(50).transform((ids) => [...new Set(ids)]).nullable(),
+  })
+  .superRefine(({ messenger, address }, ctx) => {
+    if (!(messenger === 'telegram' ? /^-\d{1,19}$/ : WEBHOOK_NAME).test(address)) {
+      ctx.addIssue({ code: 'custom', path: ['address'], message: 'must be a negative chat id or a webhook name' });
+    }
+  });
+export type AlertGroupInput = z.infer<typeof AlertGroupInput>;
 
 export const ReissueRequest = z.object({
   reason: z.string().min(1).max(MAX_REASON_LENGTH).optional(),

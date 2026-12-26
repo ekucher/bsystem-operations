@@ -105,6 +105,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    AlertGroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     EventKind:
       name: kind
       in: query
@@ -375,6 +380,85 @@ components:
               type: integer
               nullable: true
               description: HTTP-код відповіді месенджера, а для Viber — його код помилки
+    AlertGroupInput:
+      type: object
+      required: [name, enabled, messenger, address, level, connection, tagIds]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60, example: Інженери }
+        enabled: { type: boolean }
+        messenger: { type: string, enum: [telegram, discord, slack, teams] }
+        address:
+          type: string
+          description: >
+            Для telegram — від'ємний chat_id групи чи каналу; для решти — назва
+            вебхука з ALERT_GROUP_WEBHOOKS. Самої адреси вебхука API не приймає
+            й не показує.
+          example: '-1001234567890'
+        level:
+          type: string
+          enum: [errors, warnings, all]
+          description: >
+            За severity, незалежно від route: errors — ERROR і CRITICAL;
+            warnings — ще WARNING; all — ще SUCCESS.
+        connection: { type: boolean, description: "Повідомляти, коли сервер зник зі зв'язку або з'явився знову" }
+        tagIds:
+          type: array
+          nullable: true
+          minItems: 1
+          maxItems: 50
+          items: { type: string, format: uuid }
+          description: Заклади з будь-яким із тегів; null — усі сервери
+    AlertGroup:
+      allOf:
+        - $ref: '#/components/schemas/AlertGroupInput'
+        - type: object
+          required: [id, configured, sharedChannel, serverCount, updatedAt, updatedBy, lastSuccessAt, lastFailure]
+          properties:
+            id: { type: string, format: uuid }
+            configured: { type: boolean, description: "false — бота чи вебхука з такою назвою в .env немає: група нічого не отримує" }
+            sharedChannel:
+              type: string
+              nullable: true
+              description: Спільний канал із тим самим чатом; повідомлення прийде один раз
+              enum: [discord, telegram, slack, teams, discord-general, slack-general, null]
+            serverCount: { type: integer, description: Підтверджені сервери у відборі групи }
+            updatedAt: { type: string, format: date-time }
+            updatedBy: { type: string }
+            lastSuccessAt: { type: string, nullable: true, format: date-time, description: Як у AlertChannelState }
+            lastFailure:
+              type: object
+              nullable: true
+              description: Як у AlertChannelState
+              required: [at, reason, status]
+              properties:
+                at: { type: string, format: date-time }
+                reason: { $ref: '#/components/schemas/AlertDeliveryFailure' }
+                status: { type: integer, nullable: true }
+    AlertGroups:
+      type: object
+      required: [groups, available, uncoveredServerIds]
+      properties:
+        groups: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/AlertGroup' } }
+        available:
+          type: object
+          description: Що можна вибрати для групи; лише назви, без адрес і токена
+          required: [telegram, webhooks]
+          properties:
+            telegram: { type: boolean }
+            webhooks:
+              type: array
+              items:
+                type: object
+                required: [messenger, name]
+                properties:
+                  messenger: { type: string, enum: [discord, slack, teams] }
+                  name: { type: string }
+        uncoveredServerIds:
+          type: array
+          items: { type: string, format: uuid }
+          description: >
+            Підтверджені сервери, про зникнення яких не дізнається ніхто: немає
+            ні ввімкненого спільного каналу тривог, ні робочої групи з connection.
     AlertDeliveryFailure:
       type: string
       description: >
@@ -635,11 +719,18 @@ components:
           description: Порожньо — канал для цього route не задано
           items:
             type: object
-            required: [channel, status, reason, httpStatus, attempts, nextAttemptAt, completedAt]
+            required: [channel, groupName, status, reason, httpStatus, attempts, nextAttemptAt, completedAt]
             properties:
               channel:
                 type: string
-                enum: [discord, telegram, slack, teams, viber, discord-general, slack-general]
+                description: >
+                  Спільний канал (discord, telegram, slack, teams, viber,
+                  discord-general, slack-general) або група колег —
+                  «месенджер:uuid»
+              groupName:
+                type: string
+                nullable: true
+                description: Назва групи; null — спільний канал або групу вже видалено
               status:
                 type: string
                 enum: [pending, delivered, failed, skipped]
@@ -1479,6 +1570,11 @@ paths:
           description: Сесія є, але роль не admin; або чужий Origin
         '404':
           description: Не знайдено
+        '409':
+          description: Тег тримають групи сповіщень (tag_in_use); groups — їхні назви
+          content:
+            application/json:
+              schema: { type: object, required: [error, groups], properties: { error: { type: string, enum: [tag_in_use] }, groups: { type: array, items: { type: string } } } }
 
   /admin/tags/{tagId}/merge:
     post:
@@ -1597,6 +1693,127 @@ paths:
           description: Невідомий канал
         '409':
           description: Канал не задано в .env
+
+  /admin/alert-groups:
+    get:
+      summary: >
+        Групи сповіщень колег і стан їхньої доставки. Лише роль admin.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Усі групи
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertGroups' }
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin
+    post:
+      summary: Створити групу. Лише роль admin.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlertGroupInput' }
+      responses:
+        '201':
+          description: Усі групи
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertGroups' }
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '409':
+          description: >
+            name_taken, address_taken, not_configured (бота чи вебхука немає в
+            .env), unknown_tag або group_limit (20 груп)
+
+  /admin/alert-groups/{groupId}:
+    put:
+      summary: >
+        Змінити групу. Нова адреса — новий чат: недоставлене піде в нього, а про
+        сервери, що вже не на зв'язку, його буде сповіщено. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AlertGroupId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlertGroupInput' }
+      responses:
+        '200':
+          description: Усі групи
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertGroups' }
+        '400':
+          description: Невалідний запит
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+        '409':
+          description: name_taken, address_taken, unknown_tag; not_configured — лише для нової адреси
+    delete:
+      summary: Видалити групу разом із недоставленим. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AlertGroupId'
+      responses:
+        '200':
+          description: Групи, що лишилися
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertGroups' }
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+
+  /admin/alert-groups/{groupId}/test:
+    post:
+      summary: >
+        Надіслати перевірне повідомлення, зокрема й у вимкнену групу. Відмова
+        месенджера — теж 200, із причиною. Лише роль admin.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/AlertGroupId'
+      responses:
+        '200':
+          description: Результат відправки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delivered]
+                properties:
+                  delivered: { type: boolean }
+                  reason: { $ref: '#/components/schemas/AlertDeliveryFailure' }
+                  status: { type: integer, nullable: true, description: HTTP-код відповіді месенджера }
+        '401':
+          description: Немає активної сесії
+        '403':
+          description: Сесія є, але роль не admin; або чужий Origin
+        '404':
+          description: Не знайдено
+        '409':
+          description: Бота чи вебхука немає в .env (not_configured)
 
   /notifications:
     post:

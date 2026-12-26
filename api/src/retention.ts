@@ -1,4 +1,4 @@
-import { DESTINATIONS } from './alertChannels.js';
+import { allTargets, targetNames, type MessengerConfig } from './alertGroups.js';
 import type { AppConfig } from './config.js';
 import { addDays, latestNight } from './kyivTime.js';
 import type { NightStore, NightWriter } from './nightStore.js';
@@ -72,15 +72,15 @@ export function scheduleRetentionCleanup(repository: OperationsRepository, reten
 // notificationId через стільки днів уже неможливий.
 export function scheduleNotificationCleanup(
   store: NotificationStore,
-  config: Pick<AppConfig, 'notificationRetentionDays' | 'alertTargets'>,
+  config: MessengerConfig & Pick<AppConfig, 'notificationRetentionDays'>,
+  // Звідки брати групи колег.
+  repository?: OperationsRepository,
 ): NodeJS.Timeout {
   const run = (): void => {
     try {
       const now = new Date();
-      store.skipAbandoned(
-        DESTINATIONS.filter((channel) => config.alertTargets[channel] !== undefined),
-        now,
-      );
+      const targets = repository ? allTargets(repository, config) : config.alertTargets;
+      store.skipAbandoned(targetNames(targets), now);
       const deleted = store.deleteOlderThan(new Date(now.getTime() - config.notificationRetentionDays * ONE_DAY_MS).toISOString());
       if (deleted > 0) {
         // eslint-disable-next-line no-console

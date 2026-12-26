@@ -1,7 +1,6 @@
 import {
   AlertDeliveryError,
   sendAlert,
-  type AlertChannel,
   type AlertTargets,
   type DeliveryFailure,
   type Destination,
@@ -23,8 +22,8 @@ export class MonitorState {
   private readonly pausedUntilMs = new Map<Destination, number>();
   // Монотонний час: переведення годинника не вдає зупинку монітора.
   private checkedAtMs = performance.now();
-  // Канали, черга сповіщень про зв'язок яких ще надсилається.
-  readonly sending = new Set<AlertChannel>();
+  // Смуги каналів (laneOf), черга сповіщень про зв'язок яких ще надсилається.
+  readonly sending = new Set<Destination>();
 
   delivery(channel: Destination): ChannelDelivery {
     return this.deliveries.get(channel) ?? { lastSuccessAt: null, lastFailure: null };

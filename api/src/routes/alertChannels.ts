@@ -1,5 +1,5 @@
-import { Router } from 'express';
-import { ALERT_CHANNELS, AlertDeliveryError, GENERAL_CHANNELS, isDestination, type Destination } from '../alertChannels.js';
+import { Router, type NextFunction, type Response } from 'express';
+import { ALERT_CHANNELS, AlertDeliveryError, GENERAL_CHANNELS, isDestination, type StaticDestination } from '../alertChannels.js';
 import { requireRole, requireSameOrigin } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import type { MonitorState } from '../monitorState.js';
@@ -7,6 +7,19 @@ import type { OperationsRepository } from '../repository.js';
 import { AlertChannelUpdate } from '../schemas.js';
 
 export const TEST_MESSAGE = '🔔 Перевірне повідомлення BRAVO Монітор.';
+
+// Відмова месенджера — теж 200, із причиною.
+export function respondToTest(delivery: Promise<void>, res: Response, next: NextFunction): void {
+  delivery
+    .then(() => res.status(200).json({ delivered: true }))
+    .catch((err: unknown) => {
+      if (err instanceof AlertDeliveryError) {
+        res.status(200).json({ delivered: false, reason: err.reason, status: err.status ?? null });
+        return;
+      }
+      next(err);
+    });
+}
 
 export function createAlertChannelsRouter(
   repository: OperationsRepository,
@@ -19,7 +32,7 @@ export function createAlertChannelsRouter(
   // Лише «задано / не задано»: самих адрес і токенів у відповіді немає.
   const list = () => {
     const settings = repository.listAlertChannelSettings();
-    const state = (channel: Destination) => {
+    const state = (channel: StaticDestination) => {
       const setting = settings.get(channel);
       return {
         channel,
@@ -66,16 +79,7 @@ export function createAlertChannelsRouter(
       res.status(409).json({ error: 'not_configured' });
       return;
     }
-    monitor
-      .deliver(channel, config.alertTargets, TEST_MESSAGE)
-      .then(() => res.status(200).json({ delivered: true }))
-      .catch((err: unknown) => {
-        if (err instanceof AlertDeliveryError) {
-          res.status(200).json({ delivered: false, reason: err.reason, status: err.status ?? null });
-          return;
-        }
-        next(err);
-      });
+    respondToTest(monitor.deliver(channel, config.alertTargets, TEST_MESSAGE), res, next);
   });
 
   return router;

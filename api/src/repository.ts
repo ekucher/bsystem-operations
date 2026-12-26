@@ -1,5 +1,6 @@
 import type { Statement } from 'better-sqlite3';
-import type { AlertChannel, Destination } from './alertChannels.js';
+import { isGroupDestination, type Destination, type StaticDestination } from './alertChannels.js';
+import type { AlertGroup } from './alertGroups.js';
 import { assertWritable, type Db } from './db.js';
 import { compactPayload, MAX_PAYLOAD_BYTES } from './eventPayload.js';
 import { FILES_DIFFER_WORDS } from './eventText.js';
@@ -872,12 +873,15 @@ export class OperationsRepository {
     );
   }
 
-  // Канал, якого не чіпали, увімкнено.
+  // Канал, якого не чіпали, увімкнено; видаленої групи вже немає.
   isAlertChannelEnabled(channel: Destination): boolean {
+    if (isGroupDestination(channel)) {
+      return this.db.prepare('SELECT 1 FROM alert_groups WHERE destination = ? AND enabled = 1').get(channel) !== undefined;
+    }
     return this.listAlertChannelSettings().get(channel)?.enabled !== false;
   }
 
-  setAlertChannelEnabled(channel: Destination, enabled: boolean, userId: string, now: string): void {
+  setAlertChannelEnabled(channel: StaticDestination, enabled: boolean, userId: string, now: string): void {
     this.db
       .prepare(
         `INSERT INTO alert_channels (channel, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?)
@@ -887,8 +891,55 @@ export class OperationsRepository {
       .run(channel, enabled ? 1 : 0, now, userId);
   }
 
+  listAlertGroups(): AlertGroup[] {
+    const rows = this.db
+      .prepare(
+        `SELECT g.id, g.destination, g.name, g.enabled, g.messenger, g.address, g.level, g.connection, g.all_servers,
+                g.updated_at AS updatedAt, u.username AS updatedBy,
+                (SELECT json_group_array(t.tag_id) FROM alert_group_tags t WHERE t.group_id = g.id) AS tags
+         FROM alert_groups g JOIN users u ON u.id = g.updated_by ORDER BY g.created_at, g.rowid`,
+      )
+      .all() as Array<
+      Omit<AlertGroup, 'enabled' | 'connection' | 'tagIds'> & {
+        enabled: number;
+        connection: number;
+        all_servers: number;
+        tags: string;
+      }
+    >;
+    return rows.map(({ all_servers: allServers, tags, ...row }) => ({
+      ...row,
+      enabled: row.enabled === 1,
+      connection: row.connection === 1,
+      tagIds: allServers === 1 ? null : (JSON.parse(tags) as string[]),
+    }));
+  }
+
+  // Коди закладів, що мають хоч один тег групи.
+  alertGroupInstitutions(groupId: string): Set<string> {
+    return new Set(
+      this.db
+        .prepare(
+          `SELECT DISTINCT i.institution_code FROM alert_group_tags t JOIN institution_tags i ON i.tag_id = t.tag_id
+           WHERE t.group_id = ?`,
+        )
+        .pluck()
+        .all(groupId) as string[],
+    );
+  }
+
+  // Відправка, розпочата до видалення групи чи зміни її адреси, лишає свій
+  // слід уже після нього.
+  removeAlertGroupLeftovers(): void {
+    for (const table of ['offline_alerts', 'channel_slots']) {
+      this.db
+        .prepare(`DELETE FROM ${table} WHERE instr(channel, ':') > 0 AND channel NOT IN (SELECT destination FROM alert_groups)`)
+        .run();
+    }
+  }
+
   // server_id → коли в цей канал сповіщено про поточний офлайн-епізод.
-  listOfflineAlerts(channel: AlertChannel): Map<string, string> {
+  listOfflineAlerts(channel: Destination): Map<string, string> {
     const rows = this.db.prepare('SELECT server_id, alerted_at FROM offline_alerts WHERE channel = ?').all(channel) as Array<{
       server_id: string;
       alerted_at: string;
@@ -896,7 +947,7 @@ export class OperationsRepository {
     return new Map(rows.map((r) => [r.server_id, r.alerted_at]));
   }
 
-  markOfflineAlerted(channel: AlertChannel, id: string, now: string): void {
+  markOfflineAlerted(channel: Destination, id: string, now: string): void {
     this.db
       .prepare(
         `INSERT INTO offline_alerts (server_id, channel, alerted_at) VALUES (?, ?, ?)
@@ -905,11 +956,11 @@ export class OperationsRepository {
       .run(id, channel, now);
   }
 
-  clearOfflineAlert(channel: AlertChannel, id: string): void {
+  clearOfflineAlert(channel: Destination, id: string): void {
     this.db.prepare('DELETE FROM offline_alerts WHERE server_id = ? AND channel = ?').run(id, channel);
   }
 
-  clearOfflineAlerts(channel: AlertChannel): void {
+  clearOfflineAlerts(channel: Destination): void {
     this.db.prepare('DELETE FROM offline_alerts WHERE channel = ?').run(channel);
   }
 

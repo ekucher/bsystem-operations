@@ -42,6 +42,7 @@ export function buildTestApp(
     enrollmentKeyWindowHours: 24,
     trustProxyHops: 1,
     alertTargets: {},
+    alertGroupWebhooks: [],
     ingestPort: undefined,
     publicUrl: undefined,
     notificationRetentionDays: 30,

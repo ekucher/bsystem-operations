@@ -1,7 +1,7 @@
 import express, { Router, type RequestHandler } from 'express';
-import { ALERT_CHANNELS, GENERAL_CHANNELS, type Destination } from '../alertChannels.js';
+import { ALERT_CHANNELS, GENERAL_CHANNELS, type StaticDestination } from '../alertChannels.js';
+import { allTargets, coverage, groupRecipients, wantsSeverity, type MessengerConfig } from '../alertGroups.js';
 import { limitPerServer, RequestRateLimiter, requireApiKey, requireSession } from '../auth.js';
-import type { AppConfig } from '../config.js';
 import type { NotificationStore } from '../notificationStore.js';
 import type { OperationsRepository } from '../repository.js';
 import { NotificationId, NotificationListQuery, NotificationRequest, type NotificationRoute } from '../schemas.js';
@@ -11,7 +11,7 @@ export const NOTIFICATIONS_PER_10_MIN = 120;
 // Тримає базу малою, навіть якщо ключ одного закладу викрадено.
 export const NOTIFICATIONS_PER_DAY = 1000;
 
-const CHANNELS_OF: Record<NotificationRoute, readonly Destination[]> = {
+const CHANNELS_OF: Record<NotificationRoute, readonly StaticDestination[]> = {
   alerts: ALERT_CHANNELS,
   general: GENERAL_CHANNELS,
 };
@@ -19,7 +19,7 @@ const CHANNELS_OF: Record<NotificationRoute, readonly Destination[]> = {
 export function createNotificationsRouter(
   repository: OperationsRepository,
   store: NotificationStore,
-  config: Pick<AppConfig, 'alertTargets'>,
+  config: MessengerConfig,
   authenticate: RequestHandler = requireApiKey(repository),
 ): Router {
   const router = Router();
@@ -42,10 +42,18 @@ export function createNotificationsRouter(
       res.locals.notificationId = parsed.data.notificationId;
       const server = req.operationsServer!;
       const now = new Date();
-      const destinations = CHANNELS_OF[parsed.data.route]
+      const shared = CHANNELS_OF[parsed.data.route]
         .filter((channel) => config.alertTargets[channel] !== undefined)
         .map((channel) => ({ channel, enabled: repository.isAlertChannelEnabled(channel) }));
-      store.accept(server.id, parsed.data, destinations, now);
+      // Групи обираються за важливістю, а не за route.
+      const groups = groupRecipients(
+        repository
+          .listAlertGroups()
+          .filter((group) => wantsSeverity(group, parsed.data.severity) && coverage(repository, group)(server.institution_code)),
+        shared.filter(({ enabled }) => enabled).map(({ channel }) => channel),
+        allTargets(repository, config),
+      ).map((channel) => ({ channel, enabled: true }));
+      store.accept(server.id, parsed.data, [...shared, ...groups], now);
       repository.touchLastSeen(
         server.id,
         now.toISOString(),

@@ -45,7 +45,7 @@ const app = createApp(repository, config, db, monitor);
 const retentionTimer = scheduleRetentionCleanup(repository, config.eventRetentionDays);
 const nightTimer = scheduleNightCleanup(new NightStore(db), new NightWriter(db, config.eventRetentionDays));
 const notifications = new NotificationStore(db);
-const notificationTimer = scheduleNotificationCleanup(notifications, config);
+const notificationTimer = scheduleNotificationCleanup(notifications, config, repository);
 const notificationWorker = new NotificationWorker(notifications, repository, config, monitor);
 notificationWorker.start();
 const offlineTimer = scheduleOfflineMonitor(repository, config, monitor);

@@ -164,11 +164,23 @@ export class InstitutionStore {
     })();
   }
 
-  deleteTag(tag: TagView, adminUserId: string, now: string): void {
-    this.db.transaction(() => {
+  // Непорожній перелік — назви груп сповіщень, які тримають тег: він лишається,
+  // бо без нього група мовчки перестала б стежити за його серверами.
+  deleteTag(tag: TagView, adminUserId: string, now: string): string[] {
+    return this.db.transaction((): string[] => {
+      const groups = this.db
+        .prepare(
+          'SELECT g.name FROM alert_group_tags t JOIN alert_groups g ON g.id = t.group_id WHERE t.tag_id = ? ORDER BY g.created_at, g.rowid',
+        )
+        .pluck()
+        .all(tag.id) as string[];
+      if (groups.length > 0) {
+        return groups;
+      }
       // Зв'язки із закладами прибирає ON DELETE CASCADE.
       this.db.prepare('DELETE FROM tags WHERE id = ?').run(tag.id);
       this.repository.recordAdminAction({ action: 'tag_delete', adminUserId, reason: tag.name, now });
+      return [];
     })();
   }
 
@@ -179,6 +191,10 @@ export class InstitutionStore {
           'INSERT OR IGNORE INTO institution_tags (institution_code, tag_id) SELECT institution_code, ? FROM institution_tags WHERE tag_id = ?',
         )
         .run(into.id, tag.id);
+      this.db
+        .prepare('INSERT OR IGNORE INTO alert_group_tags (group_id, tag_id) SELECT group_id, ? FROM alert_group_tags WHERE tag_id = ?')
+        .run(into.id, tag.id);
+      this.db.prepare('DELETE FROM alert_group_tags WHERE tag_id = ?').run(tag.id);
       this.db.prepare('DELETE FROM tags WHERE id = ?').run(tag.id);
       this.repository.recordAdminAction({ action: 'tag_merge', adminUserId, reason: `${tag.name} → ${into.name}`, now });
     })();

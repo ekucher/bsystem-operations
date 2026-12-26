@@ -212,7 +212,11 @@ export function createMonitorRouter(repository: OperationsRepository, monitor: M
   }));
 
   router.delete('/admin/tags/:tagId', ...write, onTag((tag, req, res) => {
-    monitor.institutions.deleteTag(tag, req.authUser!.id, new Date().toISOString());
+    const groups = monitor.institutions.deleteTag(tag, req.authUser!.id, new Date().toISOString());
+    if (groups.length > 0) {
+      res.status(409).json({ error: 'tag_in_use', groups });
+      return;
+    }
     res.status(204).end();
   }));
 

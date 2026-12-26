@@ -312,12 +312,38 @@
 - `PUT /admin/institutions/{code}/tags` ← `{"names": ["Північ", "Договір 2026"]}` — повний перелік, до 10; нові теги створюються. Відповідь `{"tags": [...]}`.
 - `GET /admin/tags` → `{"tags": [{"id", "name", "color", "institutions"}]}`.
 - `PUT /admin/tags/{id}` ← `{"name"?, "color"?}`; 409 `{"error": "tag_exists", "tagId": "…"}` — така назва вже є (запропонувати об'єднання).
-- `POST /admin/tags/{id}/merge` ← `{"into": "<id>"}` → тег, що лишився. `DELETE /admin/tags/{id}` → 204.
+- `POST /admin/tags/{id}/merge` ← `{"into": "<id>"}` → тег, що лишився. `DELETE /admin/tags/{id}` → 204 або 409 `{"error": "tag_in_use", "groups": ["Інженери"]}` — тег тримають групи сповіщень. Об'єднання переносить їх на тег, що лишився.
 
 Назва тегу — до 24 знаків, без урахування регістру: «Північ» і «північ» — один тег. `color` — номер 0–5.
 
+## Групи сповіщень: `/admin/alert-groups`
+
+Лише `admin`, зокрема читання: у відповіді є ідентифікатори чатів. `GET`, `POST` (201), `PUT /{id}` і `DELETE /{id}` повертають увесь перелік:
+
+```json
+{
+  "groups": [{
+    "id": "7d0c0c5e-0000-4000-8000-000000000001", "name": "Інженери", "enabled": true,
+    "messenger": "telegram", "address": "-1001234567890", "level": "errors", "connection": true, "tagIds": null,
+    "configured": true, "sharedChannel": null, "serverCount": 12,
+    "updatedAt": "2026-12-26T10:00:00.000Z", "updatedBy": "admin",
+    "lastSuccessAt": null, "lastFailure": { "at": "2026-12-26T10:05:00.000Z", "reason": "rejected", "status": 403 }
+  }],
+  "available": { "telegram": true, "webhooks": [{ "messenger": "discord", "name": "Інженери" }] },
+  "uncoveredServerIds": []
+}
+```
+
+- Тіло `POST` і `PUT`: `name` (до 60), `enabled`, `messenger` (`telegram`, `discord`, `slack`, `teams`), `address`, `level`, `connection`, `tagIds`; усі обов'язкові. `address` — від'ємний `chat_id` або назва вебхука з `available.webhooks`. `tagIds`: `null` — усі сервери, інакше 1–50 тегів, досить будь-якого.
+- `level`: `errors` — ERROR і CRITICAL, `warnings` — ще WARNING, `all` — ще SUCCESS. Від `route` не залежить.
+- 409 `error`: `name_taken`, `address_taken`, `not_configured` (адреси немає в `.env`; лише для нової адреси й перевірного), `unknown_tag`, `group_limit` (20).
+- `POST /{id}/test` → `{"delivered": true}` або `{"delivered": false, "reason": "rejected", "status": 403}`; працює і для вимкненої групи.
+- Показувати як проблему: `configured: false`, `serverCount: 0`, `lastFailure`, новіший за `lastSuccessAt`. `sharedChannel` — спільний канал із тим самим чатом: повідомлення прийде один раз, тож у самої групи `lastSuccessAt` може лишатися `null`.
+- `uncoveredServerIds` — підтверджені сервери, про зникнення яких не дізнається ніхто: немає ні ввімкненого спільного каналу тривог, ні робочої групи з `connection`.
+- `GET /admin/notifications`: у `deliveries[]` є `groupName`. `channel` із `:` і `groupName: null` — групу видалено.
+
 ## Для розробника API
 
-- Міграції 18 і 19 односторонні: щоб повернути попередню версію, потрібна копія бази, зроблена до оновлення.
+- Міграції 18, 19 і 20 односторонні: щоб повернути попередню версію, потрібна копія бази, зроблена до оновлення.
 - Міграція 19 ставить у чергу перерахунок ночей, тексти й правила яких змінилися: до 50 за хвилину. Доти старі ночі показано, як були; ночі, події яких уже видалено, такими й лишаються.
 - Навантаження (тимчасова база, 150 серверів, 200 тис. подій, 400 ночей): у каталозі `api` запустити `npx tsx scripts/monitor-load.ts`. Межа — 300 мс на запит.

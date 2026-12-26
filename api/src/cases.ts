@@ -42,6 +42,9 @@ const ACTION_TEXT: Record<Exclude<AdminActionType, 'note_add'>, string> = {
   tag_update: 'Змінено тег',
   tag_merge: "Об'єднано теги",
   tag_delete: 'Видалено тег',
+  alert_group_create: 'Створено групу сповіщень',
+  alert_group_update: 'Змінено групу сповіщень',
+  alert_group_delete: 'Видалено групу сповіщень',
 };
 
 // Ночі без копії поспіль — одна справа. Ніч без даних чи з пропущеним

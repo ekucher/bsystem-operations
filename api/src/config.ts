@@ -7,7 +7,14 @@
 // loudly at startup (see loadConfig()/index.ts), not silently become NaN
 // or a nonsensical negative duration three layers deep in some route.
 import { z } from 'zod';
-import type { AlertTargets } from './alertChannels.js';
+import { WEBHOOK_MESSENGERS, type AlertTargets } from './alertChannels.js';
+import { WEBHOOK_NAME } from './schemas.js';
+
+export interface AlertGroupWebhook {
+  messenger: (typeof WEBHOOK_MESSENGERS)[number];
+  name: string;
+  url: string;
+}
 
 export interface AppConfig {
   port: number;
@@ -44,6 +51,8 @@ export interface AppConfig {
   trustProxyHops: number;
   // Месенджери для сповіщень; незаданий канал просто вимкнено.
   alertTargets: AlertTargets;
+  // Вебхуки для груп колег (alertGroups.ts); на екрані видно лише їхні назви.
+  alertGroupWebhooks: AlertGroupWebhook[];
   // Порт окремого застосунку для закладів (ingestApp.ts); не задано — вимкнено.
   ingestPort: number | undefined;
   // Публічна адреса для рядка підключення `https://<адреса>#<код>`.
@@ -99,11 +108,45 @@ function optionalBootstrapSecret() {
 }
 
 // Адреса вебхука — секрет, тож повідомлення про помилку її не повторює.
+const httpsUrl = z.url({ protocol: /^https$/, message: 'must be a valid https:// URL' });
+
 function optionalHttpsUrl() {
-  return z.preprocess(
-    (value) => (typeof value === 'string' ? value.trim() || undefined : value),
-    z.url({ protocol: /^https$/, message: 'must be a valid https:// URL' }).optional(),
-  );
+  return z.preprocess((value) => (typeof value === 'string' ? value.trim() || undefined : value), httpsUrl.optional());
+}
+
+// `discord:Інженери=https://… slack:Керівництво=https://…`. Помилка називає лише
+// номер запису: у самому записі — секретна адреса.
+function groupWebhooks() {
+  const WEBHOOK = /^([a-z]+):([^=:]+)=(\S+)$/;
+  const isMessenger = (value: string): value is AlertGroupWebhook['messenger'] =>
+    (WEBHOOK_MESSENGERS as readonly string[]).includes(value);
+  return z
+    .string()
+    .default('')
+    .transform((value, ctx) => {
+      const webhooks: AlertGroupWebhook[] = [];
+      const seen = new Map<string, number>();
+      const entries = value.normalize('NFC').split(/\s+/).filter(Boolean);
+      for (const [index, entry] of entries.entries()) {
+        const problem = (message: string): void => {
+          ctx.addIssue({ code: 'custom', message: `entry ${index + 1} ${message}` });
+        };
+        const [, messenger = '', name = '', url = ''] = WEBHOOK.exec(entry) ?? [];
+        if (!isMessenger(messenger) || !WEBHOOK_NAME.test(name) || !httpsUrl.safeParse(url).success) {
+          problem('must be messenger:name=https://... (messenger is discord, slack or teams; name has up to 40 letters, digits, "_" or "-")');
+          continue;
+        }
+        for (const key of [`${messenger}:${name.toLocaleLowerCase('uk')}`, new URL(url).href]) {
+          const first = seen.get(key);
+          if (first !== undefined) {
+            problem(`repeats the name or the address of entry ${first}`);
+          }
+          seen.set(key, first ?? index + 1);
+        }
+        webhooks.push({ messenger, name, url });
+      }
+      return webhooks;
+    });
 }
 
 // Лише адреса сервера: шлях, параметри чи облікові дані зламали б рядок
@@ -180,6 +223,7 @@ const envSchema = z.object({
   TELEGRAM_BOT_TOKEN: optionalPattern(/^\d+:[A-Za-z0-9_-]{30,}$/, 'must look like 123456789:AA... (issued by @BotFather)'),
   VIBER_AUTH_TOKEN: optionalPattern(/^[A-Za-z0-9-]{20,}$/, 'must be the token from the channel\'s Developer Tools'),
   TELEGRAM_CHAT_ID: optionalPattern(/^(-?\d+|@[A-Za-z][A-Za-z0-9_]{3,})$/, 'must be a numeric chat id or @channelname'),
+  ALERT_GROUP_WEBHOOKS: groupWebhooks(),
   OFFLINE_CHECK_INTERVAL_MINUTES: positiveInt(5),
   DISCORD_GENERAL_WEBHOOK_URL: optionalHttpsUrl(),
   SLACK_GENERAL_WEBHOOK_URL: optionalHttpsUrl(),
@@ -264,6 +308,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     enrollmentKeyWindowHours: parsed.ENROLLMENT_KEY_WINDOW_HOURS,
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
     alertTargets: alertTargetsFrom(parsed),
+    alertGroupWebhooks: parsed.ALERT_GROUP_WEBHOOKS,
     ingestPort: parsed.INGEST_PORT,
     publicUrl: parsed.OPERATIONS_PUBLIC_URL,
     notificationRetentionDays: parsed.NOTIFICATION_RETENTION_DAYS,

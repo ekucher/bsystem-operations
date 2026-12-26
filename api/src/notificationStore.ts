@@ -59,6 +59,8 @@ export interface NotificationView {
   status: NotificationStatus;
   deliveries: Array<{
     channel: string;
+    // Назва групи колег; null — спільний канал або групу вже видалено.
+    groupName: string | null;
     status: 'pending' | 'delivered' | 'failed' | 'skipped';
     // expired — строк минув раніше, ніж дійшло до першої спроби.
     reason: DeliveryFailure | SkipReason | 'expired' | null;
@@ -167,9 +169,10 @@ export class NotificationStore {
         limit: query.limit + 1,
       }) as Array<Omit<NotificationView, 'deliveries' | 'test'> & { test: number }>;
     const deliveries = this.db.prepare(
-      `SELECT channel, status, reason, http_status AS httpStatus, attempts,
-              next_attempt_at AS nextAttemptAt, completed_at AS completedAt
-       FROM notification_deliveries WHERE notification_id = ? ORDER BY id`,
+      `SELECT d.channel, g.name AS groupName, d.status, d.reason, d.http_status AS httpStatus, d.attempts,
+              d.next_attempt_at AS nextAttemptAt, d.completed_at AS completedAt
+       FROM notification_deliveries d LEFT JOIN alert_groups g ON g.destination = d.channel
+       WHERE d.notification_id = ? ORDER BY d.id`,
     );
     const page = rows.slice(0, query.limit);
     return {
@@ -363,9 +366,12 @@ export class NotificationStore {
            completed_at = CASE WHEN created.at <= @giveUp THEN @at ELSE NULL END
        FROM (SELECT n.id, n.created_at AS at FROM notifications n) AS created
        WHERE notification_deliveries.id = @id AND notification_deliveries.status = 'pending'
+         -- Адресу групи змінили посеред відправки: збій стосувався попередньої.
+         AND notification_deliveries.channel = @channel
          AND created.id = notification_deliveries.notification_id`,
     );
     const params = {
+      channel: job.channel,
       reason: failure.reason,
       httpStatus: failure.httpStatus,
       at,

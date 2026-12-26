@@ -1,6 +1,7 @@
 import { statfsSync } from 'node:fs';
 import path from 'node:path';
-import { configuredChannels, type AlertChannel } from './alertChannels.js';
+import { configuredChannels, type Destination } from './alertChannels.js';
+import { allTargets, groupRecipients, intoLanes, type MessengerConfig } from './alertGroups.js';
 import type { AppConfig } from './config.js';
 import type { MonitorState } from './monitorState.js';
 import type { OperationsRepository } from './repository.js';
@@ -18,14 +19,15 @@ export function freeDiskBytes(dbPath: string): number {
 }
 
 // Повний диск зупиняє прийом від усіх закладів, тож попереджає заздалегідь: раз
-// на добу в кожен увімкнений канал тривог, доки місця мало.
+// на добу в кожен увімкнений канал тривог, доки місця мало. З груп — лише тим, хто
+// отримує все про всі сервери.
 export function createDiskSpaceCheck(
   repository: OperationsRepository,
-  config: Pick<AppConfig, 'alertTargets' | 'dbPath'>,
+  config: MessengerConfig & Pick<AppConfig, 'dbPath'>,
   monitor: MonitorState,
   freeBytes: () => number = () => freeDiskBytes(config.dbPath),
 ): () => Promise<void> {
-  const alertedAt = new Map<AlertChannel, number>();
+  const alertedAt = new Map<Destination, number>();
   return async () => {
     const free = freeBytes();
     if (free >= ENOUGH_DISK_BYTES) {
@@ -38,18 +40,24 @@ export function createDiskSpaceCheck(
       `🚨 Сервер BRAVO: мало місця на диску, вільно ${(free / 1024 ** 3).toFixed(1)} ГБ`,
       'Потрібна дія: звільнити місце. На повному диску дані від закладів не приймаються.',
     ].join('\n');
-    const due = configuredChannels(config.alertTargets).filter(
-      (channel) =>
-        repository.isAlertChannelEnabled(channel) && Date.now() - (alertedAt.get(channel) ?? -Infinity) >= REPEAT_MS,
+    const targets = allTargets(repository, config);
+    const shared = configuredChannels(config.alertTargets).filter((channel) => repository.isAlertChannelEnabled(channel));
+    const groups = repository
+      .listAlertGroups()
+      .filter(({ tagIds, connection, level }) => tagIds === null && connection && level === 'all');
+    const due = [...shared, ...groupRecipients(groups, shared, targets)].filter(
+      (channel) => Date.now() - (alertedAt.get(channel) ?? -Infinity) >= REPEAT_MS,
     );
     await Promise.all(
-      due.map(async (channel) => {
-        try {
-          await monitor.deliver(channel, config.alertTargets, text);
-          alertedAt.set(channel, Date.now());
-        } catch (err) {
-          // eslint-disable-next-line no-console
-          console.error('diskSpace: alert not delivered', err);
+      [...intoLanes(due, targets).values()].map(async (lane) => {
+        for (const channel of lane) {
+          try {
+            await monitor.deliver(channel, targets, text);
+            alertedAt.set(channel, Date.now());
+          } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error('diskSpace: alert not delivered', err);
+          }
         }
       }),
     );
@@ -58,7 +66,7 @@ export function createDiskSpaceCheck(
 
 export function scheduleDiskSpaceCheck(
   repository: OperationsRepository,
-  config: Pick<AppConfig, 'alertTargets' | 'dbPath'>,
+  config: MessengerConfig & Pick<AppConfig, 'dbPath'>,
   monitor: MonitorState,
 ): NodeJS.Timeout {
   const check = createDiskSpaceCheck(repository, config, monitor);
