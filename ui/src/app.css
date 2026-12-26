@@ -420,6 +420,7 @@ button.row-more:hover { background: var(--surface-2); }
 .stages li { display: grid; grid-template-columns: minmax(0, 1fr) calc(104px * var(--fs)) 40px; gap: 6px; align-items: start; min-height: 28px; padding: 4px 0; border-top: 1px solid var(--border); font-size: calc(13px * var(--fs)); line-height: calc(19px * var(--fs)); }
 .stage-state .icon { width: 1.7em; height: 1.7em; vertical-align: middle; }
 .stage-ok .stage-state .icon { color: var(--dot-ok); stroke-width: 2.4; }
+.stage-skipped .stage-state .icon { color: var(--dot-bad); stroke-width: 2.4; }
 .stage-state { display: flex; gap: 6px; align-items: center; color: var(--text-muted); }
 .stage-time { text-align: right; white-space: nowrap; color: var(--text-muted); }
 .stage-note { color: var(--text-muted); }
