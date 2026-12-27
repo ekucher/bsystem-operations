@@ -1,10 +1,10 @@
-import { IconArchive, IconClock, IconCloudUp, IconDisk, IconGear, IconNoNetwork, IconPulse, IconServer, IconWarning, IconWrench, TierIcon, type IconTier } from '../icons';
+import { IconArchive, IconClock, IconCloudUp, IconDisk, IconService, IconNoNetwork, IconPulse, IconServer, IconWarning, IconWrench, TierIcon, type IconTier } from '../icons';
 import type { AttentionReason, MonitorServer } from '../types';
 
 // Ключів не розбираємо: значок вибирає лише частина до двокрапки, невідома — загальний.
 const REASON_ICON: Record<string, typeof IconWarning> = {
   pending: IconClock, offline: IconNoNetwork, 'first-signal': IconNoNetwork, key: IconClock,
-  backup: IconArchive, parts: IconArchive, offsite: IconCloudUp, service: IconGear,
+  backup: IconArchive, parts: IconArchive, offsite: IconCloudUp, service: IconService,
   maintenance: IconWrench, health: IconPulse, baza: IconDisk, stale: IconClock,
 };
 

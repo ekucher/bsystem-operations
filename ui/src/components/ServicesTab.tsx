@@ -1,6 +1,6 @@
 import { getServices } from '../api';
 import { plural, stamp } from '../fmt';
-import { IconCritical, IconGear, IconSkipped, IconSuccess, IconWarning } from '../icons';
+import { IconCritical, IconService, IconSkipped, IconSuccess, IconWarning } from '../icons';
 import { periodLabel, periodQuery } from '../period';
 import { useStore } from '../store';
 import type { ServiceState, ServicesHistory } from '../types';
@@ -47,7 +47,7 @@ export default function ServicesTab({ serverId }: { serverId: string }) {
     <>
       {latest && <PeriodPicker period={period} latest={latest} from={period.kind === 'range' ? period.from : own?.from ?? latest} to={own?.to ?? latest} onChange={setPeriod} />}
       <section className="panel">
-        <h2><IconGear /> Служби BRAVO</h2>
+        <h2><IconService /> Служби BRAVO</h2>
         <LoadState load={load} />
         {data && (data.services.length === 0 ? <p className="muted">Сервер ще не повідомив про служби.</p> : (
           <>
