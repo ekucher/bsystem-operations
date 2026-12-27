@@ -60,6 +60,8 @@ describe('екрани 1.1', () => {
     open(`#/server/${one.id}/recovery`);
     expect(await screen.findByRole('heading', { name: 'Аварія: з чого відновлювати' })).toBeInTheDocument();
     expect(screen.getAllByText(/20261225_230000/).length).toBeGreaterThan(0);
+    expect(screen.getByText('створено')).toBeInTheDocument();
+    expect(screen.queryByText('копія є')).not.toBeInTheDocument();
     expect(screen.queryByText(/-Source SFTP -StagingPath/)).not.toBeInTheDocument();
     expect(screen.getByText('Контакт не вказано.')).toBeInTheDocument();
   });
