@@ -164,13 +164,15 @@ function environmentStep(details: string): Step {
 }
 
 function rangeStep(details: string): Step {
-  const title = 'Запас номерів записів';
+  const title = 'Інтервали вільних ID';
+  // «перевищено поріг 80%: 2»: на окремих серверах поріг інший.
+  const limit = /поріг\D*([\d.,]+)\s*%/i.exec(details)?.[1] ?? '80';
   // Решта випадків: файла з діапазонами немає або його не прочитати.
   return /перевищено поріг/i.test(details)
-    ? { title, text: 'Вільні номери записів закінчуються', action: `Цього тижня: ${askAdmin}`, warns: true }
+    ? { title, text: `Вільні ID закінчуються: заповнено більше ${limit}%`, action: `Цього тижня: ${askAdmin}`, warns: true }
     : {
         title,
-        text: 'Запас номерів записів не перевірено',
+        text: 'Інтервали вільних ID не перевірено',
         meaning: 'BRAVO не дала файла для перевірки.',
         action: `Якщо повториться завтра: ${askAdmin}`,
         warns: true,
@@ -781,7 +783,7 @@ export const STATUS_COLUMNS: { key: StatusColumn; title: string; hint: string }[
   { key: 'disk', title: DISK_TITLE, hint: 'чи досить його для копій і роботи BRAVO' },
   { key: 'repair', title: 'Ремонт бази', hint: 'чи відремонтовано базу за останні 7 днів' },
   { key: 'fileSize', title: FILE_SIZE_TITLE, hint: 'чи не перевищують вони дозволеної межі' },
-  { key: 'ids', title: 'Запас номерів', hint: 'чи вистачає вільних номерів для нових записів' },
+  { key: 'ids', title: 'Вільні ID', hint: 'перевірка інтервалів вільних ID, проблема, якщо заповнено більше 80%' },
   { key: 'logs', title: 'Журнали', hint: 'чи оброблено й збережено журнали програми' },
   { key: 'connection', title: 'Зв’язок', hint: 'чи озивається сервер' },
 ];

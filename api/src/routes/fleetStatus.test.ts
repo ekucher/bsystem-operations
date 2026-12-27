@@ -73,7 +73,7 @@ describe('стан серверів', () => {
     const { columns, servers } = await status();
     expect(columns.map(({ key }) => key)).toEqual(ALL);
     expect(columns.map(({ title }) => title)).toEqual([
-      'Резервна копія', 'Хмара', 'Мережева папка', 'Синхронізація BAZA', 'Служби BRAVO', 'Місце на диску', 'Ремонт бази', 'Розмір файлів бази', 'Запас номерів', 'Журнали', 'Зв’язок',
+      'Резервна копія', 'Хмара', 'Мережева папка', 'Синхронізація BAZA', 'Служби BRAVO', 'Місце на диску', 'Ремонт бази', 'Розмір файлів бази', 'Вільні ID', 'Журнали', 'Зв’язок',
     ]);
     expect(servers).toHaveLength(1);
     expect(servers[0]).toMatchObject({ serverId: good, state: 'ok', lastSeenAt: NOW, other: null, cells: { backup: { text: 'Гаразд', at: '2026-01-13T22:00:00.000Z' } } });
@@ -380,7 +380,7 @@ describe('стан серверів: решта стовпців', () => {
     const [bad, off] = [add('BAD'), add('OFF')];
     upkeep(bad, '2026-01-13T23:30:00.000Z', replace(UPKEEP, ['Trace: добовий архів і SFTP', 'WARN', 'пароль архівів недоступний'], ['Контроль діапазонів ID', 'WARN', 'перевищено поріг 90%: 1'], ['Перевірка розмірів .md', 'FAIL']));
     expect((await row(bad)).cells).toMatchObject({
-      logs: { state: 'warning', text: 'Архів журналів не створено або не передано' }, ids: { state: 'warning', text: 'Вільні номери записів закінчуються' },
+      logs: { state: 'warning', text: 'Архів журналів не створено або не передано' }, ids: { state: 'warning', text: 'Вільні ID закінчуються: заповнено більше 90%' },
       fileSize: { state: 'error', text: 'Файл бази завеликий' }, disk: { state: 'ok' },
     });
     upkeep(off, '2026-01-12T23:30:00.000Z', UPKEEP);
