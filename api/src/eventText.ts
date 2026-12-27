@@ -546,15 +546,18 @@ function stageWords(stage: StageFacts, exitCode: unknown): Words {
 
 export const viewStages = (details: Record<string, unknown>): StageView[] | null =>
   rawStages(details)?.map((stage) => {
+    const step = stepOf(stage, details.exitCode);
     const view: StageView = {
       ...stage,
       name: humanTerms(stage.name),
       details: stage.details && humanTerms(stage.details),
-      title: stepOf(stage, details.exitCode)?.title ?? humanTerms(stage.name),
+      title: step?.title ?? humanTerms(stage.name),
     };
     if (isBad(stage)) {
-      const { meaning, action } = stageWords(stage, details.exitCode);
-      return { ...view, meaning, action };
+      const { text: cause, meaning, action } = stageWords(stage, details.exitCode);
+      // Причина з назвою файлу чи диска: сама назва кроку її не показує.
+      const note = step?.warns && cause !== step.title ? lowerFirst(cause) : undefined;
+      return { ...view, ...(note && { note }), meaning, action };
     }
     return view.details && !TECHNICAL_NOTE.test(view.details) ? { ...view, note: cloudTerms(view.details) } : view;
   }) ?? null;

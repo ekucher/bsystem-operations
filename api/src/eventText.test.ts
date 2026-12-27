@@ -238,6 +238,14 @@ describe('рядок події', () => {
     expect(one.code).toBe(cause().code);
   });
 
+  it('крок у картці сервера називає файл і диск', () => {
+    const [file, disk, other] = viewStages({ stages: [
+      stage('Перевірка розмірів .md', 'FAIL', 'DB\\A.md: 1,64 ГБ; межа: 1,50 ГБ'), stage('Перевірка вільного місця', 'FAIL', null), stage('Зупинка служб', 'FAIL')] })!;
+    expect(file).toMatchObject({ title: 'Розмір файлів бази', note: 'файл бази завеликий: A.md — 1,64 ГБ', meaning: 'Дозволена межа — 1,50 ГБ.' });
+    expect(disk!.note).toBe('замало місця на диску');
+    expect(other).not.toHaveProperty('note');
+  });
+
   it('збої називають причину', () => {
     expect(eventTitle('maintenance', 'error', { message: 'Обслуговування завершено: ERROR', details: { stages: [stage('Перевірка розмірів .md', 'FAIL'), stage('Зупинка служб', 'FAIL')] } }))
       .toBe('Файл бази завеликий (і ще 1)');
