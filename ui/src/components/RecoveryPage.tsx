@@ -54,9 +54,9 @@ function Sheet({ data, at }: { data: Recovery; at: number }) {
             {failed && <p className="error">Пізніший запуск {stamp(failed.finishedAt)} повної копії не дав{failed.reason && `: ${lowerFirst(failed.reason)}`}.</p>}
             <p className="muted">ID {latest.generationId || 'невідомий'} · {latest.enabled === null ? 'кількість частин невідома' : `частин ${latest.published ?? '?'} з ${latest.enabled}`}</p>
             <ul className="places">
-              <Place Type={IconServer} label="На сервері" at={latest.finishedAt} state="ok" staleHours={30} headAt={latest.finishedAt} />
-              <Place Type={IconCloudUp} label="Хмара" at={sent(latest.sftp) ? latest.finishedAt : null} state={latest.sftp} staleHours={30} headAt={latest.finishedAt} />
-              <Place Type={IconNetFolder} label="Мережева папка" at={sent(latest.smb) ? latest.finishedAt : null} state={latest.smb} staleHours={30} headAt={latest.finishedAt} />
+              <Place Type={IconServer} label="На сервері" at={latest.finishedAt} state="ok" staleHours={30} headAt={latest.finishedAt} done="створено" />
+              <Place Type={IconCloudUp} label="Хмара" at={sent(latest.sftp) ? latest.finishedAt : null} state={latest.sftp} staleHours={30} headAt={latest.finishedAt} done="передано" />
+              <Place Type={IconNetFolder} label="Мережева папка" at={sent(latest.smb) ? latest.finishedAt : null} state={latest.smb} staleHours={30} headAt={latest.finishedAt} done="передано" />
             </ul>
             <p className="muted">За звітом сервера. Чи файл досі є, монітор не знає: перевірте кроком 1.</p>
             {data.baza.map((b) => (

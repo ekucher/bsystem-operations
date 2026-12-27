@@ -243,6 +243,8 @@ describe('рядок події', () => {
       stage('Перевірка розмірів .md', 'FAIL', 'DB\\A.md: 1,64 ГБ; межа: 1,50 ГБ'), stage('Перевірка вільного місця', 'FAIL', null), stage('Зупинка служб', 'FAIL')] })!;
     expect(file).toMatchObject({ title: 'Розмір файлів бази', note: 'файл бази завеликий: A.md — 1,64 ГБ', meaning: 'Дозволена межа — 1,50 ГБ.' });
     expect(disk!.note).toBe('замало місця на диску');
+    const [logs] = viewStages({ stages: [stage('Обробка trace і логів', 'WARN', 'x')] })!;
+    expect(logs).toMatchObject({ title: 'Журнали програми', note: 'не оброблено' });
     expect(other).not.toHaveProperty('note');
   });
 

@@ -1,5 +1,5 @@
 import { age, stamp, year } from '../fmt';
-import { IconArchive, IconClock, IconCloudUp, IconCritical, IconNetFolder, IconServer, IconSuccess, IconWrench } from '../icons';
+import { IconArchive, IconClock, IconCloudUp, IconCritical, IconNetFolder, IconServer, IconSuccess, IconWarning, IconWrench } from '../icons';
 import type { BackupRun, CopyState, MaintenanceRun, Run, ServerCard } from '../types';
 import { NIGHT_TEXT } from './NightBar';
 import { TechDetails } from './Advice';
@@ -9,23 +9,24 @@ const fullStamp = (iso: string): string => stamp(iso).replace(',', `.${year(iso)
 
 // Де лежить копія. Зелені свіжий результат і «копія є» під датою з віком у
 // заголовку; інша стара копія сіра й завжди з власною датою та віком.
-// headAt — час, уже названий у заголовку: удруге його не показуємо.
-export function Place({ Type, label, at, state, staleHours, headAt = null }: { Type: typeof IconServer; label: string; at: string | null; state: CopyState; staleHours: number; headAt?: string | null }) {
+// headAt — час, уже названий у заголовку: удруге його не показуємо. done —
+// що сказати замість «копія є», коли теперішня наявність файлу невідома.
+export function Place({ Type, label, at, state, staleHours, headAt = null, done = 'копія є' }: { Type: typeof IconServer; label: string; at: string | null; state: CopyState; staleHours: number; headAt?: string | null; done?: string }) {
   const same = !!at && !!headAt && stamp(at) === stamp(headAt);
   const old = !!at && Date.now() - Date.parse(at) > staleHours * 3_600_000;
-  const look = state === 'failed' ? 'bad' : state === 'off' || !at ? 'none' : state === 'unknown' || (old && !same) ? 'old' : 'fresh';
+  const look = state === 'failed' ? 'bad' : state === 'off' || !at ? 'none' : state === 'warning' ? 'warn' : state === 'unknown' || (old && !same) ? 'old' : 'fresh';
   const when = at ? `${stamp(at)} · ${age(at)} тому` : '';
   return (
     <li className={`place place-${look}`}>
       <span className="place-name"><Type />{label}</span>
       <span className="place-state">
-        {look === 'bad' ? <IconCritical /> : look === 'fresh' ? <IconSuccess /> : look === 'old' ? <IconClock /> : null}
+        {look === 'bad' ? <IconCritical /> : look === 'warn' ? <IconWarning /> : look === 'fresh' ? <IconSuccess /> : look === 'old' ? <IconClock /> : null}
         <span>
           {state === 'off' ? 'вимкнено в налаштуваннях'
             : state === 'failed' ? `цю копію не прийнято${at ? `; востаннє передано ${when}` : ''}`
             : !at ? 'немає даних'
             : state === 'unknown' ? `результат останнього запуску невідомий; востаннє ${when}`
-            : state === 'warning' ? `${same ? 'копія є' : when}, є зауваження` : same ? 'копія є' : when}
+            : state === 'warning' ? `${same ? done : when}, є зауваження` : same ? done : when}
         </span>
       </span>
     </li>

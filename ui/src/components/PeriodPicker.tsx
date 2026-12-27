@@ -8,7 +8,7 @@ export default function PeriodPicker({ period, latest, from, to, onChange }: { p
   const range = (from: string, to: string) => { if (from && to) onChange({ kind: 'range', from: from < to ? from : to, to: from < to ? to : from }); };
   return (
     <div className="period">
-      <div className="period-options" role="group" aria-label="Період" title="Доба рахується від полудня до полудня, щоб нічні завдання не розривалися">
+      <div className="period-options" role="group" aria-label="Період" title="Доба рахується від полудня до полудня, щоб нічні завдання не розривалися; нова з’являється о 22:00">
         {option('Поточна доба', period.kind === 'night', { kind: 'night' })}
         {option('7 діб', period.kind === 'days' && period.n === 7, { kind: 'days', n: 7 })}
         {option('30 діб', period.kind === 'days' && period.n === 30, { kind: 'days', n: 30 })}

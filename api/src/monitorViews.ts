@@ -109,7 +109,7 @@ export interface StageView {
   durationMs: number | null;
   // name і details — від Toolkit, для техпідтримки; решта — для оператора.
   title?: string;
-  // Пояснення кроку, що вдався або пропущений.
+  // Пояснення поруч із назвою: чому пропущено або що саме не так.
   note?: string;
   // Для кроку зі збоєм або зауваженням.
   meaning?: string;

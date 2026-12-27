@@ -311,7 +311,7 @@ components:
         details: { type: string, nullable: true }
         durationMs: { type: number, nullable: true }
         title: { type: string, description: "Назва кроку для оператора" }
-        note: { type: string, description: "Пояснення кроку, що вдався або пропущений" }
+        note: { type: string, description: "Пояснення поруч із назвою кроку: чому пропущено або що саме не так" }
         meaning: { type: string }
         action: { type: string }
     EventPage:

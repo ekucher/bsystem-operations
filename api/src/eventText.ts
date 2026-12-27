@@ -544,6 +544,10 @@ function stageWords(stage: StageFacts, exitCode: unknown): Words {
   return { text: step.text, ...(step.meaning && { meaning: step.meaning }), ...(step.action && { action: step.action }) };
 }
 
+// Назва кроку стоїть поруч: у поясненні її не повторюємо.
+const withoutTitle = (cause: string, title: string): string =>
+  lowerFirst(cause.startsWith(title) ? cause.slice(title.length).replace(/^[:\s]+/, '') : cause);
+
 export const viewStages = (details: Record<string, unknown>): StageView[] | null =>
   rawStages(details)?.map((stage) => {
     const step = stepOf(stage, details.exitCode);
@@ -556,7 +560,7 @@ export const viewStages = (details: Record<string, unknown>): StageView[] | null
     if (isBad(stage)) {
       const { text: cause, meaning, action } = stageWords(stage, details.exitCode);
       // Причина з назвою файлу чи диска: сама назва кроку її не показує.
-      const note = step?.warns && cause !== step.title ? lowerFirst(cause) : undefined;
+      const note = step?.warns ? withoutTitle(cause, step.title) : '';
       return { ...view, ...(note && { note }), meaning, action };
     }
     return view.details && !TECHNICAL_NOTE.test(view.details) ? { ...view, note: cloudTerms(view.details) } : view;
